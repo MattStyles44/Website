@@ -233,6 +233,33 @@ describe("kiesTransport", () => {
   });
 });
 
+describe("kiesTransport in productie", () => {
+  it("geeft een duidelijke fout als een instelling ontbreekt", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { fetch, aanroepen } = nepFetch();
+    for (const instellingen of [
+      { NODE_ENV: "production" },
+      { NODE_ENV: "production", RESEND_API_KEY: SLEUTEL },
+      { NODE_ENV: "production", MAIL_FROM: "a@b.nl" },
+    ]) {
+      await expect(
+        kiesTransport(instellingen, { fetch }).verstuur(mail),
+      ).rejects.toThrow(/RESEND_API_KEY en MAIL_FROM ontbreken/);
+    }
+    expect(aanroepen).toHaveLength(0);
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it("verstuurt via Resend met beide instellingen", async () => {
+    const { fetch, aanroepen } = nepFetch();
+    await kiesTransport(
+      { NODE_ENV: "production", RESEND_API_KEY: SLEUTEL, MAIL_FROM: "a@b.nl" },
+      { fetch },
+    ).verstuur(mail);
+    expect(aanroepen).toHaveLength(1);
+  });
+});
+
 describe("mailinstellingen in parseEnv", () => {
   it("zijn optioneel", () => {
     const env = parseEnv({});
