@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { JsonLdScript } from "@/components/json-ld";
+import { LogoBol } from "@/components/logo-bol";
 import { OfferteCta } from "@/components/offerte-cta";
 import { Accent, SectieKop } from "@/components/pagina-kop";
 import { PijlPictogram, VinkPictogram } from "@/components/pictogrammen";
@@ -119,6 +120,18 @@ export default async function Home() {
               <Sticker>{site.ervaring} vakmanschap</Sticker>
             </div>
           </div>
+        </div>
+      </Sectie>
+
+      <Sectie toon="donker" aria-labelledby="neon-payoff">
+        <div className="flex flex-col items-center gap-10 text-center">
+          <LogoBol className="w-full max-w-2xl" />
+          <p
+            id="neon-payoff"
+            className="text-3xl leading-kop font-semibold text-balance sm:text-4xl"
+          >
+            {site.payoff}
+          </p>
         </div>
       </Sectie>
 
