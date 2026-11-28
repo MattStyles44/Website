@@ -4,8 +4,9 @@
  * De rest van de code bouwt alleen `Mail`-objecten en geeft die aan een
  * `MailTransport`. Staan `RESEND_API_KEY` en `MAIL_FROM` ingesteld
  * (src/env.ts), dan verstuurt het standaardtransport de mail via de API van
- * Resend. Zonder die twee schrijft het alleen een regel naar het log en
- * verstuurt het niets.
+ * Resend. Zonder die twee schrijft het in ontwikkeling en test alleen een
+ * regel naar het log; in productie geeft het een fout, zodat het formulier
+ * geen succes meldt als er niets is verstuurd.
  */
 import { env } from "@/env";
 
@@ -48,6 +49,21 @@ export function logTransport(): MailTransport {
         enkeleRegel(
           `[mail niet verstuurd] aan: ${mail.aan} | onderwerp: ${mail.onderwerp} | ${bijlagen} ${bijlagen === 1 ? "bijlage" : "bijlagen"}`,
         ),
+      );
+    },
+  };
+}
+
+/**
+ * Voor productie zonder mailinstellingen: weigert te versturen met een
+ * duidelijke fout. Anders zou het formulier "verstuurd" melden terwijl er
+ * niets de deur uit gaat. De fout komt via de offerte-actie in het log.
+ */
+export function nietIngesteldTransport(): MailTransport {
+  return {
+    async verstuur() {
+      throw new Error(
+        "Mail niet ingesteld: RESEND_API_KEY en MAIL_FROM ontbreken, mail niet verstuurd.",
       );
     },
   };
@@ -165,19 +181,29 @@ function verberg(tekst: string, apiKey: string): string {
 
 /**
  * Kiest het transport bij de instellingen: Resend als `RESEND_API_KEY` en
- * `MAIL_FROM` allebei zijn ingevuld, en anders alleen loggen.
+ * `MAIL_FROM` allebei zijn ingevuld. Anders loggen in ontwikkeling en test,
+ * en in productie een fout geven, zodat een ontbrekende instelling niet
+ * onopgemerkt blijft.
  */
 export function kiesTransport(
-  instellingen: { RESEND_API_KEY?: string; MAIL_FROM?: string },
+  instellingen: {
+    RESEND_API_KEY?: string;
+    MAIL_FROM?: string;
+    NODE_ENV?: string;
+  },
   opties: { fetch?: typeof globalThis.fetch } = {},
 ): MailTransport {
   const apiKey = instellingen.RESEND_API_KEY?.trim();
   const van = instellingen.MAIL_FROM?.trim();
-  if (!apiKey || !van) return logTransport();
+  if (!apiKey || !van) {
+    return instellingen.NODE_ENV === "production"
+      ? nietIngesteldTransport()
+      : logTransport();
+  }
   return resendTransport({ apiKey, van, fetch: opties.fetch });
 }
 
-/** Het transport dat de offerte-actie gebruikt: Resend als dat is ingesteld, anders alleen loggen. */
+/** Het transport dat de offerte-actie gebruikt: Resend als dat is ingesteld, anders loggen (productie: een fout). */
 export const standaardTransport: MailTransport = kiesTransport(env);
 
 export default standaardTransport;
