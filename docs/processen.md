@@ -81,6 +81,7 @@ Mattijn wil zelf projectfoto's, klantcases en teksten toevoegen, zonder technisc
 
 - **Extra MX-record:** er staat een derde MX-record `10 sign-up.nl`, met dezelfde prioriteit als MXroute. Dat stuurt een deel van de inkomende mail naar de webserver. Bij een verhuizing van de website kan dit mail laten verdwijnen of vertragen. Controleren met wie de DNS beheert, en waarschijnlijk verwijderen.
 - **SPF voor de nieuwe site:** als de nieuwe site mail verstuurt namens `@sign-up.nl`, bijvoorbeeld bevestigingsmails, moet de verzenddienst aan SPF worden toegevoegd en DKIM worden ingesteld. Anders komen die mails in de spam.
+- **Status (28 november 2026):** de code verstuurt via Resend, maar `RESEND_API_KEY` en `MAIL_FROM` zijn nog niet ingesteld en het domein is nog niet in Resend geverifieerd. Tot dat gebeurt komt er geen offerte-mail binnen; het formulier toont in productie dan een foutmelding. Zie `docs/voortgang.md`.
 - **Wie is eigenaar:** de registrar is nog niet vastgesteld. De DNS staat bij TransIP, maar dat bewijst niet dat het domein daar ook geregistreerd is. Controleren via de SIDN-whois, en nagaan of het domein op naam van SignUp staat of op naam van het webbureau.
 
 **Bij de overstap moet e-mail ongestoord blijven werken.** Dus alleen het A- en `www`-record wijzigen, de MX-records van MXroute laten staan, en alle oude URL's doorsturen naar de nieuwe (301-redirects) voor behoud van de vindbaarheid.

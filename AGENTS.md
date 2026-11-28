@@ -19,6 +19,7 @@ Lees vóór elke taak de documenten in `docs/`. Ze zijn leidend voor inhoud, vor
 - `docs/brief.md`: bedrijf, doelen, KPI's, doelgroep, onderscheidend vermogen, drempels
 - `docs/merk.md`: merkgevoel, tone of voice, kleuren, lettertypen, beeld
 - `docs/processen.md`: offerteproces, formuliervelden, afspraken, prijzen, garantie, domein en e-mail
+- `docs/voortgang.md`: wat er gedaan is, wat nog openstaat en wat de volgende stap is
 
 Botst een taak met deze documenten, of ontbreekt er informatie? Vraag het, in plaats van zelf iets te verzinnen. Wijzig de documenten in `docs/` alleen als daarom gevraagd wordt.
 
