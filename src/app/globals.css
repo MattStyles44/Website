@@ -110,3 +110,65 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Logo-bol (src/components/logo-bol.tsx, getekend door src/lib/logo-bol.ts):
+ * een bol van puntjes met het logo als band eromheen. Alleen merk-tokens.
+ */
+.bol-scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 0.92;
+  background-color: var(--color-navy);
+  animation: neon-aan 1.8s linear 0.3s both;
+}
+
+/* Zachte blauwe kern achter de puntjes. */
+.bol-kern {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 92%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklab, var(--color-blauw) 55%, transparent),
+    color-mix(in oklab, var(--color-blauw) 18%, transparent) 70%,
+    transparent
+  );
+}
+
+.bol-scene canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Het logo staat op zwart getekend: "screen" laat het zwart wegvallen. */
+.bol-logo {
+  mix-blend-mode: screen;
+}
+
+/* De achterkant van de band schemert zwak door de bol heen. */
+.bol-logo-achter {
+  opacity: 0.08;
+}
+
+/* TODO(human): hoe gaat het bord aan? Nu faden we gewoon in. */
+@keyframes neon-aan {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bol-scene {
+    animation: none;
+  }
+}

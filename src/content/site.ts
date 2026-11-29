@@ -5,6 +5,8 @@
 export const site = {
   naam: "SignUp Reclame",
   slogan: "Signing en visuele communicatie in Groningen",
+  /** De pay-off onder de logo-bol op de homepage. De slogan hierboven blijft voor zoekmachines. */
+  payoff: "SignUp voor meer zichtbaarheid",
   regio: "Groningen en Noord-Nederland (Groningen, Friesland, Drenthe)",
   ervaring: "25 jaar",
   reactiebelofte: "Reactie binnen 24 uur op werkdagen",
