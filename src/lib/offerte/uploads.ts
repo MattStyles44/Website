@@ -38,7 +38,7 @@ export function gekozenBestanden(bestanden: Bestand[]): Bestand[] {
   return bestanden.filter((bestand) => !isLeegBestandsveld(bestand));
 }
 
-function extensie(naam: string): string | undefined {
+export function extensie(naam: string): string | undefined {
   const punt = naam.lastIndexOf(".");
   return punt === -1 ? undefined : naam.slice(punt + 1).toLowerCase();
 }

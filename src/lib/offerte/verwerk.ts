@@ -1,16 +1,20 @@
 /**
- * Verwerkt een offerteaanvraag: spamcontrole, rate limit, validatie en de twee
- * e-mails. Alles wat van buiten komt (transport, limiter, tijd) wordt
- * meegegeven, zodat de verwerking los te testen is.
+ * Verwerkt een offerteaanvraag: spamcontrole, rate limit, validatie, opslaan
+ * en de twee e-mails. Alles wat van buiten komt (opslag, transport, limiter,
+ * tijd, id) wordt meegegeven, zodat de verwerking los te testen is.
+ *
+ * Volgorde: eerst bewaren, dan mailen. Mislukt de mail, dan is de aanvraag
+ * niet weg: die staat op de server, en het log noemt het nummer.
  */
 import { site } from "@/content/site";
-import type { Bijlage, MailTransport } from "@/lib/mail";
+import type { Bijlage, Mail, MailTransport } from "@/lib/mail";
 import {
   parseAanvraag,
   type Fouten,
   type Velden,
 } from "@/lib/offerte/aanvraag";
 import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
+import type { AanvraagOpslag } from "@/lib/offerte/opslag";
 import { isSpam } from "@/lib/offerte/spam";
 import {
   gekozenBestanden,
@@ -33,6 +37,9 @@ const berichten = {
   geenBevestiging: `We hebben je aanvraag ontvangen, maar konden je geen bevestiging mailen. Twijfel je? Stuur een WhatsApp of bel ${site.telefoon.weergave}.`,
 } as const;
 
+/** Wachttijden tussen de pogingen om een mail te versturen (3 pogingen). */
+export const mailWachttijden = [500, 2000] as const;
+
 function alsBijlage(bestand: Bestand): Bijlage {
   return {
     naam: bestand.naam,
@@ -41,12 +48,42 @@ function alsBijlage(bestand: Bestand): Bijlage {
   };
 }
 
+const wachtEcht = (ms: number) =>
+  new Promise<void>((klaar) => setTimeout(klaar, ms));
+
+/** Verstuurt een mail; mislukt het, dan nog een keer na elke wachttijd. */
+export async function verstuurMetHerhaling(
+  transport: MailTransport,
+  mail: Mail,
+  wacht: (ms: number) => Promise<void> = wachtEcht,
+  wachttijden: readonly number[] = mailWachttijden,
+): Promise<void> {
+  for (let poging = 0; ; poging++) {
+    try {
+      await transport.verstuur(mail);
+      return;
+    } catch (fout) {
+      const volgende = wachttijden[poging];
+      if (volgende === undefined) throw fout;
+      console.warn(
+        `Mail "${mail.onderwerp}": poging ${poging + 1} mislukt, opnieuw over ${volgende} ms.`,
+      );
+      await wacht(volgende);
+    }
+  }
+}
+
 export async function verwerkAanvraag(
   invoer: { velden: Velden; bestanden: Bestand[]; ip: string },
   deps: {
+    opslag: AanvraagOpslag;
     transport: MailTransport;
     limiter: { magDoor(sleutel: string, nu: number): boolean };
     nu: Date;
+    /** Maakt het nummer van de aanvraag. */
+    maakId: () => string;
+    /** Wachten tussen mailpogingen; tests geven een directe versie mee. */
+    wacht?: (ms: number) => Promise<void>;
   },
 ): Promise<VerwerkResultaat> {
   // 1. Spam: doen alsof alles goed ging, zonder te mailen of de limiet te gebruiken.
@@ -70,20 +107,55 @@ export async function verwerkAanvraag(
     return { status: "ongeldig", bericht: berichten.ongeldig, fouten };
   }
 
-  // 4. Eerst de aanvraag naar SignUp, daarna de bevestiging naar de klant.
+  // 4. Eerst bewaren. Lukt dat niet, dan niet mailen: de klant krijgt de
+  //    andere contactmogelijkheden, en de fout staat in het log.
+  const id = deps.maakId();
   const bijlagen = gekozenBestanden(invoer.bestanden).map(alsBijlage);
+  let plek: string;
   try {
-    await deps.transport.verstuur(
-      maakInterneMail(aanvraag.aanvraag, bijlagen, { nu: deps.nu }),
+    plek = await deps.opslag.bewaar({
+      id,
+      ontvangen: deps.nu,
+      aanvraag: aanvraag.aanvraag,
+      bijlagen,
+    });
+  } catch (fout) {
+    console.error(`Offerteaanvraag ${id}: niet bewaard.`, fout);
+    return { status: "fout", bericht: berichten.nietVerstuurd };
+  }
+
+  // 5. Dan de aanvraag naar SignUp, daarna de bevestiging naar de klant.
+  //    Elke mail heeft een vaste sleutel, zodat een nieuwe poging nooit dubbel aankomt.
+  try {
+    await verstuurMetHerhaling(
+      deps.transport,
+      {
+        ...maakInterneMail(aanvraag.aanvraag, bijlagen, { nu: deps.nu, id }),
+        sleutel: `offerte-${id}-intern`,
+      },
+      deps.wacht,
     );
   } catch (fout) {
-    console.error("Offerteaanvraag: interne mail niet verstuurd.", fout);
+    console.error(
+      `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
+      fout,
+    );
     return { status: "fout", bericht: berichten.nietVerstuurd };
   }
   try {
-    await deps.transport.verstuur(maakBevestigingsMail(aanvraag.aanvraag));
+    await verstuurMetHerhaling(
+      deps.transport,
+      {
+        ...maakBevestigingsMail(aanvraag.aanvraag),
+        sleutel: `offerte-${id}-bevestiging`,
+      },
+      deps.wacht,
+    );
   } catch (fout) {
-    console.error("Offerteaanvraag: bevestigingsmail niet verstuurd.", fout);
+    console.error(
+      `Offerteaanvraag ${id}: bevestigingsmail niet verstuurd.`,
+      fout,
+    );
     return { status: "fout", bericht: berichten.geenBevestiging };
   }
 

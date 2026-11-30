@@ -80,6 +80,24 @@ describe("resendTransport", () => {
     expect(aanroep?.init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("stuurt de sleutel van de mail mee als Idempotency-Key, en anders niet", async () => {
+    const { fetch, aanroepen } = nepFetch();
+    const transport = resendTransport({
+      apiKey: SLEUTEL,
+      van: "offerte@voorbeeld.nl",
+      fetch,
+    });
+    await transport.verstuur({ ...mail, sleutel: "offerte-123-intern" });
+    await transport.verstuur(mail);
+    expect(new Headers(aanroepen[0]?.init.headers).get("idempotency-key")).toBe(
+      "offerte-123-intern",
+    );
+    expect(new Headers(aanroepen[1]?.init.headers).has("idempotency-key")).toBe(
+      false,
+    );
+    expect(lichaam(aanroepen[0])).not.toHaveProperty("sleutel");
+  });
+
   it("zet afzender, ontvanger, inhoud, antwoordadres en bijlagen in het lichaam", async () => {
     const { fetch, aanroepen } = nepFetch();
     await resendTransport({

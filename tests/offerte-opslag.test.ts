@@ -1,0 +1,165 @@
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Aanvraag } from "@/lib/offerte/aanvraag";
+import {
+  kiesOpslag,
+  logOpslag,
+  mapNaam,
+  nietIngesteldeOpslag,
+  schijfOpslag,
+  type AanvraagRecord,
+} from "@/lib/offerte/opslag";
+
+const NU = new Date("2026-06-01T08:00:00Z");
+const ID = "0b7c6f2e-5d0a-4c1e-9a43-2f3b8e1d9c11";
+
+const aanvraag: Aanvraag = {
+  naam: "Sara Mulder",
+  email: "sara@mulder.nl",
+  telefoon: "+31 6 1234 5678",
+  plaats: "Emmen",
+  categorie: "interieur",
+  dienst: "fotobehang",
+  details: { breedteCm: 450, hoogteCm: 270 },
+};
+
+let map: string;
+
+beforeEach(async () => {
+  map = await mkdtemp(path.join(tmpdir(), "signup-opslag-"));
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await rm(map, { recursive: true, force: true });
+});
+
+describe("schijfOpslag", () => {
+  it("schrijft de aanvraag en de bijlagen in een eigen map", async () => {
+    const plek = await schijfOpslag(map).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [
+        {
+          naam: "Gevel voorkant.JPG",
+          type: "image/jpeg",
+          inhoud: new Uint8Array([1, 2, 3]),
+        },
+        { naam: "logo.eps", type: "", inhoud: new Uint8Array([4]) },
+      ],
+    });
+
+    expect(plek).toBe(path.join(map, "aanvragen", `2026-06-01-${ID}`));
+    expect((await readdir(plek)).sort()).toEqual([
+      "aanvraag.json",
+      "bijlage-1.jpg",
+      "bijlage-2.eps",
+    ]);
+    const record = JSON.parse(
+      await readFile(path.join(plek, "aanvraag.json"), "utf8"),
+    ) as AanvraagRecord;
+    expect(record).toMatchObject({
+      versie: 1,
+      id: ID,
+      ontvangen: NU.toISOString(),
+      aanvraag,
+    });
+    expect(record.bijlagen[0]).toEqual({
+      naam: "Gevel voorkant.JPG",
+      type: "image/jpeg",
+      bytes: 3,
+      bestand: "bijlage-1.jpg",
+    });
+    expect([...(await readFile(path.join(plek, "bijlage-1.jpg")))]).toEqual([
+      1, 2, 3,
+    ]);
+    // Alleen leesbaar voor de server zelf.
+    expect((await stat(path.join(plek, "aanvraag.json"))).mode & 0o077).toBe(0);
+    // Geen tijdelijke map achtergelaten.
+    expect(await readdir(path.join(map, "aanvragen"))).toEqual([
+      `2026-06-01-${ID}`,
+    ]);
+  });
+
+  it("schrijft nooit buiten de map, wat de bestandsnaam ook is", async () => {
+    const plek = await schijfOpslag(map).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [
+        { naam: "../../etc/passwd", type: "", inhoud: new Uint8Array([1]) },
+        { naam: "x.p/../df", type: "", inhoud: new Uint8Array([1]) },
+      ],
+    });
+    expect((await readdir(plek)).sort()).toEqual([
+      "aanvraag.json",
+      "bijlage-1.bin",
+      "bijlage-2.bin",
+    ]);
+  });
+
+  it("weigert een ongeldig id en laat geen halve aanvraag staan", async () => {
+    await expect(
+      schijfOpslag(map).bewaar({
+        id: "../x",
+        ontvangen: NU,
+        aanvraag,
+        bijlagen: [],
+      }),
+    ).rejects.toThrow(/ongeldig aanvraag-id/);
+  });
+
+  it("overschrijft een bestaande aanvraag niet", async () => {
+    const opslag = schijfOpslag(map);
+    const invoer = { id: ID, ontvangen: NU, aanvraag, bijlagen: [] };
+    await opslag.bewaar(invoer);
+    await expect(opslag.bewaar(invoer)).rejects.toThrow(/niet bewaard/);
+    const rest = await readdir(path.join(map, "aanvragen"));
+    expect(rest).toEqual([`2026-06-01-${ID}`]);
+  });
+});
+
+describe("mapNaam", () => {
+  it("zet de datum vooraan", () => {
+    expect(mapNaam(ID, NU)).toBe(`2026-06-01-${ID}`);
+  });
+});
+
+describe("kiesOpslag", () => {
+  it("gebruikt de schijf als DATA_DIR is ingesteld", async () => {
+    const plek = await kiesOpslag({ DATA_DIR: map }).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+    });
+    expect(plek.startsWith(map)).toBe(true);
+  });
+
+  it("logt alleen in ontwikkeling en test", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await kiesOpslag({ NODE_ENV: "test" }).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+    });
+    await logOpslag().bewaar({ id: ID, ontvangen: NU, aanvraag, bijlagen: [] });
+    expect(info).toHaveBeenCalledTimes(2);
+  });
+
+  it("weigert in productie zonder DATA_DIR", async () => {
+    const invoer = { id: ID, ontvangen: NU, aanvraag, bijlagen: [] };
+    await expect(
+      kiesOpslag({ NODE_ENV: "production" }).bewaar(invoer),
+    ).rejects.toThrow(/DATA_DIR/);
+    await expect(nietIngesteldeOpslag().bewaar(invoer)).rejects.toThrow(
+      /DATA_DIR/,
+    );
+  });
+});

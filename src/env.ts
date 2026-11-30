@@ -38,6 +38,13 @@ export const envSchema = z.object({
       "Vul een e-mailadres in, of een naam met adres: Naam <adres@domein.nl>.",
     )
     .optional(),
+  // Map op de server waarin elke offerteaanvraag wordt bewaard (absoluut pad,
+  // buiten de app, met backup). Verplicht op de productiesite.
+  DATA_DIR: z
+    .string()
+    .trim()
+    .refine((map) => map.startsWith("/"), "Gebruik een absoluut pad.")
+    .optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -56,6 +63,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     SANITY_WEBHOOK_SECRET: emptyToUndefined(source.SANITY_WEBHOOK_SECRET),
     RESEND_API_KEY: emptyToUndefined(source.RESEND_API_KEY),
     MAIL_FROM: emptyToUndefined(source.MAIL_FROM),
+    DATA_DIR: emptyToUndefined(source.DATA_DIR),
   });
 
   if (!result.success) {
@@ -101,6 +109,7 @@ export function ontbrekendVoorProductie(instellingen: Env): string[] {
   const verplicht = {
     RESEND_API_KEY: instellingen.RESEND_API_KEY,
     MAIL_FROM: instellingen.MAIL_FROM,
+    DATA_DIR: instellingen.DATA_DIR,
   };
   return Object.entries(verplicht)
     .filter(([, waarde]) => waarde === undefined)

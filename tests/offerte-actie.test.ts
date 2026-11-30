@@ -47,9 +47,14 @@ describe("verstuurOfferte", () => {
 
     const resultaat = await verstuurOfferte(null, data);
     expect(resultaat.status).toBe("ok");
-    // Twee mails: de aanvraag (met één bijlage) en de bevestiging.
-    expect(info).toHaveBeenCalledTimes(2);
-    expect(String(info.mock.calls[0]?.[0])).toContain("1 bijlage");
+    // Zonder DATA_DIR wordt niets bewaard (één logregel), daarna twee mails:
+    // de aanvraag (met één bijlage) en de bevestiging.
+    const regels = info.mock.calls.map((aanroep: unknown[]) =>
+      String(aanroep[0]),
+    );
+    expect(regels).toHaveLength(3);
+    expect(regels[0]).toContain("[aanvraag niet bewaard]");
+    expect(regels[1]).toContain("1 bijlage");
   });
 
   it("geeft veldfouten terug in de vorm van useActionState", async () => {

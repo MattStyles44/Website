@@ -23,6 +23,11 @@ export interface Mail {
   tekst: string;
   html: string;
   bijlagen: Bijlage[];
+  /**
+   * Unieke sleutel per mail. Resend verstuurt een mail met dezelfde sleutel
+   * maar één keer, zodat een nieuwe poging nooit een dubbele mail geeft.
+   */
+  sleutel?: string;
 }
 
 export interface MailTransport {
@@ -76,8 +81,8 @@ function enkeleRegel(tekst: string): string {
 const resendUrl = "https://api.resend.com/emails";
 
 /**
- * Verstuurt mail via de API van Resend: één POST per mail, zonder nieuwe
- * pogingen. Een foutstatus, een netwerkfout of een time-out geeft een
+ * Verstuurt mail via de API van Resend: één POST per mail. Nieuwe pogingen
+ * regelt de aanroeper (zie `metHerhaling`), met `Mail.sleutel` tegen dubbele mail. Een foutstatus, een netwerkfout of een time-out geeft een
  * afgewezen promise; de foutmelding bevat nooit de API-sleutel.
  */
 export function resendTransport(opties: {
@@ -103,6 +108,9 @@ export function resendTransport(opties: {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
+            ...(mail.sleutel !== undefined && {
+              "Idempotency-Key": mail.sleutel,
+            }),
           },
           body: JSON.stringify(resendLichaam(van, mail)),
           signal: signaal,
