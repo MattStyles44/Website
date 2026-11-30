@@ -28,9 +28,17 @@ export const maxBestanden = 10;
  */
 export const maxTotaleGrootte = 4 * 1024 * 1024;
 
-/** Een leeg bestandsveld: het formulier stuurt dan een naamloos bestand van 0 bytes mee. */
+/**
+ * Een leeg bestandsveld: de browser stuurt dan een naamloos bestand van 0
+ * bytes mee. Op de server heet dat bestand "undefined": de multipart-parser
+ * van Next.js (busboy) slaat een lege bestandsnaam over, en React maakt er
+ * dan `new File(inhoud, undefined)` van. Beide vormen tellen als leeg.
+ */
 export function isLeegBestandsveld(bestand: Bestand): boolean {
-  return bestand.naam === "" && bestand.inhoud.byteLength === 0;
+  return (
+    bestand.inhoud.byteLength === 0 &&
+    (bestand.naam === "" || bestand.naam === "undefined")
+  );
 }
 
 /** De bestanden die echt zijn gekozen, zonder lege bestandsvelden. */
