@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { env, parseEnv } from "@/env";
+import {
+  controleerOpstart,
+  env,
+  isProductie,
+  ontbrekendVoorProductie,
+  parseEnv,
+} from "@/env";
 
 describe("parseEnv", () => {
   it("applies defaults when variables are missing", () => {
@@ -67,5 +73,80 @@ describe("parseEnv", () => {
   it("exports a validated env object", () => {
     expect(env.NODE_ENV).toBe("test");
     expect(typeof env.APP_NAME).toBe("string");
+  });
+});
+
+describe("productie herkennen", () => {
+  const productie = parseEnv({
+    NODE_ENV: "production",
+    APP_URL: "https://www.sign-up.nl",
+  });
+
+  it("alleen een productiebuild op het eigen domein is productie", () => {
+    expect(isProductie(productie)).toBe(true);
+    expect(
+      isProductie({ ...productie, APP_URL: "https://www.sign-up.nl/" }),
+    ).toBe(true);
+    expect(
+      isProductie({
+        ...productie,
+        APP_URL: "https://signup-reclame.vercel.app",
+      }),
+    ).toBe(false);
+    expect(
+      isProductie({ ...productie, APP_URL: "http://www.sign-up.nl" }),
+    ).toBe(false);
+    expect(isProductie({ ...productie, NODE_ENV: "development" })).toBe(false);
+  });
+
+  it("noemt de ontbrekende mailvariabelen", () => {
+    expect(ontbrekendVoorProductie(productie)).toEqual([
+      "RESEND_API_KEY",
+      "MAIL_FROM",
+    ]);
+    expect(
+      ontbrekendVoorProductie({
+        ...productie,
+        RESEND_API_KEY: "re_abc",
+        MAIL_FROM: "offerte@sign-up.nl",
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("controleerOpstart", () => {
+  const productie = parseEnv({
+    NODE_ENV: "production",
+    APP_URL: "https://www.sign-up.nl",
+  });
+
+  it("stopt de productieserver als de mail niet is ingesteld", () => {
+    expect(() =>
+      controleerOpstart(productie, "phase-production-server"),
+    ).toThrow(/RESEND_API_KEY, MAIL_FROM/);
+  });
+
+  it("laat de productieserver starten als alles is ingesteld", () => {
+    expect(() =>
+      controleerOpstart(
+        { ...productie, RESEND_API_KEY: "re_abc", MAIL_FROM: "a@sign-up.nl" },
+        "phase-production-server",
+      ),
+    ).not.toThrow();
+  });
+
+  it("controleert niets tijdens de build, op previews of in ontwikkeling", () => {
+    expect(() =>
+      controleerOpstart(productie, "phase-production-build"),
+    ).not.toThrow();
+    expect(() =>
+      controleerOpstart(
+        { ...productie, APP_URL: "https://signup-reclame.vercel.app" },
+        "phase-production-server",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      controleerOpstart(parseEnv({}), "phase-development-server"),
+    ).not.toThrow();
   });
 });

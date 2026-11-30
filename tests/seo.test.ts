@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import robots from "@/app/robots";
+import { maakRobots } from "@/lib/seo/robots";
 import sitemap from "@/app/sitemap";
 import { alleDiensten, categorieen } from "@/content/diensten";
 import {
@@ -40,12 +41,29 @@ describe("sitemap", () => {
 });
 
 describe("robots", () => {
-  it("staat de site toe en wijst naar de sitemap", () => {
-    const result = robots();
-    expect(result.sitemap).toBe(
-      new URL("/sitemap.xml", env.APP_URL).toString(),
-    );
+  it("staat de productiesite toe en wijst naar de sitemap", () => {
+    const result = maakRobots({
+      NODE_ENV: "production",
+      APP_URL: "https://www.sign-up.nl",
+    });
+    expect(result.sitemap).toBe("https://www.sign-up.nl/sitemap.xml");
     expect(result.rules).toMatchObject({ userAgent: "*", allow: "/" });
+  });
+
+  it("weert zoekmachines van previews en testservers, zonder sitemap", () => {
+    for (const instellingen of [
+      { NODE_ENV: "production", APP_URL: "https://signup-reclame.vercel.app" },
+      { NODE_ENV: "production", APP_URL: "https://sign-up.nl" },
+      { NODE_ENV: "development", APP_URL: "https://www.sign-up.nl" },
+    ] as const) {
+      const result = maakRobots(instellingen);
+      expect(result.sitemap, instellingen.APP_URL).toBeUndefined();
+      expect(result.rules).toEqual({ userAgent: "*", disallow: "/" });
+    }
+  });
+
+  it("de route gebruikt de huidige omgeving", () => {
+    expect(robots()).toEqual(maakRobots(env));
   });
 });
 

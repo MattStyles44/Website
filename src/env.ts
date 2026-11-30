@@ -80,5 +80,55 @@ function isAfzender(waarde: string): boolean {
   return z.email().safeParse(adres).success;
 }
 
+/** De enige URL waarop de site als productie geldt (canonical, sitemap, indexering). */
+export const PRODUCTIE_URL = "https://www.sign-up.nl";
+
+/**
+ * Of dit de echte productiesite is: een productiebuild met `APP_URL` op het
+ * eigen domein. Previews, testservers en ontwikkeling vallen hierbuiten.
+ */
+export function isProductie(
+  instellingen: Pick<Env, "NODE_ENV" | "APP_URL">,
+): boolean {
+  return (
+    instellingen.NODE_ENV === "production" &&
+    new URL(instellingen.APP_URL).origin === PRODUCTIE_URL
+  );
+}
+
+/** De variabelen die op de productiesite niet mogen ontbreken. */
+export function ontbrekendVoorProductie(instellingen: Env): string[] {
+  const verplicht = {
+    RESEND_API_KEY: instellingen.RESEND_API_KEY,
+    MAIL_FROM: instellingen.MAIL_FROM,
+  };
+  return Object.entries(verplicht)
+    .filter(([, waarde]) => waarde === undefined)
+    .map(([naam]) => naam);
+}
+
+/**
+ * Controle bij het opstarten van de server. Op de productiesite stopt de
+ * server met een duidelijke fout als een verplichte variabele ontbreekt,
+ * zodat een aanvraag niet pas bij de eerste klant blijkt te mislukken.
+ * Tijdens `next build` wordt niets gecontroleerd.
+ */
+export function controleerOpstart(
+  instellingen: Env,
+  fase: string | undefined,
+): void {
+  if (fase === "phase-production-build") return;
+  if (!isProductie(instellingen)) return;
+  const ontbrekend = ontbrekendVoorProductie(instellingen);
+  if (ontbrekend.length > 0) {
+    throw new Error(
+      `Productie (${PRODUCTIE_URL}) start niet: deze variabelen ontbreken: ${ontbrekend.join(", ")}.`,
+    );
+  }
+}
+
+/** Next.js-fase (`phase-production-build`, `phase-production-server`, ...). */
+export const nextFase: string | undefined = process.env.NEXT_PHASE;
+
 /** Validated environment, parsed once at startup. */
 export const env: Env = parseEnv(process.env);
