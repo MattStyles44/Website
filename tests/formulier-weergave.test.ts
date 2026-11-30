@@ -244,4 +244,20 @@ describe("na het versturen", () => {
     expect(tekst(markup)).toContain("Bedankt, we hebben het.");
     expect(markup).not.toMatch(/role="alert"/);
   });
+
+  it("toont de bevestiging, geen fout, als alleen de bevestigingsmail mislukte", () => {
+    const markup = formulier({
+      resultaat: {
+        status: "ok-zonder-bevestiging",
+        bericht: "Bedankt, we hebben je aanvraag ontvangen.",
+      },
+    });
+    expect(markup).not.toMatch(/<form\b/);
+    expect(markup).toMatch(/role="status"/);
+    expect(markup).not.toMatch(/role="alert"/);
+    expect(tekst(markup)).toContain(
+      "Bedankt, we hebben je aanvraag ontvangen.",
+    );
+    expect(tekst(markup)).not.toContain("Er ging iets mis");
+  });
 });

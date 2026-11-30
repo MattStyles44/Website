@@ -118,7 +118,12 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     if (resultaat !== null && !bezig) meldingRef.current?.focus();
   }, [resultaat, bezig]);
 
-  if (resultaat?.status === "ok") {
+  // Ook als alleen de bevestigingsmail mislukte: de aanvraag is binnen, dus
+  // geen foutmelding, anders verstuurt de klant hem nog een keer.
+  if (
+    resultaat?.status === "ok" ||
+    resultaat?.status === "ok-zonder-bevestiging"
+  ) {
     return <Bevestiging bericht={resultaat.bericht} meldingRef={meldingRef} />;
   }
 
