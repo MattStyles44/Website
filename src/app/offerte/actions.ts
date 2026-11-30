@@ -1,6 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { headers } from "next/headers";
 
 import { env } from "@/env";
@@ -11,7 +12,9 @@ import { maakRateLimiter } from "@/lib/offerte/spam";
 import type { Bestand } from "@/lib/offerte/uploads";
 import { verwerkAanvraag, type VerwerkResultaat } from "@/lib/offerte/verwerk";
 
-// Maximaal 5 aanvragen per uur per IP-adres, per serverproces.
+// Maximaal 5 geldige aanvragen per uur, per IP-adres en per e-mailadres. De
+// site draait als één serverproces op de VPS, dus de telling in het geheugen
+// geldt voor alle bezoekers (en begint opnieuw na een herstart).
 const limiter = maakRateLimiter({ max: 5, vensterMs: 60 * 60 * 1000 });
 const opslag = kiesOpslag(env);
 
@@ -37,8 +40,7 @@ export async function verstuurOfferte(
   }
   const velden: Velden = Object.fromEntries(tekstvelden);
 
-  const doorgestuurdVoor = (await headers()).get("x-forwarded-for");
-  const ip = doorgestuurdVoor?.split(",")[0]?.trim() || "onbekend";
+  const ip = bezoekerIp(await headers());
 
   return verwerkAanvraag(
     { velden, bestanden, ip },
@@ -50,4 +52,16 @@ export async function verstuurOfferte(
       maakId: randomUUID,
     },
   );
+}
+
+/**
+ * Het IP-adres van de bezoeker, uit `X-Real-IP`. Die header zet de reverse
+ * proxy op de server (Caddy of nginx) zelf, en overschrijft wat de bezoeker
+ * meestuurt. `X-Forwarded-For` kan de bezoeker vervalsen en wordt daarom niet
+ * gebruikt. Zonder geldig adres: `undefined` (dan telt alleen de limiet per
+ * e-mailadres).
+ */
+function bezoekerIp(koppen: Headers): string | undefined {
+  const waarde = koppen.get("x-real-ip")?.trim();
+  return waarde !== undefined && isIP(waarde) !== 0 ? waarde : undefined;
 }

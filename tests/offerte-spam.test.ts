@@ -1,12 +1,40 @@
 import { describe, expect, it } from "vitest";
 
-import { isSpam, maakRateLimiter } from "@/lib/offerte/spam";
+import {
+  invulduurVeld,
+  isSpam,
+  maakRateLimiter,
+  minimaleInvulduurMs,
+} from "@/lib/offerte/spam";
 
 describe("isSpam", () => {
   it("kijkt alleen naar het honeypotveld website", () => {
     expect(isSpam({ website: "a" })).toBe(true);
     expect(isSpam({ website: "\t\n " })).toBe(false);
     expect(isSpam({ naam: "http://spam", toelichting: "koop nu" })).toBe(false);
+  });
+});
+
+describe("isSpam met invulduur", () => {
+  it("weert een formulier dat sneller dan een mens is verstuurd", () => {
+    expect(isSpam({ [invulduurVeld]: "1200" })).toBe(true);
+    expect(isSpam({ [invulduurVeld]: String(minimaleInvulduurMs - 1) })).toBe(
+      true,
+    );
+    expect(isSpam({ [invulduurVeld]: "geen getal" })).toBe(true);
+    expect(isSpam({ [invulduurVeld]: "-5" })).toBe(true);
+  });
+
+  it("laat een normaal ingevuld formulier door", () => {
+    expect(isSpam({ [invulduurVeld]: String(minimaleInvulduurMs) })).toBe(
+      false,
+    );
+    expect(isSpam({ [invulduurVeld]: "95000" })).toBe(false);
+  });
+
+  it("laat zonder invulduur alleen de honeypot tellen", () => {
+    expect(isSpam({})).toBe(false);
+    expect(isSpam({ [invulduurVeld]: " " })).toBe(false);
   });
 });
 

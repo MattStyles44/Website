@@ -70,7 +70,11 @@ describe("verwerkAanvraag", () => {
     expect(intern.antwoordAan).toBe("sara@mulder.nl");
     expect(intern.bijlagen).toEqual([pdf]);
     expect(bevestiging.aan).toBe("sara@mulder.nl");
-    expect(deps.magDoor).toHaveBeenCalledWith("1.1.1.1", NU.getTime());
+    expect(deps.magDoor).toHaveBeenCalledWith("ip:1.1.1.1", NU.getTime());
+    expect(deps.magDoor).toHaveBeenCalledWith(
+      "email:sara@mulder.nl",
+      NU.getTime(),
+    );
   });
 
   it("geeft een bestand zonder type een standaardtype mee", async () => {
@@ -103,15 +107,72 @@ describe("verwerkAanvraag", () => {
     expect(deps.transport.verstuurd).toEqual([]);
   });
 
-  it("controleert niets meer als de limiet is bereikt", async () => {
+  it("bewaart en mailt niets meer als de limiet is bereikt", async () => {
     const deps = opzet(0);
     const resultaat = await verwerkAanvraag(
-      { velden: { ...velden, email: "" }, bestanden: [], ip: "1" },
+      { velden, bestanden: [], ip: "1" },
       deps,
     );
     expect(resultaat.status).toBe("te-vaak");
     expect(resultaat).not.toHaveProperty("fouten");
     expect(resultaat.bericht).toContain(site.telefoon.weergave);
+    expect(deps.opslag.bewaard).toEqual([]);
+    expect(deps.transport.verstuurd).toEqual([]);
+  });
+
+  it("telt een aanvraag met fouten niet mee voor de limiet", async () => {
+    const deps = opzet(1);
+    const fout = await verwerkAanvraag(
+      { velden: { ...velden, email: "" }, bestanden: [], ip: "1" },
+      deps,
+    );
+    expect(fout.status).toBe("ongeldig");
+    expect(deps.magDoor).not.toHaveBeenCalled();
+    const goed = await verwerkAanvraag(
+      { velden, bestanden: [], ip: "1" },
+      deps,
+    );
+    expect(goed.status).toBe("ok");
+  });
+
+  it("limiteert ook per e-mailadres, ongeacht hoofdletters of IP-adres", async () => {
+    const deps = opzet(1);
+    const eerste = await verwerkAanvraag(
+      { velden, bestanden: [], ip: "1.1.1.1" },
+      deps,
+    );
+    const tweede = await verwerkAanvraag(
+      {
+        velden: { ...velden, email: "Sara@Mulder.nl" },
+        bestanden: [],
+        ip: "2.2.2.2",
+      },
+      deps,
+    );
+    expect(eerste.status).toBe("ok");
+    expect(tweede.status).toBe("te-vaak");
+  });
+
+  it("gebruikt zonder IP-adres alleen de limiet per e-mailadres", async () => {
+    const deps = opzet(1);
+    const sara = await verwerkAanvraag(
+      { velden, bestanden: [], ip: undefined },
+      deps,
+    );
+    const kees = await verwerkAanvraag(
+      {
+        velden: { ...velden, email: "kees@smit.nl" },
+        bestanden: [],
+        ip: undefined,
+      },
+      deps,
+    );
+    expect(sara.status).toBe("ok");
+    expect(kees.status).toBe("ok");
+    expect(deps.magDoor.mock.calls.map(([sleutel]) => sleutel)).toEqual([
+      "email:sara@mulder.nl",
+      "email:kees@smit.nl",
+    ]);
   });
 
   it("meldt veld- en bestandsfouten in één keer", async () => {

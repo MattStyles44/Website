@@ -75,12 +75,27 @@ export async function verstuurMetHerhaling(
   }
 }
 
+type Limiter = { magDoor(sleutel: string, nu: number): boolean };
+
+/** Beide limieten moeten het toestaan; zonder IP-adres telt alleen het e-mailadres. */
+function binnenLimiet(
+  limiter: Limiter,
+  ip: string | undefined,
+  email: string,
+  nu: Date,
+): boolean {
+  const tijd = nu.getTime();
+  if (ip !== undefined && !limiter.magDoor(`ip:${ip}`, tijd)) return false;
+  return limiter.magDoor(`email:${email.toLowerCase()}`, tijd);
+}
+
 export async function verwerkAanvraag(
-  invoer: { velden: Velden; bestanden: Bestand[]; ip: string },
+  /** `ip` is het adres van de bezoeker, of `undefined` als dat niet bekend is. */
+  invoer: { velden: Velden; bestanden: Bestand[]; ip: string | undefined },
   deps: {
     opslag: AanvraagOpslag;
     transport: MailTransport;
-    limiter: { magDoor(sleutel: string, nu: number): boolean };
+    limiter: Limiter;
     nu: Date;
     /** Maakt het nummer van de aanvraag. */
     maakId: () => string;
@@ -93,12 +108,7 @@ export async function verwerkAanvraag(
     return { status: "ok", bericht: berichten.ok };
   }
 
-  // 2. Rate limit: elke andere aanvraag telt mee, geldig of niet.
-  if (!deps.limiter.magDoor(invoer.ip, deps.nu.getTime())) {
-    return { status: "te-vaak", bericht: berichten.teVaak };
-  }
-
-  // 3. Velden en bestanden samen controleren, zodat alle meldingen in één keer komen.
+  // 2. Velden en bestanden samen controleren, zodat alle meldingen in één keer komen.
   const aanvraag = parseAanvraag(invoer.velden, { nu: deps.nu });
   const uploads = valideerUploads(invoer.bestanden);
   if (!aanvraag.ok || !uploads.ok) {
@@ -107,6 +117,14 @@ export async function verwerkAanvraag(
       ...(uploads.ok ? {} : { bestanden: uploads.fout }),
     };
     return { status: "ongeldig", bericht: berichten.ongeldig, fouten };
+  }
+
+  // 3. Limiet: alleen geldige aanvragen tellen, per IP-adres (als dat bekend
+  //    is) en per e-mailadres. Wie een veld vergeet, raakt dus geen kans kwijt.
+  if (
+    !binnenLimiet(deps.limiter, invoer.ip, aanvraag.aanvraag.email, deps.nu)
+  ) {
+    return { status: "te-vaak", bericht: berichten.teVaak };
   }
 
   // 4. Eerst bewaren. Lukt dat niet, dan niet mailen: de klant krijgt de
