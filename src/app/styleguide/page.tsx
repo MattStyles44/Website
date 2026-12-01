@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import {
@@ -27,6 +28,7 @@ import { merkKleuren, type MerkKleur } from "@/content/merk";
 import { offerteKnop } from "@/content/navigatie";
 import { categoriePad, paginas } from "@/content/paginas";
 import { site } from "@/content/site";
+import { env, isProductie } from "@/env";
 import { contrast, contrastLabel } from "@/lib/kleuren";
 
 // Alleen voor intern gebruik: niet in zoekmachines, de sitemap of het menu.
@@ -66,6 +68,8 @@ const categorieOpties = categorieen.map((categorie) => ({
 const voertuigDiensten = getCategorie("voertuigreclame")?.diensten ?? [];
 
 export default function Styleguide() {
+  // Alleen voor ontwikkeling en previews: op de productiesite bestaat deze pagina niet.
+  if (isProductie(env)) notFound();
   const kleuren = Object.keys(merkKleuren) as MerkKleur[];
   const voorbeeldKaarten = categorieen.slice(0, 3);
 
