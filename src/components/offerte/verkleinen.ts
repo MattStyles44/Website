@@ -72,14 +72,19 @@ async function verkleinFoto(bestand: File): Promise<File> {
  * dezelfde volgorde. Een foto die niet lukt, gaat als origineel mee.
  */
 export async function verkleinFotos(bestanden: readonly File[]) {
-  return Promise.all(
-    bestanden.map(async (bestand) => {
-      if (!moetVerkleinen(bestand)) return bestand;
-      try {
-        return await verkleinFoto(bestand);
-      } catch {
-        return bestand;
-      }
-    }),
-  );
+  // Eén voor één: een volle foto kost honderden MB geheugen, en meerdere
+  // tegelijk kan een telefoon niet aan.
+  const uit: File[] = [];
+  for (const bestand of bestanden) {
+    if (!moetVerkleinen(bestand)) {
+      uit.push(bestand);
+      continue;
+    }
+    try {
+      uit.push(await verkleinFoto(bestand));
+    } catch {
+      uit.push(bestand);
+    }
+  }
+  return uit;
 }

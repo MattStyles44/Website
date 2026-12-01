@@ -7,7 +7,7 @@ import { getCategorie, getDienst } from "@/content/diensten";
 import { site } from "@/content/site";
 import type { Bijlage, Mail } from "@/lib/mail";
 import { maakAfspraakIcs } from "@/lib/offerte/agenda";
-import type { Aanvraag } from "@/lib/offerte/aanvraag";
+import { detailVelden, type Aanvraag } from "@/lib/offerte/aanvraag";
 import { isGroteKlus } from "@/lib/offerte/kwalificatie";
 
 const entiteiten: Record<string, string> = {
@@ -83,9 +83,25 @@ function regels(...lijst: Array<[string, string | undefined]>): Regel[] {
   );
 }
 
-function projectRegels(aanvraag: Aanvraag): Regel[] {
-  const details = Object.entries(aanvraag.details).map(([veld, waarde]) => {
+/**
+ * De projectgegevens. Met `ontbrekend` (de interne mail) staat elk leeg
+ * projectveld erbij als "niet ingevuld", zodat SignUp ziet wat er na te
+ * vragen is; de bevestiging aan de klant toont alleen wat is ingevuld.
+ */
+function projectRegels(
+  aanvraag: Aanvraag,
+  opties: { ontbrekend?: boolean } = {},
+): Regel[] {
+  const formulier = getCategorie(aanvraag.categorie)?.formulier;
+  const velden =
+    opties.ontbrekend && formulier !== undefined
+      ? detailVelden(formulier)
+      : Object.keys(aanvraag.details);
+  const details = velden.map((veld) => {
     const info = detailLabels[veld] ?? { label: veld };
+    const waarde = aanvraag.details[veld];
+    if (waarde === undefined)
+      return { label: info.label, waarde: "niet ingevuld" };
     const tekst = typeof waarde === "number" ? formatGetal(waarde) : waarde;
     return {
       label: info.label,
@@ -215,7 +231,10 @@ export function maakInterneMail(
         ["Plaats", aanvraag.plaats],
       ),
     },
-    { kop: "Aanvraag", regels: projectRegels(aanvraag) },
+    {
+      kop: "Aanvraag",
+      regels: projectRegels(aanvraag, { ontbrekend: true }),
+    },
     { kop: "Afspraakverzoek", regels: afspraakRegels(aanvraag) },
     {
       kop: "Bijlagen",

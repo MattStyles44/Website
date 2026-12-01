@@ -308,6 +308,22 @@ function valideer<S extends z.ZodObject>(
   return undefined;
 }
 
+/**
+ * De projectvelden die bij een formuliertype horen, in de volgorde van het
+ * formulier. Afgeleid van de schema's, zodat de mail precies kan zeggen wat
+ * er niet is ingevuld.
+ */
+export function detailVelden(formulier: FormulierType): string[] {
+  const schemas = {
+    voertuig: voertuigSchema(new Date(0)),
+    gevel: gevelSchema,
+    interieur: interieurSchema,
+    raam: raamSchema,
+    algemeen: algemeenSchema,
+  } satisfies Record<FormulierType, z.ZodObject>;
+  return Object.keys(schemas[formulier].shape);
+}
+
 function valideerDetails(
   formulier: FormulierType,
   velden: Velden,

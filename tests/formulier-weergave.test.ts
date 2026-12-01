@@ -217,13 +217,13 @@ describe("na het versturen", () => {
     const markup = formulier({
       resultaat: { ...ongeldig, metBestanden: true },
     });
-    expect(tekst(markup)).toContain("Kies ze dan opnieuw");
+    expect(tekst(markup)).toContain("Je bestanden zijn niet meegekomen");
   });
 
   it("vraagt niet naar bestanden als er geen waren gekozen", () => {
     for (const resultaat of [ongeldig, { ...ongeldig, metBestanden: false }]) {
       expect(tekst(formulier({ resultaat }))).not.toContain(
-        "Kies ze dan opnieuw",
+        "Je bestanden zijn niet meegekomen",
       );
     }
   });

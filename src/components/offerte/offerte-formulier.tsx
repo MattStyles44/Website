@@ -205,24 +205,36 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     const veld = event.currentTarget;
     const lijst = Array.from(veld.files ?? []);
     const keuze = ++keuzeRef.current;
-    toonBestanden(lijst);
-    if (!lijst.some(moetVerkleinen)) return;
+    // Elke keuze zet de stand opnieuw, ook als een vorige nog bezig was.
+    const verkleinNodig = lijst.some(moetVerkleinen);
+    setVerkleinen(verkleinNodig);
+    if (!verkleinNodig) {
+      toonBestanden(lijst);
+      return;
+    }
 
     // Grote foto's verkleinen en in het veld zetten, zodat de melding en het
-    // versturen meteen met de echte grootte werken.
-    setVerkleinen(true);
+    // versturen met de echte grootte werken. Tot dan geen groottecontrole.
+    setBestanden({
+      aantal: lijst.length,
+      samenvatting: "Je foto's worden verkleind, een moment…",
+      bij: resultaat,
+    });
     const verkleind = await verkleinFotos(lijst);
     if (keuze !== keuzeRef.current) return; // intussen iets anders gekozen
     setVerkleinen(false);
-    if (verkleind.every((bestand, index) => bestand === lijst[index])) return;
-    try {
-      const overdracht = new DataTransfer();
-      for (const bestand of verkleind) overdracht.items.add(bestand);
-      veld.files = overdracht.files;
-      toonBestanden(verkleind);
-    } catch {
-      // Oude browser zonder DataTransfer: dan gaan de originelen mee.
+    let definitief: readonly File[] = lijst;
+    if (verkleind.some((bestand, index) => bestand !== lijst[index])) {
+      try {
+        const overdracht = new DataTransfer();
+        for (const bestand of verkleind) overdracht.items.add(bestand);
+        veld.files = overdracht.files;
+        definitief = verkleind;
+      } catch {
+        // Oude browser zonder DataTransfer: dan gaan de originelen mee.
+      }
     }
+    toonBestanden(definitief);
   }
 
   function bijVersturen(event: FormEvent<HTMLFormElement>) {
@@ -253,7 +265,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     bestanden !== null && bestanden.aantal > 0
       ? bestanden.samenvatting
       : bestandenOpnieuw
-        ? "Had je bestanden gekozen? Kies ze dan opnieuw."
+        ? "Je bestanden zijn niet meegekomen. Kies ze opnieuw."
         : "";
 
   return (
@@ -640,7 +652,8 @@ function FoutOverzicht({
       ) : null}
       {bestandenOpnieuw ? (
         <p>
-          Had je bestanden gekozen? Kies ze dan opnieuw voordat je verstuurt.
+          Je bestanden zijn niet meegekomen. Kies ze opnieuw voordat je
+          verstuurt.
         </p>
       ) : null}
     </div>
