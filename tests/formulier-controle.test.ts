@@ -120,13 +120,31 @@ describe("controleerFormulier", () => {
 
   it("controleert de velden van de gekozen categorie", () => {
     const fouten = controleerFormulier(
-      formulier({ ...geldig, categorie: "voertuigreclame", model: "Transit" }),
+      formulier({
+        ...geldig,
+        categorie: "voertuigreclame",
+        aantalVoertuigen: "drie",
+      }),
       nu,
     );
     expect(fouten).toEqual({
-      merk: "Vul het merk van het voertuig in.",
-      aantalVoertuigen: "Vul het aantal voertuigen in.",
+      aantalVoertuigen:
+        "Vul het aantal voertuigen in als heel getal, bijvoorbeeld 3.",
     });
+  });
+
+  it("laat de projectvelden leeg toe", () => {
+    for (const categorie of [
+      "voertuigreclame",
+      "gevelreclame",
+      "interieur",
+      "raamfolie",
+    ]) {
+      expect(
+        controleerFormulier(formulier({ ...geldig, categorie }), nu),
+        categorie,
+      ).toBeUndefined();
+    }
   });
 
   it("controleert de afspraak alleen als die gevraagd is", () => {

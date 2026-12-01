@@ -212,7 +212,8 @@ describe("parseAanvraag: getallen", () => {
     expect(
       fouten({ ...voertuig, aantalVoertuigen: "501" }).aantalVoertuigen,
     ).toBeDefined();
-    expect(fouten(voertuig).aantalVoertuigen).toBeDefined();
+    // Leeg mag: het aantal is optioneel.
+    expect(geldig(voertuig).details).not.toHaveProperty("aantalVoertuigen");
 
     const metAantal = { ...voertuig, aantalVoertuigen: "1" };
     expect(geldig({ ...metAantal, bouwjaar: "1950" }).details.bouwjaar).toBe(

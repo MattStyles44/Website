@@ -48,8 +48,7 @@ function breedte(label: string): TekstVeld {
     soort: "tekst",
     naam: "breedteCm",
     label,
-    hint: "Een globale maat is genoeg, bijvoorbeeld 250.",
-    verplicht: true,
+    hint: "Een globale maat is genoeg, bijvoorbeeld 250. Weet je het niet? Laat het leeg.",
     invoer: "decimal",
     kort: true,
   };
@@ -61,7 +60,6 @@ function hoogte(label: string): TekstVeld {
     naam: "hoogteCm",
     label,
     hint: "Bijvoorbeeld 120.",
-    verplicht: true,
     invoer: "decimal",
     kort: true,
   };
@@ -77,7 +75,6 @@ export const projectGroepen: Record<FormulierType, ProjectGroep | undefined> = {
         naam: "merk",
         label: "Merk",
         hint: "Bijvoorbeeld Volkswagen of Ford.",
-        verplicht: true,
         maxLengte: 50,
       },
       {
@@ -85,7 +82,6 @@ export const projectGroepen: Record<FormulierType, ProjectGroep | undefined> = {
         naam: "model",
         label: "Model",
         hint: "Bijvoorbeeld Transporter of Transit.",
-        verplicht: true,
         maxLengte: 50,
       },
       {
@@ -109,7 +105,6 @@ export const projectGroepen: Record<FormulierType, ProjectGroep | undefined> = {
         naam: "aantalVoertuigen",
         label: "Aantal voertuigen",
         hint: "Gaat het om je hele wagenpark? Vul dan het aantal in.",
-        verplicht: true,
         invoer: "numeric",
         kort: true,
       },
@@ -185,7 +180,6 @@ export const projectGroepen: Record<FormulierType, ProjectGroep | undefined> = {
         soort: "tekst",
         naam: "aantalRamen",
         label: "Aantal ramen",
-        verplicht: true,
         invoer: "numeric",
         kort: true,
       },
@@ -194,8 +188,7 @@ export const projectGroepen: Record<FormulierType, ProjectGroep | undefined> = {
         naam: "zijde",
         label: "Binnen- of buitenkant",
         hint: "Aan welke kant van het glas de folie komt.",
-        verplicht: true,
-        leeg: "Kies binnen of buiten",
+        leeg: "Weet ik nog niet",
         opties: [
           { waarde: "binnen", label: "Aan de binnenkant" },
           { waarde: "buiten", label: "Aan de buitenkant" },

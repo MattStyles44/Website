@@ -118,10 +118,18 @@ describe("velden per categorie", () => {
 
   it("markeert alleen verplichte velden als verplicht", () => {
     const markup = formulier({ categorie: "raamfolie" });
-    for (const naam of ["categorie", "breedteCm", "aantalRamen", "zijde"]) {
+    for (const naam of ["categorie", "naam", "email", "telefoon", "plaats"]) {
       expect(veld(markup, naam), naam).toMatch(/\srequired=""/);
     }
-    for (const naam of ["dienst", "toelichting", "bestanden", "bedrijfsnaam"]) {
+    for (const naam of [
+      "dienst",
+      "toelichting",
+      "bestanden",
+      "bedrijfsnaam",
+      "breedteCm",
+      "aantalRamen",
+      "zijde",
+    ]) {
       expect(veld(markup, naam), naam).not.toMatch(/\srequired=""/);
     }
     // Het aantal zichtbare markeringen is gelijk aan het aantal verplichte velden.
