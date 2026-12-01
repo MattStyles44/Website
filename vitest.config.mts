@@ -11,5 +11,11 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // `npm run test:coverage`: welke code de tests raken (rapport in coverage/).
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      reporter: ["text-summary", "html"],
+    },
   },
 });
