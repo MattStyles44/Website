@@ -53,7 +53,9 @@ export default function OffertePage({ searchParams }: OffertePageProps) {
         <p className="text-intro">
           Vraag een vrijblijvende offerte aan, of plan een meet- of
           adviesafspraak op locatie of in onze werkplaats. Vul in waar het om
-          gaat; je ziet alleen de vragen die erbij horen.
+          gaat; je ziet alleen de vragen die erbij horen. Het invullen kost
+          ongeveer twee minuten. Weet je iets niet? Laat het leeg, dan vragen
+          we het na.
         </p>
         <ul className="flex flex-col gap-2">
           {beloftes.map((belofte) => (
