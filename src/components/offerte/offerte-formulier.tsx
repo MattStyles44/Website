@@ -24,6 +24,7 @@ import {
   controleerFormulier,
   ongeldigBericht,
   vroegsteAfspraakDatum,
+  zonderLegeBestanden,
 } from "@/components/offerte/controle";
 import {
   beginKeuze,
@@ -196,7 +197,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     // Zelf versturen: zo blijft alles wat de bezoeker invulde staan.
     event.preventDefault();
     if (bezig) return;
-    const formData = new FormData(event.currentTarget);
+    const formData = zonderLegeBestanden(new FormData(event.currentTarget));
     const gevonden = controleerFormulier(formData, new Date());
     if (gevonden !== undefined) {
       setLokaal({

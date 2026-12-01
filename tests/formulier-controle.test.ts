@@ -8,6 +8,7 @@ import {
   controleerBestanden,
   controleerFormulier,
   vroegsteAfspraakDatum,
+  zonderLegeBestanden,
 } from "@/components/offerte/controle";
 import { parseAanvraag } from "@/lib/offerte/aanvraag";
 import { honeypotVeld } from "@/lib/offerte/spam";
@@ -63,6 +64,30 @@ describe("bestandsveld", () => {
         bestand("b.png", 1.5 * 1024 * 1024),
       ]),
     ).toBe("2 bestanden gekozen, samen 2,5 MB.");
+  });
+});
+
+describe("zonderLegeBestanden", () => {
+  it("haalt lege bestandsvelden weg en houdt de rest in volgorde", () => {
+    const data = new FormData();
+    data.append("naam", "Kees");
+    data.append("bestanden", new File([], ""));
+    data.append("bestanden", new File([new Uint8Array([1])], "logo.png"));
+    data.append("bestanden", new File([], ""));
+    data.append("bestanden", new File([new Uint8Array([2])], "gevel.jpg"));
+
+    const schoon = zonderLegeBestanden(data);
+    const namen = schoon
+      .getAll("bestanden")
+      .map((waarde) => (typeof waarde === "string" ? waarde : waarde.name));
+    expect(namen).toEqual(["logo.png", "gevel.jpg"]);
+    expect(schoon.get("naam")).toBe("Kees");
+  });
+
+  it("stuurt zonder gekozen bestand helemaal geen bestandsveld mee", () => {
+    const data = new FormData();
+    data.append("bestanden", new File([], ""));
+    expect(zonderLegeBestanden(data).has("bestanden")).toBe(false);
   });
 });
 

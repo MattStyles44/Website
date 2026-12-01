@@ -108,6 +108,23 @@ function isLeegBestandsveld(bestand: GekozenBestand): boolean {
 }
 
 /**
+ * Haalt lege bestandsvelden uit het formulier vóór het versturen. Anders komt
+ * er op de server een leeg bestand met de naam "undefined" aan (zie
+ * `isLeegBestandsveld` in src/lib/offerte/uploads.ts).
+ */
+export function zonderLegeBestanden(formData: FormData): FormData {
+  const gekozen = formData
+    .getAll("bestanden")
+    .filter(
+      (waarde): waarde is File =>
+        typeof waarde !== "string" && !isLeegBestandsveld(waarde),
+    );
+  formData.delete("bestanden");
+  for (const bestand of gekozen) formData.append("bestanden", bestand);
+  return formData;
+}
+
+/**
  * Controleert het formulier zoals de server dat doet. Geeft de fouten per
  * veld, of `undefined` als alles klopt. Een ingevuld honeypotveld laat de
  * controle aan de server over.
