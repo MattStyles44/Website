@@ -213,9 +213,19 @@ describe("na het versturen", () => {
     expect(markup).toMatch(/<div\b[^>]*role="alert"[^>]*tabindex="-1"/);
   });
 
-  it("vraagt na een fout om de bestanden opnieuw te kiezen", () => {
-    const markup = formulier({ resultaat: ongeldig });
+  it("vraagt na een fout om de bestanden opnieuw te kiezen, als die er waren", () => {
+    const markup = formulier({
+      resultaat: { ...ongeldig, metBestanden: true },
+    });
     expect(tekst(markup)).toContain("Kies ze dan opnieuw");
+  });
+
+  it("vraagt niet naar bestanden als er geen waren gekozen", () => {
+    for (const resultaat of [ongeldig, { ...ongeldig, metBestanden: false }]) {
+      expect(tekst(formulier({ resultaat }))).not.toContain(
+        "Kies ze dan opnieuw",
+      );
+    }
   });
 
   it("geeft het bestandsveld de melding over de bestanden", () => {

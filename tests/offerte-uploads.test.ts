@@ -45,7 +45,9 @@ describe("valideerUploads", () => {
     const resultaat = valideerUploads([bestand("a.pdf", maxTotaleGrootte + 1)]);
     expect(resultaat.ok).toBe(false);
     if (!resultaat.ok) {
-      expect(resultaat.fout).toContain("4 MB");
+      expect(resultaat.fout).toContain(
+        `${maxTotaleGrootte / (1024 * 1024)} MB`,
+      );
       expect(resultaat.fout).toContain(site.email);
     }
   });

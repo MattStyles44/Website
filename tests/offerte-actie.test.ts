@@ -130,11 +130,16 @@ describe("verstuurOfferte", () => {
   });
 
   it("accepteert een aanvraag zonder bijlage, met het lege veld zoals Next.js het aflevert", async () => {
-    verzoek.headers = new Headers({ "x-forwarded-for": "10.0.0.77" });
+    verzoek.headers = new Headers({ "x-real-ip": "10.0.0.77" });
     const data = formulier();
     data.append("bestanden", new File([], "undefined"));
     const resultaat = await verstuurOfferte(null, data);
     expect(resultaat.status).toBe("ok");
-    expect(String(info.mock.calls[0]?.[0])).toContain("0 bijlagen");
+    const regels = info.mock.calls.map((aanroep: unknown[]) =>
+      String(aanroep[0]),
+    );
+    expect(
+      regels.find((regel: string) => regel.includes("[mail niet verstuurd]")),
+    ).toContain("0 bijlagen");
   });
 });

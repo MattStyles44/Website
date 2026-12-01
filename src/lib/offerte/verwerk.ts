@@ -26,7 +26,13 @@ export type VerwerkResultaat =
   | { status: "ok"; bericht: string }
   // Aanvraag bewaard en bij SignUp gemaild, alleen de bevestiging aan de klant mislukte.
   | { status: "ok-zonder-bevestiging"; bericht: string }
-  | { status: "ongeldig"; bericht: string; fouten: Fouten }
+  | {
+      status: "ongeldig";
+      bericht: string;
+      fouten: Fouten;
+      /** Of er bestanden waren gekozen; zonder JavaScript moet de bezoeker die opnieuw kiezen. */
+      metBestanden?: boolean;
+    }
   | { status: "te-vaak"; bericht: string }
   | { status: "fout"; bericht: string };
 
@@ -116,7 +122,12 @@ export async function verwerkAanvraag(
       ...(aanvraag.ok ? {} : aanvraag.fouten),
       ...(uploads.ok ? {} : { bestanden: uploads.fout }),
     };
-    return { status: "ongeldig", bericht: berichten.ongeldig, fouten };
+    return {
+      status: "ongeldig",
+      bericht: berichten.ongeldig,
+      fouten,
+      metBestanden: gekozenBestanden(invoer.bestanden).length > 0,
+    };
   }
 
   // 3. Limiet: alleen geldige aanvragen tellen, per IP-adres (als dat bekend

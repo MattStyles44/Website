@@ -114,7 +114,9 @@ describe("controleerBestanden", () => {
       bestand("a.pdf", maxTotaleGrootte),
       bestand("b.pdf", 1),
     ]);
-    expect(melding).toMatch(/meer dan 4 MB/);
+    expect(melding).toContain(
+      `meer dan ${maxTotaleGrootte / (1024 * 1024)} MB`,
+    );
     expect(melding).toContain("info@sign-up.nl");
   });
 

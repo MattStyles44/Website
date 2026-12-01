@@ -128,12 +128,13 @@ describe("verwerkAanvraag met een afspraakverzoek", () => {
 describe("uploadlimiet voor Server Actions", () => {
   it("laat alle toegestane bestanden plus formulier-overhead door", () => {
     const limiet = nextConfig.experimental?.serverActions?.bodySizeLimit;
-    expect(limiet).toBe("4.5mb");
-    const bytes = 4.5 * 1024 * 1024;
+    expect(limiet).toBe("21mb");
+    const bytes = 21 * 1024 * 1024;
     expect(bytes).toBeGreaterThanOrEqual(maxTotaleGrootte + 64 * 1024);
   });
 
-  it("past met bestanden en overhead binnen de 4,5 MB per verzoek van Vercel", () => {
-    expect(maxTotaleGrootte + 64 * 1024).toBeLessThanOrEqual(4_500_000);
+  it("past met base64 en de rest van de mail binnen de 40 MB van Resend", () => {
+    const base64 = Math.ceil(maxTotaleGrootte / 3) * 4;
+    expect(base64 + 1024 * 1024).toBeLessThanOrEqual(40_000_000);
   });
 });
