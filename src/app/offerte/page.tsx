@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 
 import { OfferteFormulier } from "@/components/offerte/offerte-formulier";
 import { Knop, Sectie } from "@/components/ui";
@@ -7,6 +6,15 @@ import { paginaMetadata, paginas } from "@/content/paginas";
 import { site } from "@/content/site";
 
 export const metadata: Metadata = paginaMetadata(paginas.offerte);
+
+/**
+ * Deze pagina wacht op de zoekparameters en wordt per verzoek in één keer
+ * gerenderd, zonder statische schil met een <Suspense>-fallback. Met zo'n
+ * fallback stond het formulier twee keer in de HTML (de fallback en de
+ * gestreamde versie), met dubbele id's en een dubbele kopstructuur. Zonder
+ * JavaScript zag de bezoeker bovendien alleen de lege fallback.
+ */
+export const instant = false;
 
 interface OffertePageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -26,21 +34,12 @@ function eersteWaarde(
 }
 
 /**
- * Het formulier, ingevuld met de categorie en dienst uit de link (zoals
- * `/offerte?categorie=voertuigreclame&dienst=carwrapping`). De zoekparameters
- * zijn pas bij het verzoek bekend; daarom staat dit binnen een <Suspense>.
+ * Het formulier staat meteen ingevuld met de categorie en dienst uit de link
+ * (zoals `/offerte?categorie=voertuigreclame&dienst=carwrapping`), ook zonder
+ * JavaScript.
  */
-async function IngevuldFormulier({ searchParams }: OffertePageProps) {
+export default async function OffertePage({ searchParams }: OffertePageProps) {
   const zoek = await searchParams;
-  return (
-    <OfferteFormulier
-      categorie={eersteWaarde(zoek.categorie)}
-      dienst={eersteWaarde(zoek.dienst)}
-    />
-  );
-}
-
-export default function OffertePage({ searchParams }: OffertePageProps) {
   return (
     <Sectie toon="vlak" aria-labelledby="offerte-titel">
       <header className="flex max-w-[65ch] flex-col gap-6">
@@ -81,9 +80,10 @@ export default function OffertePage({ searchParams }: OffertePageProps) {
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-12">
         <div className="min-w-0">
-          <Suspense fallback={<OfferteFormulier />}>
-            <IngevuldFormulier searchParams={searchParams} />
-          </Suspense>
+          <OfferteFormulier
+            categorie={eersteWaarde(zoek.categorie)}
+            dienst={eersteWaarde(zoek.dienst)}
+          />
         </div>
 
         <aside
