@@ -7,7 +7,12 @@
  * niet weg: die staat op de server, en het log noemt het nummer.
  */
 import { site } from "@/content/site";
-import type { Bijlage, Mail, MailTransport } from "@/lib/mail";
+import {
+  MailFout,
+  type Bijlage,
+  type Mail,
+  type MailTransport,
+} from "@/lib/mail";
 import {
   parseAanvraag,
   type Fouten,
@@ -63,6 +68,8 @@ export async function verstuurMetHerhaling(
       await transport.verstuur(mail);
       return;
     } catch (fout) {
+      // Een fout die niet vanzelf overgaat (instelling, afgewezen verzoek): niet opnieuw.
+      if (fout instanceof MailFout && !fout.opnieuw) throw fout;
       const volgende = wachttijden[poging];
       if (volgende === undefined) throw fout;
       console.warn(
@@ -107,11 +114,11 @@ export async function verwerkAanvraag(
     return { status: "ongeldig", bericht: berichten.ongeldig, fouten };
   }
 
-  // 4. Eerst bewaren. Lukt dat niet, dan niet mailen: de klant krijgt de
-  //    andere contactmogelijkheden, en de fout staat in het log.
+  // 4. Eerst bewaren. Lukt dat niet (volle schijf, geen rechten), dan toch
+  //    mailen, met die waarschuwing erin: de mail is dan het enige exemplaar.
   const id = deps.maakId();
   const bijlagen = gekozenBestanden(invoer.bestanden).map(alsBijlage);
-  let plek: string;
+  let plek: string | undefined;
   try {
     plek = await deps.opslag.bewaar({
       id,
@@ -120,8 +127,10 @@ export async function verwerkAanvraag(
       bijlagen,
     });
   } catch (fout) {
-    console.error(`Offerteaanvraag ${id}: niet bewaard.`, fout);
-    return { status: "fout", bericht: berichten.nietVerstuurd };
+    console.error(
+      `Offerteaanvraag ${id}: NIET bewaard; de interne mail is het enige exemplaar.`,
+      fout,
+    );
   }
 
   // 5. Dan de aanvraag naar SignUp, daarna de bevestiging naar de klant.
@@ -130,14 +139,20 @@ export async function verwerkAanvraag(
     await verstuurMetHerhaling(
       deps.transport,
       {
-        ...maakInterneMail(aanvraag.aanvraag, bijlagen, { nu: deps.nu, id }),
+        ...maakInterneMail(aanvraag.aanvraag, bijlagen, {
+          nu: deps.nu,
+          id,
+          bewaard: plek !== undefined,
+        }),
         sleutel: `offerte-${id}-intern`,
       },
       deps.wacht,
     );
   } catch (fout) {
     console.error(
-      `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
+      plek === undefined
+        ? `Offerteaanvraag ${id}: interne mail niet verstuurd en niet bewaard. De aanvraag is verloren.`
+        : `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
       fout,
     );
     return { status: "fout", bericht: berichten.nietVerstuurd };
