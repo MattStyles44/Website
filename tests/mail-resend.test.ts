@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseEnv } from "@/env";
 import {
   kiesTransport,
+  MailFout,
+  opnieuwBijStatus,
   resendTransport,
   type Bijlage,
   type Mail,
@@ -327,5 +329,61 @@ describe("mailinstellingen in parseEnv", () => {
         /MAIL_FROM/,
       );
     }
+  });
+});
+
+describe("opnieuwBijStatus", () => {
+  it("probeert opnieuw bij drukte, storingen en een nog lopende poging", () => {
+    expect(opnieuwBijStatus(429, "")).toBe(true);
+    expect(opnieuwBijStatus(500, "")).toBe(true);
+    expect(opnieuwBijStatus(503, "")).toBe(true);
+    expect(opnieuwBijStatus(409, "concurrent_idempotent_requests")).toBe(true);
+  });
+
+  it("probeert niet opnieuw bij een afgewezen verzoek", () => {
+    expect(opnieuwBijStatus(400, "validation_error")).toBe(false);
+    expect(opnieuwBijStatus(401, "")).toBe(false);
+    expect(opnieuwBijStatus(403, "")).toBe(false);
+    expect(opnieuwBijStatus(409, "invalid_idempotent_request")).toBe(false);
+  });
+});
+
+describe("resendTransport: soort fout", () => {
+  it("markeert een 422 als niet opnieuw, en een 503 als wel opnieuw", async () => {
+    for (const [status, opnieuw] of [
+      [422, false],
+      [503, true],
+    ] as const) {
+      const { fetch } = nepFetch(status, { name: "x", message: "m" });
+      const fout = await resendTransport({
+        apiKey: SLEUTEL,
+        van: "a@b.nl",
+        fetch,
+      })
+        .verstuur(mail)
+        .then(
+          () => undefined,
+          (reden: unknown) => reden,
+        );
+      expect(fout).toBeInstanceOf(MailFout);
+      expect((fout as MailFout).opnieuw).toBe(opnieuw);
+    }
+  });
+
+  it("markeert een netwerkfout als opnieuw", async () => {
+    const fetch = (async () => {
+      throw new Error("weg");
+    }) as unknown as typeof globalThis.fetch;
+    const fout = await resendTransport({
+      apiKey: SLEUTEL,
+      van: "a@b.nl",
+      fetch,
+    })
+      .verstuur(mail)
+      .then(
+        () => undefined,
+        (reden: unknown) => reden,
+      );
+    expect((fout as MailFout).opnieuw).toBe(true);
   });
 });

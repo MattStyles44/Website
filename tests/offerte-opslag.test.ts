@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -6,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import {
+  controleerOpslagMap,
   isTeOud,
   kiesOpslag,
   logOpslag,
@@ -235,5 +244,47 @@ describe("opruimen na de bewaartermijn", () => {
   it("doet niets als er nog geen aanvragen zijn", async () => {
     expect(await schijfOpslag(map).ruimOp(NU)).toBe(0);
     expect(await schijfOpslag(map).telMailMislukt()).toBe(0);
+  });
+});
+
+describe("controleerOpslagMap", () => {
+  it("is tevreden met een beschrijfbare map, en maakt aanvragen/ aan", async () => {
+    expect(await controleerOpslagMap(map)).toBeUndefined();
+    expect(await readdir(map)).toContain("aanvragen");
+  });
+
+  it("meldt een map die niet gemaakt kan worden", async () => {
+    const bestand = path.join(map, "geen-map");
+    await writeFile(bestand, "x");
+    expect(await controleerOpslagMap(bestand)).toMatch(/niet beschrijfbaar/);
+  });
+});
+
+describe("verdachte aanvragen", () => {
+  it("komen in verdacht/, niet tussen de echte aanvragen", async () => {
+    const plek = await schijfOpslag(map).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+      verdacht: true,
+    });
+    expect(plek).toBe(path.join(map, "verdacht", `2026-06-01-${ID}`));
+    expect(await readdir(map)).toEqual(["verdacht"]);
+  });
+});
+
+describe("opruimen van verdachte aanvragen", () => {
+  it("valt onder dezelfde bewaartermijn", async () => {
+    const opslag = schijfOpslag(map);
+    await opslag.bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+      verdacht: true,
+    });
+    expect(await opslag.ruimOp(new Date("2027-06-02T08:00:00Z"))).toBe(1);
+    expect(await readdir(path.join(map, "verdacht"))).toEqual([]);
   });
 });
