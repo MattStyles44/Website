@@ -55,6 +55,11 @@ describe("robots", () => {
       { NODE_ENV: "production", APP_URL: "https://signup-reclame.vercel.app" },
       { NODE_ENV: "production", APP_URL: "https://sign-up.nl" },
       { NODE_ENV: "development", APP_URL: "https://www.sign-up.nl" },
+      {
+        NODE_ENV: "production",
+        APP_URL: "https://www.sign-up.nl",
+        VERCEL: "1",
+      },
     ] as const) {
       const result = maakRobots(instellingen);
       expect(result.sitemap, instellingen.APP_URL).toBeUndefined();

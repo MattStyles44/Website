@@ -99,6 +99,8 @@ describe("productie herkennen", () => {
       isProductie({ ...productie, APP_URL: "http://www.sign-up.nl" }),
     ).toBe(false);
     expect(isProductie({ ...productie, NODE_ENV: "development" })).toBe(false);
+    // Vercel is alleen voor previews, ook met de productie-URL als APP_URL.
+    expect(isProductie({ ...productie, VERCEL: "1" })).toBe(false);
   });
 
   it("noemt de ontbrekende mailvariabelen", () => {
@@ -136,6 +138,12 @@ describe("controle op de productiesite", () => {
   it("laat een complete productiebuild door", () => {
     expect(() =>
       controleerBuild(compleet, "phase-production-build"),
+    ).not.toThrow();
+  });
+
+  it("weigert geen build op Vercel (previews), ook met de productie-URL", () => {
+    expect(() =>
+      controleerBuild({ ...productie, VERCEL: "1" }, "phase-production-build"),
     ).not.toThrow();
   });
 
