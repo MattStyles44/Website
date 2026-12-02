@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Dekkingsrapport van npm run test:coverage.
+    "coverage/**",
     // Sanity Studio: eigen package met eigen typecheck (studio/package.json).
     "studio/**",
   ]),
