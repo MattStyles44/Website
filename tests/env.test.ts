@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  controleerOpstart,
+  appUrlAfwijking,
+  controleerBuild,
   env,
   isProductie,
   ontbrekendVoorProductie,
   parseEnv,
+  productieProbleem,
 } from "@/env";
 
 describe("parseEnv", () => {
@@ -123,44 +125,69 @@ describe("productie herkennen", () => {
   });
 });
 
-describe("controleerOpstart", () => {
+describe("controle op de productiesite", () => {
   const productie = parseEnv({
     NODE_ENV: "production",
     APP_URL: "https://www.sign-up.nl",
   });
+  const compleet = {
+    ...productie,
+    RESEND_API_KEY: "re_abc",
+    MAIL_FROM: "a@sign-up.nl",
+    DATA_DIR: "/var/lib/signup",
+  };
 
-  it("stopt de productieserver als de mail niet is ingesteld", () => {
-    expect(() =>
-      controleerOpstart(productie, "phase-production-server"),
-    ).toThrow(/RESEND_API_KEY, MAIL_FROM, DATA_DIR/);
+  it("weigert een productiebuild zonder mailinstellingen", () => {
+    expect(() => controleerBuild(productie, "phase-production-build")).toThrow(
+      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM, DATA_DIR/,
+    );
   });
 
-  it("laat de productieserver starten als alles is ingesteld", () => {
+  it("laat een complete productiebuild door", () => {
     expect(() =>
-      controleerOpstart(
-        {
-          ...productie,
-          RESEND_API_KEY: "re_abc",
-          MAIL_FROM: "a@sign-up.nl",
-          DATA_DIR: "/var/lib/signup",
-        },
-        "phase-production-server",
-      ),
+      controleerBuild(compleet, "phase-production-build"),
     ).not.toThrow();
   });
 
-  it("controleert niets tijdens de build, op previews of in ontwikkeling", () => {
+  it("controleert niet bij starten of ontwikkelen, en niet voor previews", () => {
     expect(() =>
-      controleerOpstart(productie, "phase-production-build"),
+      controleerBuild(productie, "phase-production-server"),
     ).not.toThrow();
     expect(() =>
-      controleerOpstart(
+      controleerBuild(productie, "phase-development-server"),
+    ).not.toThrow();
+    expect(() =>
+      controleerBuild(
         { ...productie, APP_URL: "https://signup-reclame.vercel.app" },
-        "phase-production-server",
+        "phase-production-build",
       ),
     ).not.toThrow();
-    expect(() =>
-      controleerOpstart(parseEnv({}), "phase-development-server"),
-    ).not.toThrow();
+  });
+
+  it("noemt het probleem alleen voor de productiesite", () => {
+    expect(productieProbleem(productie)).toMatch(/RESEND_API_KEY/);
+    expect(productieProbleem(compleet)).toBeUndefined();
+    expect(productieProbleem(parseEnv({}))).toBeUndefined();
+  });
+});
+
+describe("appUrlAfwijking", () => {
+  it("meldt niets als APP_URL bij het starten ontbreekt of gelijk is", () => {
+    expect(
+      appUrlAfwijking("https://www.sign-up.nl", undefined),
+    ).toBeUndefined();
+    expect(appUrlAfwijking("https://www.sign-up.nl", " ")).toBeUndefined();
+    expect(
+      appUrlAfwijking("https://www.sign-up.nl", "https://www.sign-up.nl/"),
+    ).toBeUndefined();
+  });
+
+  it("meldt een andere of ongeldige APP_URL bij het starten", () => {
+    expect(
+      appUrlAfwijking("http://localhost:3000", "https://www.sign-up.nl"),
+    ).toMatch(/wijkt af van de build \(http:\/\/localhost:3000\)/);
+    expect(appUrlAfwijking("https://www.sign-up.nl", "geen url")).toMatch(
+      /geen geldige URL/,
+    );
   });
 });
