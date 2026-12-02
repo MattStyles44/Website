@@ -38,7 +38,7 @@ export function SiteHeader() {
               <li key={item.href}>
                 <MenuLink
                   href={item.href}
-                  className="inline-flex min-h-11 items-center rounded-full px-3 font-semibold text-navy decoration-2 underline-offset-8 hover:text-blauw hover:underline xl:px-4 [&[aria-current]]:text-blauw [&[aria-current]]:underline"
+                  className="inline-flex min-h-11 items-center rounded-full px-3 font-semibold whitespace-nowrap text-navy decoration-2 underline-offset-8 hover:text-blauw hover:underline xl:px-4 [&[aria-current]]:text-blauw [&[aria-current]]:underline"
                 >
                   {item.label}
                 </MenuLink>

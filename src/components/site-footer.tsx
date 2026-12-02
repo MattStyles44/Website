@@ -83,7 +83,7 @@ export function SiteFooter() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-6 gap-y-12 sm:grid-cols-[3fr_2fr] lg:col-span-5">
+          <div className="grid gap-x-6 gap-y-12 sm:grid-cols-[3fr_2fr] lg:col-span-5">
             <nav
               aria-labelledby="voet-diensten"
               className="flex flex-col gap-4"
@@ -109,7 +109,7 @@ export function SiteFooter() {
               <p id="voet-menu" className={kopKlassen}>
                 Menu
               </p>
-              <ul className="flex flex-col">
+              <ul className="grid grid-cols-2 gap-x-6 sm:grid-cols-1">
                 {footermenu.map((item) => (
                   <li key={item.href}>
                     <Link href={item.href} className={linkKlassen}>
