@@ -54,8 +54,9 @@ export function beveiligingsHeaders(opties: {
     // Voor oude browsers die frame-ancestors niet kennen.
     { key: "X-Frame-Options", value: "DENY" },
     // Alleen via HTTPS, twee jaar lang; browsers negeren dit over http.
-    // Bewust zonder includeSubDomains: andere subdomeinen van sign-up.nl
-    // (zoals de mail bij MXroute) vallen buiten deze site.
+    // Zonder includeSubDomains: de header komt van www.sign-up.nl, en
+    // subdomeinen daarvan gebruikt de site niet. Geen preload: dat is
+    // moeilijk terug te draaien.
     { key: "Strict-Transport-Security", value: "max-age=63072000" },
     {
       key: "Permissions-Policy",

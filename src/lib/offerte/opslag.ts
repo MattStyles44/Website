@@ -170,7 +170,13 @@ export function schijfOpslag(map: string): AanvraagOpslag {
       const oud = (await aanvraagMappen(basis)).filter((map) =>
         isTeOud(map, grens),
       );
-      for (const map of oud) {
+      // Een tijdelijke map blijft alleen na een crash achter; een van voor
+      // vandaag is zeker verlaten en bevat persoonsgegevens.
+      const vandaag = nu.toISOString().slice(0, 10);
+      const verlaten = (await tijdelijkeMappen(basis)).filter((map) =>
+        isTeOud(map.slice(".tmp-".length), vandaag),
+      );
+      for (const map of [...oud, ...verlaten]) {
         await rm(path.join(basis, map), { recursive: true, force: true });
       }
       return oud.length;
@@ -178,17 +184,25 @@ export function schijfOpslag(map: string): AanvraagOpslag {
   };
 }
 
-/** De mappen van bewaarde aanvragen (zonder tijdelijke mappen); leeg als er nog niets is. */
-async function aanvraagMappen(basis: string): Promise<string[]> {
+/** De mappen in de opslag; leeg als er nog niets is. */
+async function mappen(basis: string): Promise<string[]> {
   try {
     const items = await readdir(basis, { withFileTypes: true });
-    return items
-      .filter((item) => item.isDirectory() && !item.name.startsWith("."))
-      .map((item) => item.name);
+    return items.filter((item) => item.isDirectory()).map((item) => item.name);
   } catch (fout) {
     if ((fout as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw fout;
   }
+}
+
+/** De mappen van bewaarde aanvragen, zonder tijdelijke mappen. */
+async function aanvraagMappen(basis: string): Promise<string[]> {
+  return (await mappen(basis)).filter((map) => !map.startsWith("."));
+}
+
+/** Tijdelijke mappen (`.tmp-<datum>-<id>`) van een aanvraag die nog werd geschreven. */
+async function tijdelijkeMappen(basis: string): Promise<string[]> {
+  return (await mappen(basis)).filter((map) => map.startsWith(".tmp-"));
 }
 
 /** Bewaart aanvragen in het geheugen, voor tests. */

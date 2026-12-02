@@ -43,7 +43,7 @@ describe("contentSecurityPolicy", () => {
 });
 
 describe("beveiligingsHeaders", () => {
-  it("zet HSTS zonder subdomeinen, zodat de mail van sign-up.nl erbuiten blijft", () => {
+  it("zet HSTS voor twee jaar, zonder subdomeinen en zonder preload", () => {
     const hsts = beveiligingsHeaders({ ontwikkeling: false }).find(
       (header) => header.key === "Strict-Transport-Security",
     );

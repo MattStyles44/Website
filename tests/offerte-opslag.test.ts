@@ -224,6 +224,14 @@ describe("opruimen na de bewaartermijn", () => {
     ]);
   });
 
+  it("ruimt een verlaten tijdelijke map van voor vandaag op, niet die van vandaag", async () => {
+    const basis = path.join(map, "aanvragen");
+    await mkdir(path.join(basis, `.tmp-2027-06-01-${ID}`), { recursive: true });
+    await mkdir(path.join(basis, `.tmp-2027-06-02-${ID}`), { recursive: true });
+    await schijfOpslag(map).ruimOp(new Date("2027-06-02T08:00:00Z"));
+    expect(await readdir(basis)).toEqual([`.tmp-2027-06-02-${ID}`]);
+  });
+
   it("doet niets als er nog geen aanvragen zijn", async () => {
     expect(await schijfOpslag(map).ruimOp(NU)).toBe(0);
     expect(await schijfOpslag(map).telMailMislukt()).toBe(0);

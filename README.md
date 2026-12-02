@@ -22,7 +22,10 @@ cp .env.example .env.local   # optional; every variable has a default
 npm run dev     # development server on http://localhost:3000
 ```
 
-Health check: `GET /api/health` returns `200` with `{ "status": "ok" }`.
+Health checks:
+
+- `GET /api/health`: liveness for the host (Docker, Coolify, load balancer). Always `200` with `{ "status": "ok" }` while the app runs.
+- `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503` with `{ "status": "aandacht" }` when the internal mail of a quote request failed (marker file `MAIL-NIET-VERSTUURD.txt` in its folder under `DATA_DIR/aanvragen`; delete it after handling). Do not use this one as the host health check.
 
 ## Test and check
 

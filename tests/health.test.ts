@@ -2,24 +2,33 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/server", () => ({ connection: async () => {} }));
 
+import { GET as aanvragen } from "@/app/api/health/aanvragen/route";
 import { GET } from "@/app/api/health/route";
 import { gezondheid } from "@/lib/gezondheid";
 
 describe("GET /api/health", () => {
-  it("geeft 200 met status ok, zonder cache", async () => {
-    const response = await GET();
+  it("geeft altijd 200 zolang de app draait", async () => {
+    const response = GET();
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ status: "ok" });
+  });
+});
+
+describe("GET /api/health/aanvragen", () => {
+  it("geeft 200 zonder cache als er niets aandacht vraagt", async () => {
+    const response = await aanvragen();
+    expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ status: "ok" });
   });
 });
 
 describe("gezondheid", () => {
-  it("vraagt aandacht (503) als er een interne mail niet is verstuurd", async () => {
+  it("vraagt aandacht (503) bij een mislukte mail, zonder aantallen te tonen", async () => {
     expect(await gezondheid({ telMailMislukt: async () => 2 })).toEqual({
       http: 503,
-      body: { status: "aandacht", mailNietVerstuurd: 2 },
+      body: { status: "aandacht" },
     });
     expect(await gezondheid({ telMailMislukt: async () => 0 })).toEqual({
       http: 200,
