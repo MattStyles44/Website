@@ -45,8 +45,8 @@ export const vertrouwenspunten: readonly string[] = [
  * met je/jij (docs/merk.md); de zoekterm staat in de h1 en de metadata.
  */
 export const homeSecties = {
-  diensten: "Van bedrijfsbus tot gevel",
-  wagenpark: "Je wagenpark en pand bij één aanspreekpunt",
+  diensten: "We beletteren van bedrijfsbus tot gevel",
+  wagenpark: "Regel wagenpark en pand bij één aanspreekpunt",
   projecten: "Recent werk",
   waarom: "Waarom je voor SignUp kiest",
   werkwijze: "Van aanvraag tot montage in vier stappen",

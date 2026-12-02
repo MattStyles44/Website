@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { BerichtPictogram, TelefoonPictogram } from "@/components/pictogrammen";
+import { TelefoonPictogram } from "@/components/pictogrammen";
 import { offerteKnop } from "@/content/navigatie";
 import { site } from "@/content/site";
 
@@ -14,8 +14,9 @@ const pictogramKnop =
   "inline-flex size-11 shrink-0 items-center justify-center rounded-full border-2 border-blauw text-blauw transition-colors duration-150 ease-out hover:bg-blauw hover:text-wit focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--kleur-focus) motion-reduce:transition-none";
 
 /**
- * Vaste balk onderaan op kleine schermen: offerte aanvragen, WhatsApp en
- * bellen, zodat die op elke pagina binnen bereik zijn (docs/processen.md).
+ * Vaste balk onderaan op kleine schermen: offerte aanvragen en bellen, zodat
+ * die op elke pagina binnen bereik zijn (docs/processen.md). WhatsApp staat
+ * in de kop, op elke pagina; een tweede knop hier zou dubbel zijn.
  * Op /offerte staat het formulier al, dus daar blijft de balk weg.
  */
 export function SnelleActies() {
@@ -34,14 +35,6 @@ export function SnelleActies() {
           <Link href={offerteKnop.href} className={offerteKlassen}>
             {offerteKnop.label}
           </Link>
-          <a
-            href={site.whatsapp}
-            rel="noopener noreferrer"
-            aria-label="Stuur een WhatsApp"
-            className={pictogramKnop}
-          >
-            <BerichtPictogram className="size-5" />
-          </a>
           <a
             href={site.telefoon.link}
             aria-label={`Bel ${site.telefoon.weergave}`}

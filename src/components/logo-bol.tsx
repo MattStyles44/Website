@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { laadInBeeld } from "@/lib/laad-in-beeld";
 import type { BolBesturing } from "@/lib/logo-bol";
 import { cn } from "@/lib/utils";
 
@@ -31,34 +32,23 @@ export function LogoBol({ className }: { className?: string }) {
     const voor = voorRef.current;
     if (!scene || !achter || !bol || !voor) return;
 
-    let gestopt = false;
-    let b: BolBesturing | null = null;
-
-    async function start() {
-      const { startLogoBol } = await import("@/lib/logo-bol");
-      if (gestopt || !achter || !bol || !voor) return;
-      b = startLogoBol({ achter, bol, voor });
-      b.zetBeweging(bewegingRef.current);
-      besturing.current = b;
-      setAan(true);
-    }
-
-    const zicht = new IntersectionObserver(
-      ([melding]) => {
-        if (!melding?.isIntersecting) return;
-        zicht.disconnect();
-        void start();
+    return laadInBeeld({
+      element: scene,
+      marge: laadMarge,
+      async start() {
+        const { startLogoBol } = await import("@/lib/logo-bol");
+        const b = startLogoBol({ achter, bol, voor });
+        b.zetBeweging(bewegingRef.current);
+        besturing.current = b;
+        setAan(true);
+        return {
+          stop() {
+            b.stop();
+            besturing.current = null;
+          },
+        };
       },
-      { rootMargin: laadMarge },
-    );
-    zicht.observe(scene);
-
-    return () => {
-      gestopt = true;
-      zicht.disconnect();
-      b?.stop();
-      besturing.current = null;
-    };
+    });
   }, []);
 
   useEffect(() => {

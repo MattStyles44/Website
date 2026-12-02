@@ -28,7 +28,7 @@ export function SiteFooter() {
       {/* Een merkblauwe lijn scheidt de voet van een navy vlak erboven. */}
       <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="grid gap-12 border-t-2 border-blauw py-14 sm:py-20 lg:grid-cols-12 lg:gap-8">
-          <div className="flex flex-col items-start gap-6 lg:col-span-4">
+          <div className="flex flex-col items-start gap-6 lg:col-span-3">
             <Link href="/" className="inline-flex rounded-lg">
               <Logo toon="licht" className="h-auto w-44" />
             </Link>
@@ -83,7 +83,7 @@ export function SiteFooter() {
             </p>
           </div>
 
-          <div className="grid gap-x-6 gap-y-12 sm:grid-cols-[3fr_2fr] lg:col-span-5">
+          <div className="grid gap-x-6 gap-y-12 sm:grid-cols-[3fr_2fr] lg:col-span-6">
             <nav
               aria-labelledby="voet-diensten"
               className="flex flex-col gap-4"

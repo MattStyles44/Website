@@ -152,8 +152,8 @@ describe("openingsvlak", () => {
 describe("secties", () => {
   it("heeft de h2's in de afgesproken volgorde, zonder projecten", async () => {
     expect(koppen(await home(), 2)).toEqual([
-      "Van bedrijfsbus tot gevel",
-      "Je wagenpark en pand bij één aanspreekpunt",
+      "We beletteren van bedrijfsbus tot gevel",
+      "Regel wagenpark en pand bij één aanspreekpunt",
       "Waarom je voor SignUp kiest",
       "Van aanvraag tot montage in vier stappen",
       "Veelgestelde vragen",

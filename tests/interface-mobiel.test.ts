@@ -9,15 +9,17 @@ import { site } from "@/content/site";
 describe("snelle acties op kleine schermen", () => {
   const html = renderToStaticMarkup(createElement(SnelleActies));
 
-  it("biedt offerte, WhatsApp en bellen in een eigen navigatie", () => {
+  it("biedt offerte en bellen in een eigen navigatie", () => {
     expect(html).toMatch(/<nav[^>]*aria-label="Snel contact"/);
     expect(html).toContain('href="/offerte"');
-    expect(html).toContain(`href="${site.whatsapp}"`);
     expect(html).toContain(`href="${site.telefoon.link}"`);
   });
 
-  it("geeft de knoppen zonder tekst een toegankelijke naam", () => {
-    expect(html).toContain('aria-label="Stuur een WhatsApp"');
+  it("toont geen tweede WhatsApp-knop: die staat al in de kop", () => {
+    expect(html).not.toContain(`href="${site.whatsapp}"`);
+  });
+
+  it("geeft de knop zonder tekst een toegankelijke naam", () => {
     expect(html).toContain(`aria-label="Bel ${site.telefoon.weergave}"`);
   });
 

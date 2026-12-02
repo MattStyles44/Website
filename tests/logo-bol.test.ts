@@ -131,16 +131,13 @@ describe("logo-bol op de homepage", () => {
     expect(zonder).not.toContain("bol-scene");
   });
 
-  it("laadt het tekenwerk pas als de bol in beeld komt", () => {
+  it("importeert het tekenwerk alleen dynamisch, via laadInBeeld", () => {
     const component = lees("src/components/logo-bol.tsx");
     expect(component).not.toMatch(
       /^import\s+\{[^}]*\bstartLogoBol\b[^}]*\}\s+from/m,
     );
-    expect(component).toMatch(
-      /^import type \{ BolBesturing \} from "@\/lib\/logo-bol";/m,
-    );
     expect(component).toContain('await import("@/lib/logo-bol")');
-    expect(component).toContain("IntersectionObserver");
+    expect(component).toContain("laadInBeeld(");
   });
 
   it("zet het opkomen stil bij prefers-reduced-motion", () => {
