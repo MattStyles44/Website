@@ -49,7 +49,7 @@ export function OfferteCta({
           {metBol ? <Acties href={href} links /> : null}
         </div>
         {metBol ? (
-          <LogoBol className="mx-auto w-full max-w-56 sm:max-w-64 lg:col-span-5 lg:max-w-80" />
+          <LogoBol className="mx-auto w-full max-w-44 sm:max-w-64 lg:col-span-5 lg:max-w-80" />
         ) : (
           <div className="lg:col-span-5">
             <Acties href={href} />
