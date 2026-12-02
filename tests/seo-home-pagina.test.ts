@@ -152,13 +152,21 @@ describe("openingsvlak", () => {
 describe("secties", () => {
   it("heeft de h2's in de afgesproken volgorde, zonder projecten", async () => {
     expect(koppen(await home(), 2)).toEqual([
-      "Onze diensten: van bedrijfsbus tot gevel",
-      "Voor wagenparken en complete panden",
-      "Waarom ondernemers in Noord-Nederland voor SignUp kiezen",
-      "Zo werkt het: van aanvraag tot montage",
-      "Veelgestelde vragen over belettering",
+      "Van bedrijfsbus tot gevel",
+      "Je wagenpark en pand bij één aanspreekpunt",
+      "Waarom je voor SignUp kiest",
+      "Van aanvraag tot montage in vier stappen",
+      "Veelgestelde vragen",
       "Vrijblijvende offerte op maat",
     ]);
+  });
+
+  it("houdt de koppen kort, zonder 'onze' en zonder dubbele punt", () => {
+    for (const kop of Object.values(homeSecties)) {
+      expect(kop.length, kop).toBeLessThanOrEqual(45);
+      expect(kop, kop).not.toMatch(/\bonze\b/i);
+      expect(kop, kop).not.toContain(":");
+    }
   });
 
   it("zet de projecten tussen wagenparken en waarom, alleen met uitgelichte projecten", async () => {
@@ -167,7 +175,7 @@ describe("secties", () => {
     expect(h2.slice(0, 4)).toEqual([
       homeSecties.diensten,
       homeSecties.wagenpark,
-      "Recent werk in Groningen en omgeving",
+      "Recent werk",
       homeSecties.waarom,
     ]);
     cms.projecten = [{ ...project("vloot"), uitgelicht: false }];

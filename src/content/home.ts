@@ -40,14 +40,17 @@ export const vertrouwenspunten: readonly string[] = [
   ...(werkplaatsAdres ? [`Eigen werkplaats${werkplaatsAdres}`] : []),
 ];
 
-/** De koppen (`<h2>`) van de secties, in volgorde op de pagina. */
+/**
+ * De koppen (`<h2>`) van de secties, in volgorde op de pagina. Kort en actief,
+ * met je/jij (docs/merk.md); de zoekterm staat in de h1 en de metadata.
+ */
 export const homeSecties = {
-  diensten: "Onze diensten: van bedrijfsbus tot gevel",
-  wagenpark: "Voor wagenparken en complete panden",
-  projecten: "Recent werk in Groningen en omgeving",
-  waarom: "Waarom ondernemers in Noord-Nederland voor SignUp kiezen",
-  werkwijze: "Zo werkt het: van aanvraag tot montage",
-  vragen: "Veelgestelde vragen over belettering",
+  diensten: "Van bedrijfsbus tot gevel",
+  wagenpark: "Je wagenpark en pand bij één aanspreekpunt",
+  projecten: "Recent werk",
+  waarom: "Waarom je voor SignUp kiest",
+  werkwijze: "Van aanvraag tot montage in vier stappen",
+  vragen: "Veelgestelde vragen",
 } as const;
 
 export const wagenparkTekst =
