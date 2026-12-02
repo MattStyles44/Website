@@ -3,7 +3,7 @@ import Link from "next/link";
 import { BerichtPictogram, TelefoonPictogram } from "@/components/pictogrammen";
 import { MenuLink, MobielMenu } from "@/components/site-menu";
 import { Knop, Logo } from "@/components/ui";
-import { hoofdmenu, offerteKnop } from "@/content/navigatie";
+import { hoofdmenu, navigatieNamen, offerteKnop } from "@/content/navigatie";
 import { site } from "@/content/site";
 
 const whatsappKlassen =
@@ -32,7 +32,7 @@ export function SiteHeader() {
           <Logo className="h-auto w-32 sm:w-36" />
         </Link>
 
-        <nav aria-label="Hoofdmenu" className="hidden lg:block">
+        <nav aria-label={navigatieNamen.hoofdmenu} className="hidden lg:block">
           <ul className="flex items-center gap-1">
             {hoofdmenu.map((item) => (
               <li key={item.href}>
@@ -65,6 +65,7 @@ export function SiteHeader() {
         <div className="flex items-center gap-2 lg:hidden">
           <WhatsAppLink />
           <MobielMenu
+            naam={navigatieNamen.hoofdmenuMobiel}
             items={hoofdmenu}
             offerte={offerteKnop}
             telefoon={site.telefoon}

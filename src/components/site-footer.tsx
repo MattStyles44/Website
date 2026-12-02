@@ -7,20 +7,28 @@ import {
   TelefoonPictogram,
 } from "@/components/pictogrammen";
 import { Logo } from "@/components/ui";
+import { categorieen } from "@/content/diensten";
 import { footermenu } from "@/content/navigatie";
+import { categoriePad } from "@/content/paginas";
 import { site, vestiging } from "@/content/site";
 
 const linkKlassen =
   "inline-flex min-h-11 items-center gap-3 font-medium underline decoration-1 underline-offset-4 hover:decoration-2";
 
-/** Navy voet van elke pagina: slogan, contact, adres en het footermenu. */
+const kopKlassen = "font-display text-xl leading-kop font-bold";
+
+/**
+ * Navy voet van elke pagina: slogan, contact, adres, de categorieën en het
+ * footermenu. De kopjes zijn labels van de lijsten, geen koppen in de
+ * paginastructuur. "Offerte aanvragen" staat in de oproep erboven en in de kop.
+ */
 export function SiteFooter() {
   return (
     <footer className="op-donker">
       {/* Een merkblauwe lijn scheidt de voet van een navy vlak erboven. */}
       <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="grid gap-12 border-t-2 border-blauw py-14 sm:py-20 lg:grid-cols-12 lg:gap-8">
-          <div className="flex flex-col items-start gap-6 lg:col-span-5">
+          <div className="flex flex-col items-start gap-6 lg:col-span-4">
             <Link href="/" className="inline-flex rounded-lg">
               <Logo toon="licht" className="h-auto w-44" />
             </Link>
@@ -29,9 +37,11 @@ export function SiteFooter() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-4 lg:col-span-4">
-            <h2 className="text-xl">Contact</h2>
-            <ul className="flex flex-col">
+          <div className="flex flex-col gap-4 lg:col-span-3">
+            <p id="voet-contact" className={kopKlassen}>
+              Contact
+            </p>
+            <ul aria-labelledby="voet-contact" className="flex flex-col">
               <li>
                 <a href={site.telefoon.link} className={linkKlassen}>
                   <TelefoonPictogram />
@@ -73,21 +83,43 @@ export function SiteFooter() {
             </p>
           </div>
 
-          <nav
-            aria-label="Footermenu"
-            className="flex flex-col gap-4 lg:col-span-3"
-          >
-            <h2 className="text-xl">Menu</h2>
-            <ul className="grid grid-cols-2 gap-x-6 lg:grid-cols-1">
-              {footermenu.map((item) => (
-                <li key={item.href}>
-                  <Link href={item.href} className={linkKlassen}>
-                    {item.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <div className="grid grid-cols-2 gap-x-6 gap-y-12 sm:grid-cols-[3fr_2fr] lg:col-span-5">
+            <nav
+              aria-labelledby="voet-diensten"
+              className="flex flex-col gap-4"
+            >
+              <p id="voet-diensten" className={kopKlassen}>
+                Diensten
+              </p>
+              <ul className="flex flex-col">
+                {categorieen.map((categorie) => (
+                  <li key={categorie.slug}>
+                    <Link
+                      href={categoriePad(categorie.slug)}
+                      className={linkKlassen}
+                    >
+                      {categorie.naam}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+
+            <nav aria-labelledby="voet-menu" className="flex flex-col gap-4">
+              <p id="voet-menu" className={kopKlassen}>
+                Menu
+              </p>
+              <ul className="flex flex-col">
+                {footermenu.map((item) => (
+                  <li key={item.href}>
+                    <Link href={item.href} className={linkKlassen}>
+                      {item.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </div>
         </div>
       </div>
     </footer>
