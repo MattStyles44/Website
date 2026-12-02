@@ -7,7 +7,7 @@ import {
   getDienst,
   type Categorie,
 } from "@/content/diensten";
-import { site } from "@/content/site";
+import { site, werkgebied } from "@/content/site";
 import { standaardDeelafbeelding } from "@/lib/seo/standaard-deelafbeelding";
 
 /**
@@ -159,6 +159,9 @@ function kleineBeginletter(naam: string): string {
   return naam.charAt(0).toLowerCase() + naam.slice(1);
 }
 
+/** Waar SignUp werkt, als korte zin voor categoriepagina's (docs/brief.md). */
+export const werkgebiedZin = `We werken in ${opsomming(werkgebied)}.`;
+
 /** Korte samenvatting van een categorie, opgebouwd uit de namen van haar diensten. */
 export function categorieSamenvatting(categorie: Categorie): string {
   return opsomming(
@@ -173,7 +176,7 @@ export function categorieMetadata(categorieSlug: string): Metadata {
 
   const samenvatting = categorieSamenvatting(categorie);
   const titel = zoekTitel(`${categorie.naam} in Groningen`);
-  const omschrijving = `${samenvatting.charAt(0).toUpperCase()}${samenvatting.slice(1)}, op maat gemaakt door ${site.naam}. Vraag een vrijblijvende offerte aan.`;
+  const omschrijving = `${samenvatting.charAt(0).toUpperCase()}${samenvatting.slice(1)}, op maat gemaakt door ${site.naam}. ${werkgebiedZin} Vraag een vrijblijvende offerte aan.`;
   const pad = categoriePad(categorie.slug);
   return {
     title: { absolute: titel },

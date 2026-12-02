@@ -130,6 +130,9 @@ describe("metadata", () => {
     });
     expect(meta.description).toContain("DTP & bestandsvoorbereiding");
     expect(meta.description).toContain("demontage & verwijdering");
+    expect(meta.description).toContain(
+      "We werken in Groningen, Friesland en Drenthe.",
+    );
     expect(meta.alternates?.canonical).toBe("/diensten/ontwerp");
   });
 

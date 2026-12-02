@@ -285,6 +285,18 @@ describe("pagina's", () => {
     expect(markup).not.toMatch(/<img\b/);
   });
 
+  it("noemt op elke categoriepagina het werkgebied", async () => {
+    for (const categorie of categorieen) {
+      const markup = await render(
+        CategoriePage,
+        params({ categorie: categorie.slug }),
+      );
+      expect(markup, categorie.slug).toContain(
+        "We werken in Groningen, Friesland en Drenthe.",
+      );
+    }
+  });
+
   it("geeft het adres op de contactpagina met een gewone link naar een routeplanner", async () => {
     const markup = await render(ContactPage);
     expect(markup).toMatch(/<address\b/);
