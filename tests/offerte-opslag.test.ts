@@ -1,4 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -6,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import {
+  controleerOpslagMap,
   kiesOpslag,
   logOpslag,
   mapNaam,
@@ -161,5 +169,32 @@ describe("kiesOpslag", () => {
     await expect(nietIngesteldeOpslag().bewaar(invoer)).rejects.toThrow(
       /DATA_DIR/,
     );
+  });
+});
+
+describe("controleerOpslagMap", () => {
+  it("is tevreden met een beschrijfbare map, en maakt aanvragen/ aan", async () => {
+    expect(await controleerOpslagMap(map)).toBeUndefined();
+    expect(await readdir(map)).toContain("aanvragen");
+  });
+
+  it("meldt een map die niet gemaakt kan worden", async () => {
+    const bestand = path.join(map, "geen-map");
+    await writeFile(bestand, "x");
+    expect(await controleerOpslagMap(bestand)).toMatch(/niet beschrijfbaar/);
+  });
+});
+
+describe("verdachte aanvragen", () => {
+  it("komen in verdacht/, niet tussen de echte aanvragen", async () => {
+    const plek = await schijfOpslag(map).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+      verdacht: true,
+    });
+    expect(plek).toBe(path.join(map, "verdacht", `2026-06-01-${ID}`));
+    expect(await readdir(map)).toEqual(["verdacht"]);
   });
 });
