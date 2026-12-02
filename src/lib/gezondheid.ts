@@ -10,7 +10,15 @@ export type Gezondheid = { status: "ok" } | { status: "aandacht" };
 export async function gezondheid(
   opslag: Pick<AanvraagOpslag, "telMailMislukt">,
 ): Promise<{ http: number; body: Gezondheid }> {
-  const aantal = await opslag.telMailMislukt();
+  let aantal: number;
+  try {
+    aantal = await opslag.telMailMislukt();
+  } catch (fout) {
+    // De opslag is niet te lezen (bijv. DATA_DIR is geen map): dat vraagt
+    // net zo goed aandacht, en de monitor moet het zien als 503.
+    console.error("Gezondheid: opslag niet te lezen.", fout);
+    return { http: 503, body: { status: "aandacht" } };
+  }
   return aantal === 0
     ? { http: 200, body: { status: "ok" } }
     : { http: 503, body: { status: "aandacht" } };

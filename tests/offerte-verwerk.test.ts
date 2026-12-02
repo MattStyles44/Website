@@ -467,3 +467,27 @@ describe("verwerkAanvraag met te snel ingevuld formulier", () => {
     expect(opslag.bewaard).toEqual([]);
   });
 });
+
+describe("verwerkAanvraag: verdacht en niet te bewaren", () => {
+  it("verwerkt de aanvraag dan gewoon, zodat hij niet stil verloren gaat", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const transport = geheugenTransport();
+    const resultaat = await verwerkAanvraag(
+      { velden: { ...velden, invulduur: "400" }, bestanden: [], ip: "1" },
+      {
+        opslag: {
+          ...geheugenOpslag(),
+          bewaar: async () => {
+            throw new Error("schijf vol");
+          },
+        },
+        transport,
+        limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
+        nu: NU,
+        maakId: () => "aanvraag-0004",
+      },
+    );
+    expect(resultaat.status).toBe("ok");
+    expect(transport.verstuurd[0]?.aan).toBe(site.email);
+  });
+});

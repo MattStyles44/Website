@@ -35,4 +35,15 @@ describe("gezondheid", () => {
       body: { status: "ok" },
     });
   });
+
+  it("vraagt ook aandacht als de opslag niet te lezen is", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      await gezondheid({
+        telMailMislukt: async () => {
+          throw new Error("ENOTDIR");
+        },
+      }),
+    ).toEqual({ http: 503, body: { status: "aandacht" } });
+  });
 });
