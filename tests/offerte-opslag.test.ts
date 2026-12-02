@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -6,10 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import {
+  isTeOud,
   kiesOpslag,
   logOpslag,
+  mailMisluktBestand,
   mapNaam,
   nietIngesteldeOpslag,
+  opruimGrens,
   schijfOpslag,
   type AanvraagRecord,
 } from "@/lib/offerte/opslag";
@@ -161,5 +164,68 @@ describe("kiesOpslag", () => {
     await expect(nietIngesteldeOpslag().bewaar(invoer)).rejects.toThrow(
       /DATA_DIR/,
     );
+  });
+});
+
+describe("mislukte mail markeren en tellen", () => {
+  it("telt alleen de gemarkeerde aanvragen", async () => {
+    const opslag = schijfOpslag(map);
+    expect(await opslag.telMailMislukt()).toBe(0);
+    const eerste = await opslag.bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+    });
+    await opslag.bewaar({
+      id: "1c7c6f2e-5d0a-4c1e-9a43-2f3b8e1d9c12",
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+    });
+    await opslag.markeerMailMislukt(eerste);
+    expect(await opslag.telMailMislukt()).toBe(1);
+    expect(await readdir(eerste)).toContain(mailMisluktBestand);
+  });
+
+  it("markeert niets buiten de eigen map", async () => {
+    const opslag = schijfOpslag(map);
+    const elders = path.join(map, "elders");
+    await mkdir(elders);
+    await opslag.markeerMailMislukt(elders);
+    expect(await readdir(elders)).toEqual([]);
+  });
+});
+
+describe("opruimen na de bewaartermijn", () => {
+  it("rekent twaalf maanden terug", () => {
+    expect(opruimGrens(new Date("2027-06-01T08:00:00Z"))).toBe("2026-06-01");
+  });
+
+  it("herkent alleen mappen van aanvragen ouder dan de grens", () => {
+    expect(isTeOud(`2026-05-31-${ID}`, "2026-06-01")).toBe(true);
+    expect(isTeOud(`2026-06-01-${ID}`, "2026-06-01")).toBe(false);
+    expect(isTeOud("backup", "2026-06-01")).toBe(false);
+  });
+
+  it("verwijdert oude aanvragen en laat de rest staan", async () => {
+    const opslag = schijfOpslag(map);
+    const invoer = { aanvraag, bijlagen: [] };
+    await opslag.bewaar({ ...invoer, id: ID, ontvangen: NU });
+    await opslag.bewaar({
+      ...invoer,
+      id: "2c7c6f2e-5d0a-4c1e-9a43-2f3b8e1d9c13",
+      ontvangen: new Date("2027-05-01T08:00:00Z"),
+    });
+    const weg = await opslag.ruimOp(new Date("2027-06-02T08:00:00Z"));
+    expect(weg).toBe(1);
+    expect(await readdir(path.join(map, "aanvragen"))).toEqual([
+      "2027-05-01-2c7c6f2e-5d0a-4c1e-9a43-2f3b8e1d9c13",
+    ]);
+  });
+
+  it("doet niets als er nog geen aanvragen zijn", async () => {
+    expect(await schijfOpslag(map).ruimOp(NU)).toBe(0);
+    expect(await schijfOpslag(map).telMailMislukt()).toBe(0);
   });
 });

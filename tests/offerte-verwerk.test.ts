@@ -237,6 +237,7 @@ describe("verwerkAanvraag", () => {
     const deps = opzet();
     const volgorde: string[] = [];
     const opslag: AanvraagOpslag = {
+      ...deps.opslag,
       async bewaar(aanvraag) {
         volgorde.push("bewaar");
         return deps.opslag.bewaar(aanvraag);
@@ -286,6 +287,7 @@ describe("verwerkAanvraag", () => {
       {
         ...deps,
         opslag: {
+          ...deps.opslag,
           bewaar: async () => {
             throw new Error("schijf vol");
           },
@@ -318,6 +320,10 @@ describe("verwerkAanvraag", () => {
     expect(String(fout.mock.calls[0]?.[0])).toContain(
       "geheugen:2026-06-01-aanvraag-0001",
     );
+    // Gemarkeerd, zodat /api/health het meldt.
+    expect(deps.opslag.mailMislukt).toEqual([
+      "geheugen:2026-06-01-aanvraag-0001",
+    ]);
   });
 
   it("slaagt als de mail bij een nieuwe poging lukt", async () => {

@@ -155,6 +155,13 @@ export async function verwerkAanvraag(
     return { status: "fout", bericht: berichten.nietVerstuurd };
   }
 
+  // Oude aanvragen weg (bewaartermijn). Mislukt dat, dan gaat de aanvraag gewoon door.
+  try {
+    await deps.opslag.ruimOp(deps.nu);
+  } catch (fout) {
+    console.error("Offerteaanvragen: oude aanvragen niet opgeruimd.", fout);
+  }
+
   // 5. Dan de aanvraag naar SignUp, daarna de bevestiging naar de klant.
   //    Elke mail heeft een vaste sleutel, zodat een nieuwe poging nooit dubbel aankomt.
   try {
@@ -171,6 +178,13 @@ export async function verwerkAanvraag(
       `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
       fout,
     );
+    // Zichtbaar maken voor /api/health, zodat de monitoring op de server alarm slaat.
+    await deps.opslag.markeerMailMislukt(plek).catch((markeerFout: unknown) => {
+      console.error(
+        `Offerteaanvraag ${id}: markering niet gezet.`,
+        markeerFout,
+      );
+    });
     return { status: "fout", bericht: berichten.nietVerstuurd };
   }
   try {

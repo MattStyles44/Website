@@ -11,7 +11,14 @@
  * keer hernoemd, zodat er nooit een halve aanvraag staat. Bijlagen krijgen een
  * vaste, veilige bestandsnaam; de oorspronkelijke naam staat in de JSON.
  */
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 
 import type { Bijlage } from "@/lib/mail";
@@ -39,6 +46,31 @@ export interface AanvraagRecord {
 export interface AanvraagOpslag {
   /** Bewaart de aanvraag en geeft terug waar die staat (voor het log en de mail). */
   bewaar(aanvraag: TeBewarenAanvraag): Promise<string>;
+  /** Markeert dat de interne mail van de aanvraag op `plek` niet is aangekomen. */
+  markeerMailMislukt(plek: string): Promise<void>;
+  /** Het aantal aanvragen waarvan de interne mail niet is aangekomen. */
+  telMailMislukt(): Promise<number>;
+  /** Verwijdert aanvragen die langer dan de bewaartermijn bewaard zijn; geeft het aantal. */
+  ruimOp(nu: Date): Promise<number>;
+}
+
+/** Zo lang blijft een aanvraag bewaard (vermelden in de privacyverklaring). */
+export const bewaarMaanden = 12;
+
+/** Naam van het bestand dat een mislukte interne mail markeert. */
+export const mailMisluktBestand = "MAIL-NIET-VERSTUURD.txt";
+
+/** De datum (JJJJ-MM-DD) waarvoor een aanvraag te oud is. */
+export function opruimGrens(nu: Date): string {
+  const grens = new Date(nu);
+  grens.setUTCMonth(grens.getUTCMonth() - bewaarMaanden);
+  return grens.toISOString().slice(0, 10);
+}
+
+/** Of een map van een aanvraag (`JJJJ-MM-DD-<id>`) ouder is dan de grens. */
+export function isTeOud(map: string, grens: string): boolean {
+  const datum = /^(\d{4}-\d{2}-\d{2})-/.exec(map)?.[1];
+  return datum !== undefined && datum < grens;
 }
 
 /** De mapnaam van een aanvraag: datum vooraan, zodat de mappen op volgorde staan. */
@@ -108,26 +140,98 @@ export function schijfOpslag(map: string): AanvraagOpslag {
       }
       return doel;
     },
+
+    async markeerMailMislukt(plek) {
+      // Alleen een map die echt een aanvraag van deze opslag is.
+      if (path.dirname(plek) !== basis) return;
+      await writeFile(
+        path.join(plek, mailMisluktBestand),
+        "De interne mail van deze aanvraag is niet verstuurd. Lees aanvraag.json en neem contact op. Verwijder dit bestand daarna.\n",
+        { mode: 0o600 },
+      );
+    },
+
+    async telMailMislukt() {
+      const mappen = await aanvraagMappen(basis);
+      let aantal = 0;
+      for (const map of mappen) {
+        try {
+          await access(path.join(basis, map, mailMisluktBestand));
+          aantal += 1;
+        } catch {
+          // Geen markering: de mail is aangekomen.
+        }
+      }
+      return aantal;
+    },
+
+    async ruimOp(nu) {
+      const grens = opruimGrens(nu);
+      const oud = (await aanvraagMappen(basis)).filter((map) =>
+        isTeOud(map, grens),
+      );
+      for (const map of oud) {
+        await rm(path.join(basis, map), { recursive: true, force: true });
+      }
+      return oud.length;
+    },
   };
+}
+
+/** De mappen van bewaarde aanvragen (zonder tijdelijke mappen); leeg als er nog niets is. */
+async function aanvraagMappen(basis: string): Promise<string[]> {
+  try {
+    const items = await readdir(basis, { withFileTypes: true });
+    return items
+      .filter((item) => item.isDirectory() && !item.name.startsWith("."))
+      .map((item) => item.name);
+  } catch (fout) {
+    if ((fout as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw fout;
+  }
 }
 
 /** Bewaart aanvragen in het geheugen, voor tests. */
 export function geheugenOpslag(): AanvraagOpslag & {
   bewaard: AanvraagRecord[];
+  mailMislukt: string[];
 } {
   const bewaard: AanvraagRecord[] = [];
+  const mailMislukt: string[] = [];
   return {
     bewaard,
+    mailMislukt,
     async bewaar(invoer) {
       bewaard.push(maakRecord(invoer));
       return `geheugen:${mapNaam(invoer.id, invoer.ontvangen)}`;
     },
+    async markeerMailMislukt(plek) {
+      mailMislukt.push(plek);
+    },
+    async telMailMislukt() {
+      return mailMislukt.length;
+    },
+    async ruimOp() {
+      return 0;
+    },
   };
 }
+
+/** Voor opslag die niets bewaart: er is niets te markeren, tellen of op te ruimen. */
+const nietsBewaard = {
+  async markeerMailMislukt() {},
+  async telMailMislukt() {
+    return 0;
+  },
+  async ruimOp() {
+    return 0;
+  },
+} satisfies Omit<AanvraagOpslag, "bewaar">;
 
 /** Voor ontwikkeling zonder `DATA_DIR`: bewaart niets en zegt dat in het log. */
 export function logOpslag(): AanvraagOpslag {
   return {
+    ...nietsBewaard,
     async bewaar(invoer) {
       console.info(
         `[aanvraag niet bewaard] ${invoer.id}: DATA_DIR is niet ingesteld.`,
@@ -140,6 +244,7 @@ export function logOpslag(): AanvraagOpslag {
 /** Voor productie zonder `DATA_DIR`: weigert, zodat het formulier geen succes meldt. */
 export function nietIngesteldeOpslag(): AanvraagOpslag {
   return {
+    ...nietsBewaard,
     async bewaar() {
       throw new Error("Opslag niet ingesteld: DATA_DIR ontbreekt.");
     },
