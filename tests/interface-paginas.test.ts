@@ -136,6 +136,23 @@ describe("kop van de site", () => {
     expect(paneel).toContain('href="/offerte"');
   });
 
+  it("toont WhatsApp breed en smal buiten het menupaneel, met een naam", () => {
+    const buiten = markup.slice(0, markup.indexOf(` id="${menuPaneelId}"`));
+    const links = [
+      ...buiten.matchAll(
+        new RegExp(
+          `<a\\b[^>]*href="${site.whatsapp}"[^>]*>([\\s\\S]*?)</a>`,
+          "g",
+        ),
+      ),
+    ];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link[1]!.replace(/<[^>]+>/g, "")).toBe("Stuur een WhatsApp");
+      expect(link[0]).toMatch(/\bsize-11\b/);
+    }
+  });
+
   it("toont het telefoonnummer en blijft zonder kop", () => {
     expect(markup).toContain(site.telefoon.weergave);
     expect(koppen(markup)).toEqual([]);
