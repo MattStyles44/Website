@@ -8,9 +8,11 @@ import {
   allePaden,
   categorieMetadata,
   dienstMetadata,
+  maxTitelLengte,
   paginaMetadata,
   paginas,
   vastePaginas,
+  zoekTitel,
 } from "@/content/paginas";
 import { env } from "@/env";
 
@@ -83,9 +85,49 @@ describe("metadata", () => {
     });
   });
 
+  it("geeft de vaste pagina's een titel met zoekintentie", () => {
+    expect(paginaMetadata(paginas.diensten).title).toEqual({
+      absolute: "Autobelettering, gevelreclame en raamfolie in Groningen",
+    });
+    expect(paginaMetadata(paginas.contact).title).toEqual({
+      absolute: "Contact: bel, mail of WhatsApp | SignUp Reclame",
+    });
+    // Zonder zoektitel geldt de naam van de pagina.
+    expect(paginaMetadata(paginas.privacy).title).toEqual({
+      absolute: "Privacyverklaring | SignUp Reclame",
+    });
+    // De kop in beeld blijft kort.
+    expect(paginas.diensten.titel).toBe("Diensten");
+  });
+
+  it("houdt elke titel binnen 60 tekens, ook voor categorieën en diensten", () => {
+    const titels = [
+      ...vastePaginas.map((pagina) => paginaMetadata(pagina).title),
+      ...categorieen.map((c) => categorieMetadata(c.slug).title),
+      ...alleDiensten().map(
+        ({ categorie, dienst }) =>
+          dienstMetadata(categorie.slug, dienst.slug).title,
+      ),
+    ];
+    for (const titel of titels) {
+      expect(titel).toMatchObject({ absolute: expect.any(String) });
+      const tekst = (titel as { absolute: string }).absolute;
+      expect(tekst.length, tekst).toBeLessThanOrEqual(maxTitelLengte);
+      expect(tekst).not.toMatch(/Groningen.*Groningen/);
+    }
+  });
+
+  it("zet de naam alleen achter de titel als die dan binnen 60 tekens blijft", () => {
+    expect(zoekTitel("Kort")).toBe("Kort | SignUp Reclame");
+    const lang = "x".repeat(50);
+    expect(zoekTitel(lang)).toBe(lang);
+  });
+
   it("vat een categorie samen met haar diensten", () => {
     const meta = categorieMetadata("ontwerp");
-    expect(meta.title).toBe("Ontwerp, DTP & maatwerk in Groningen");
+    expect(meta.title).toEqual({
+      absolute: "Ontwerp, DTP & maatwerk in Groningen | SignUp Reclame",
+    });
     expect(meta.description).toContain("DTP & bestandsvoorbereiding");
     expect(meta.description).toContain("demontage & verwijdering");
     expect(meta.alternates?.canonical).toBe("/diensten/ontwerp");
@@ -93,7 +135,9 @@ describe("metadata", () => {
 
   it("noemt de dienst in de metadata van een dienstpagina", () => {
     const meta = dienstMetadata("raamfolie", "zandstraalfolie");
-    expect(meta.title).toBe("Zandstraalfolie in Groningen");
+    expect(meta.title).toEqual({
+      absolute: "Zandstraalfolie in Groningen | SignUp Reclame",
+    });
     expect(meta.description).toContain("Privacyfolie");
     expect(meta.alternates?.canonical).toBe(
       "/diensten/raamfolie/zandstraalfolie",

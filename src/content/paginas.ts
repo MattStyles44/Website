@@ -16,8 +16,26 @@ import { standaardDeelafbeelding } from "@/lib/seo/standaard-deelafbeelding";
  */
 export interface Pagina {
   pad: string;
+  /** De naam van de pagina in beeld: kop, menu en kruimelpad. */
   titel: string;
+  /**
+   * De kern van de titel in Google, met de zoekintentie (waar zoekt iemand
+   * op?). Zonder zoektitel geldt de titel. Zie `zoekTitel`.
+   */
+  zoektitel?: string;
   omschrijving: string;
+}
+
+/** Langere titels kort Google af. */
+export const maxTitelLengte = 60;
+
+/**
+ * De titel voor zoekmachines: de kern met " | SignUp Reclame" erachter, als
+ * dat binnen 60 tekens past. Anders alleen de kern; de zoekwoorden gaan voor.
+ */
+export function zoekTitel(kern: string): string {
+  const metMerk = `${kern} | ${site.naam}`;
+  return metMerk.length <= maxTitelLengte ? metMerk : kern;
 }
 
 export const paginas = {
@@ -29,29 +47,34 @@ export const paginas = {
   diensten: {
     pad: "/diensten",
     titel: "Diensten",
+    zoektitel: "Autobelettering, gevelreclame en raamfolie in Groningen",
     omschrijving:
       "Alle diensten van SignUp Reclame: van autobelettering en carwrapping tot gevelreclame, raamfolie en interieurdecoratie. Alles op maat.",
   },
   projecten: {
     pad: "/projecten",
     titel: "Projecten",
+    zoektitel: "Projecten: belettering en gevelreclame in Groningen",
     omschrijving:
       "Projecten van SignUp Reclame: voertuigbelettering, carwraps, gevelreclame en interieur in Groningen en Noord-Nederland.",
   },
   overOns: {
     pad: "/over-ons",
     titel: "Over ons",
+    zoektitel: `Over ons: ${site.ervaring} signing in Groningen`,
     omschrijving:
       "SignUp Reclame: al 25 jaar specialist in signing en visuele communicatie in Groningen. Korte lijnen, eerlijk advies en A-merk materialen.",
   },
   contact: {
     pad: "/contact",
     titel: "Contact",
+    zoektitel: "Contact: bel, mail of WhatsApp",
     omschrijving: `Neem contact op met SignUp Reclame via WhatsApp, telefoon of e-mail. ${site.reactiebelofte}.`,
   },
   offerte: {
     pad: "/offerte",
     titel: "Offerte aanvragen",
+    zoektitel: "Offerte aanvragen: belettering en reclame",
     omschrijving: `Vraag een vrijblijvende offerte op maat aan of plan een meet- of adviesafspraak. ${site.reactiebelofte}.`,
   },
   privacy: {
@@ -105,13 +128,18 @@ function openGraph(titel: string, omschrijving: string, pad: string) {
 
 /** Metadata voor een vaste pagina, met canonical URL. */
 export function paginaMetadata(pagina: Pagina): Metadata {
+  // De homepage heeft al een volledige titel; de andere krijgen er de naam bij.
+  // Absoluut, zodat het sjabloon uit de root layout er niets meer aan plakt.
+  const titel =
+    pagina.pad === "/"
+      ? pagina.titel
+      : zoekTitel(pagina.zoektitel ?? pagina.titel);
   return {
-    // De homepage heeft al een volledige titel; andere pagina's krijgen het sjabloon uit de root layout.
-    title: pagina.pad === "/" ? { absolute: pagina.titel } : pagina.titel,
+    title: { absolute: titel },
     description: pagina.omschrijving,
     alternates: { canonical: pagina.pad },
     openGraph: {
-      ...openGraph(pagina.titel, pagina.omschrijving, pagina.pad),
+      ...openGraph(titel, pagina.omschrijving, pagina.pad),
       // Eigen `openGraph` vervangt ook de afbeelding van app/opengraph-image.tsx.
       // Alleen de homepage (dezelfde map) krijgt die nog vanzelf.
       ...(pagina.pad === "/" ? {} : { images: [standaardDeelafbeelding] }),
@@ -144,11 +172,11 @@ export function categorieMetadata(categorieSlug: string): Metadata {
   if (!categorie) return {};
 
   const samenvatting = categorieSamenvatting(categorie);
-  const titel = `${categorie.naam} in Groningen`;
+  const titel = zoekTitel(`${categorie.naam} in Groningen`);
   const omschrijving = `${samenvatting.charAt(0).toUpperCase()}${samenvatting.slice(1)}, op maat gemaakt door ${site.naam}. Vraag een vrijblijvende offerte aan.`;
   const pad = categoriePad(categorie.slug);
   return {
-    title: titel,
+    title: { absolute: titel },
     description: omschrijving,
     alternates: { canonical: pad },
     openGraph: openGraph(titel, omschrijving, pad),
@@ -163,11 +191,11 @@ export function dienstMetadata(
   const dienst = getDienst(categorieSlug, dienstSlug);
   if (!dienst) return {};
 
-  const titel = `${dienst.naam} in Groningen`;
+  const titel = zoekTitel(`${dienst.naam} in Groningen`);
   const omschrijving = `${dienst.omschrijving} Vraag een vrijblijvende offerte aan bij ${site.naam}.`;
   const pad = dienstPad(categorieSlug, dienst.slug);
   return {
-    title: titel,
+    title: { absolute: titel },
     description: omschrijving,
     alternates: { canonical: pad },
     openGraph: openGraph(titel, omschrijving, pad),
