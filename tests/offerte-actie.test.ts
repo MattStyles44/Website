@@ -6,6 +6,12 @@ vi.mock("next/headers", () => ({
   headers: async () => verzoek.headers,
 }));
 
+// De proxy zet X-Real-IP (IP_HEADER); zonder die instelling telt geen IP-limiet.
+vi.mock("@/env", async (origineel) => {
+  const echt = await origineel<typeof import("@/env")>();
+  return { ...echt, env: { ...echt.env, IP_HEADER: "x-real-ip" } };
+});
+
 import { verstuurOfferte } from "@/app/offerte/actions";
 
 let volgnummer = 0;

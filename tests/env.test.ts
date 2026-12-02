@@ -75,6 +75,11 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ DATA_DIR: "data" })).toThrow(/DATA_DIR/);
   });
 
+  it("accepts the name of an IP header, in lowercase", () => {
+    expect(parseEnv({ IP_HEADER: " X-Real-IP " }).IP_HEADER).toBe("x-real-ip");
+    expect(() => parseEnv({ IP_HEADER: "x real ip" })).toThrow(/IP_HEADER/);
+  });
+
   it("rejects an invalid APP_URL", () => {
     expect(() => parseEnv({ APP_URL: "not a url" })).toThrow(/APP_URL/);
   });
@@ -113,6 +118,7 @@ describe("productie herkennen", () => {
       "RESEND_API_KEY",
       "MAIL_FROM",
       "DATA_DIR",
+      "IP_HEADER",
     ]);
     expect(
       ontbrekendVoorProductie({
@@ -120,6 +126,7 @@ describe("productie herkennen", () => {
         RESEND_API_KEY: "re_abc",
         MAIL_FROM: "offerte@sign-up.nl",
         DATA_DIR: "/var/lib/signup",
+        IP_HEADER: "x-real-ip",
       }),
     ).toEqual([]);
   });
@@ -135,11 +142,12 @@ describe("controle op de productiesite", () => {
     RESEND_API_KEY: "re_abc",
     MAIL_FROM: "a@sign-up.nl",
     DATA_DIR: "/var/lib/signup",
+    IP_HEADER: "x-real-ip",
   };
 
   it("weigert een productiebuild zonder mailinstellingen", () => {
     expect(() => controleerBuild(productie, "phase-production-build")).toThrow(
-      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM, DATA_DIR/,
+      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM, DATA_DIR, IP_HEADER/,
     );
   });
 

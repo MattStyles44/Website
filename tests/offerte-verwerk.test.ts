@@ -419,3 +419,43 @@ describe("verstuurMetHerhaling", () => {
     expect(wacht).not.toHaveBeenCalled();
   });
 });
+
+describe("verwerkAanvraag met te snel ingevuld formulier", () => {
+  it("bewaart in verdacht/, mailt niet en toont de gewone bevestiging", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const transport = geheugenTransport();
+    const opslag = geheugenOpslag();
+    const bewaar = vi.spyOn(opslag, "bewaar");
+    const resultaat = await verwerkAanvraag(
+      { velden: { ...velden, invulduur: "400" }, bestanden: [], ip: "1" },
+      {
+        opslag,
+        transport,
+        limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
+        nu: NU,
+        maakId: () => "aanvraag-0002",
+      },
+    );
+    expect(resultaat.status).toBe("ok");
+    expect(transport.verstuurd).toEqual([]);
+    expect(bewaar).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "aanvraag-0002", verdacht: true }),
+    );
+  });
+
+  it("bewaart niets bij de honeypot", async () => {
+    const opslag = geheugenOpslag();
+    const resultaat = await verwerkAanvraag(
+      { velden: { ...velden, website: "x" }, bestanden: [], ip: "1" },
+      {
+        opslag,
+        transport: geheugenTransport(),
+        limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
+        nu: NU,
+        maakId: () => "aanvraag-0003",
+      },
+    );
+    expect(resultaat.status).toBe("ok");
+    expect(opslag.bewaard).toEqual([]);
+  });
+});

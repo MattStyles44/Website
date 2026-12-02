@@ -184,3 +184,17 @@ describe("controleerOpslagMap", () => {
     expect(await controleerOpslagMap(bestand)).toMatch(/niet beschrijfbaar/);
   });
 });
+
+describe("verdachte aanvragen", () => {
+  it("komen in verdacht/, niet tussen de echte aanvragen", async () => {
+    const plek = await schijfOpslag(map).bewaar({
+      id: ID,
+      ontvangen: NU,
+      aanvraag,
+      bijlagen: [],
+      verdacht: true,
+    });
+    expect(plek).toBe(path.join(map, "verdacht", `2026-06-01-${ID}`));
+    expect(await readdir(map)).toEqual(["verdacht"]);
+  });
+});

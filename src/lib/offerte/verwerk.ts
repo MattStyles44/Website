@@ -20,7 +20,8 @@ import {
 } from "@/lib/offerte/aanvraag";
 import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
 import type { AanvraagOpslag } from "@/lib/offerte/opslag";
-import { isSpam } from "@/lib/offerte/spam";
+import { limietSleutel } from "@/lib/offerte/ip";
+import { spamSoort } from "@/lib/offerte/spam";
 import {
   gekozenBestanden,
   valideerUploads,
@@ -92,7 +93,9 @@ function binnenLimiet(
   nu: Date,
 ): boolean {
   const tijd = nu.getTime();
-  if (ip !== undefined && !limiter.magDoor(`ip:${ip}`, tijd)) return false;
+  if (ip !== undefined && !limiter.magDoor(`ip:${limietSleutel(ip)}`, tijd)) {
+    return false;
+  }
   return limiter.magDoor(`email:${email.toLowerCase()}`, tijd);
 }
 
@@ -110,8 +113,10 @@ export async function verwerkAanvraag(
     wacht?: (ms: number) => Promise<void>;
   },
 ): Promise<VerwerkResultaat> {
-  // 1. Spam: doen alsof alles goed ging, zonder te mailen of de limiet te gebruiken.
-  if (isSpam(invoer.velden)) {
+  // 1. Honeypot: zeker een bot. Doen alsof alles goed ging, zonder iets te
+  //    bewaren, te mailen of de limiet te gebruiken.
+  const spam = spamSoort(invoer.velden);
+  if (spam === "honeypot") {
     return { status: "ok", bericht: berichten.ok };
   }
 
@@ -132,6 +137,28 @@ export async function verwerkAanvraag(
     !binnenLimiet(deps.limiter, invoer.ip, aanvraag.aanvraag.email, deps.nu)
   ) {
     return { status: "te-vaak", bericht: berichten.teVaak };
+  }
+
+  // 3b. Te snel ingevuld: waarschijnlijk een bot, maar misschien een klant
+  //     met autofill. Bewaren in verdacht/ (niet mailen), zodat er niets
+  //     stil verloren gaat; de bezoeker ziet de gewone bevestiging.
+  if (spam === "te-snel") {
+    const id = deps.maakId();
+    try {
+      const plek = await deps.opslag.bewaar({
+        id,
+        ontvangen: deps.nu,
+        aanvraag: aanvraag.aanvraag,
+        bijlagen: gekozenBestanden(invoer.bestanden).map(alsBijlage),
+        verdacht: true,
+      });
+      console.info(
+        `Offerteaanvraag ${id}: verdacht (te snel ingevuld), niet gemaild. Bewaard in ${plek}.`,
+      );
+    } catch (fout) {
+      console.error(`Offerteaanvraag ${id}: verdacht en niet bewaard.`, fout);
+    }
+    return { status: "ok", bericht: berichten.ok };
   }
 
   // 4. Eerst bewaren. Lukt dat niet (volle schijf, geen rechten), dan toch

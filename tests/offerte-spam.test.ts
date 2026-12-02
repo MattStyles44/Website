@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  honeypotVeld,
   invulduurVeld,
   isSpam,
   maakRateLimiter,
   minimaleInvulduurMs,
+  spamSoort,
 } from "@/lib/offerte/spam";
 
 describe("isSpam", () => {
@@ -81,5 +83,15 @@ describe("maakRateLimiter", () => {
     for (let i = 0; i < 2500; i += 1) limiter.magDoor(`ip-${i}`, 5);
     expect(limiter.magDoor("vast", 6)).toBe(false);
     expect(limiter.magDoor("vast", 10)).toBe(true);
+  });
+});
+
+describe("spamSoort", () => {
+  it("onderscheidt honeypot en te snel ingevuld", () => {
+    expect(spamSoort({ [honeypotVeld]: "x", [invulduurVeld]: "100" })).toBe(
+      "honeypot",
+    );
+    expect(spamSoort({ [invulduurVeld]: "100" })).toBe("te-snel");
+    expect(spamSoort({ [invulduurVeld]: "9000" })).toBeUndefined();
   });
 });
