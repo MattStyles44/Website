@@ -10,6 +10,9 @@ export const envSchema = z.object({
     .default("development"),
   APP_NAME: z.string().trim().min(1).default("SignUp Reclame"),
   APP_URL: z.url().default("http://localhost:3000"),
+  // Zet Vercel zelf ("1"). Vercel is alleen voor previews: een build daar is
+  // nooit de productiesite, ook niet met de productie-URL als APP_URL.
+  VERCEL: z.string().optional(),
   // Sanity (fase 4). Zonder project-ID toont de site de vaste teksten uit de code.
   SANITY_PROJECT_ID: z
     .string()
@@ -58,6 +61,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     NODE_ENV: source.NODE_ENV,
     APP_NAME: emptyToUndefined(source.APP_NAME),
     APP_URL: emptyToUndefined(source.APP_URL),
+    VERCEL: emptyToUndefined(source.VERCEL),
     SANITY_PROJECT_ID: emptyToUndefined(source.SANITY_PROJECT_ID),
     SANITY_DATASET: emptyToUndefined(source.SANITY_DATASET),
     SANITY_WEBHOOK_SECRET: emptyToUndefined(source.SANITY_WEBHOOK_SECRET),
@@ -93,13 +97,17 @@ export const PRODUCTIE_URL = "https://www.sign-up.nl";
 
 /**
  * Of dit de echte productiesite is: een productiebuild met `APP_URL` op het
- * eigen domein. Previews, testservers en ontwikkeling vallen hierbuiten.
+ * eigen domein, op de eigen server. Previews (ook alles op Vercel, waar
+ * APP_URL voor de canonical naar www kan wijzen), testservers en ontwikkeling
+ * vallen hierbuiten.
  */
 export function isProductie(
-  instellingen: Pick<Env, "NODE_ENV" | "APP_URL">,
+  instellingen: Pick<Env, "NODE_ENV" | "APP_URL"> &
+    Partial<Pick<Env, "VERCEL">>,
 ): boolean {
   return (
     instellingen.NODE_ENV === "production" &&
+    instellingen.VERCEL === undefined &&
     new URL(instellingen.APP_URL).origin === PRODUCTIE_URL
   );
 }
