@@ -71,6 +71,17 @@ function tonen(markup: string): string[] {
   ].map((m) => `${m[1]}:${m[2]}`);
 }
 
+/** De HTML van de sectie met deze kop. */
+function markup(html: string, kopId: string): string {
+  return (
+    html.match(
+      new RegExp(
+        `<section\\b[^>]*aria-labelledby="${kopId}"[\\s\\S]*?</section>`,
+      ),
+    )?.[0] ?? ""
+  );
+}
+
 function jsonLd(markup: string): Array<Record<string, unknown>> {
   return [
     ...markup.matchAll(
@@ -253,7 +264,7 @@ describe("zo werkt het", () => {
       "Productie en montage",
     ]);
     expect(tekst(lijst)).toContain(
-      "Reactie binnen 24 uur op werkdagen. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.",
+      "We reageren persoonlijk op je aanvraag. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.",
     );
     for (const stap of stappen) expect(tekst(lijst)).toContain(stap.tekst);
   });
@@ -289,6 +300,15 @@ describe("veelgestelde vragen", () => {
       expect(tekst(markup)).toContain(item.vraag);
       expect(tekst(markup)).toContain(item.antwoord);
     }
+  });
+
+  it("noemt de reactiebelofte en de vakman alleen in de hero en de eindbanner", async () => {
+    const zichtbaar = tekst(await home());
+    const aantal = (zin: string) => zichtbaar.split(zin).length - 1;
+    expect(aantal(site.reactiebelofte)).toBe(2);
+    expect(aantal("met de vakman")).toBe(2);
+    const cta = markup(await home(), "cta-kop");
+    expect(tekst(cta)).toContain(site.reactiebelofte);
   });
 
   it("noemt geen prijzen", async () => {

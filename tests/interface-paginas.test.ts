@@ -145,11 +145,14 @@ describe("kop van de site", () => {
 describe("voet van de site", () => {
   const markup = renderToStaticMarkup(createElement(SiteFooter));
 
-  it("is een navy vlak met de slogan, de reactiebelofte en het werkgebied", () => {
+  it("is een navy vlak met de slogan en het werkgebied", () => {
     expect(markup).toMatch(/<footer\b[^>]*class="op-donker"/);
     expect(markup).toContain(site.slogan);
-    expect(markup).toContain(site.reactiebelofte);
     expect(markup).toContain(site.regio);
+  });
+
+  it("herhaalt de reactiebelofte niet: die staat in de offerte-oproep erboven", () => {
+    expect(markup).not.toContain(site.reactiebelofte);
   });
 });
 

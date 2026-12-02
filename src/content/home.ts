@@ -14,11 +14,6 @@ function opsomming(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} en ${items[items.length - 1]}`;
 }
 
-/** De eerste letter als kleine letter, voor midden in een zin. */
-function metKleineLetter(tekst: string): string {
-  return tekst.charAt(0).toLowerCase() + tekst.slice(1);
-}
-
 /** "Groningen, Friesland en Drenthe" */
 const provincies = opsomming(werkgebied);
 
@@ -87,7 +82,8 @@ export const stappen: ReadonlyArray<{ titel: string; tekst: string }> = [
   },
   {
     titel: "Reactie en advies",
-    tekst: `${site.reactiebelofte}. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.`,
+    tekst:
+      "We reageren persoonlijk op je aanvraag. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.",
   },
   {
     titel: "Offerte op maat",
@@ -104,7 +100,7 @@ export const stappen: ReadonlyArray<{ titel: string; tekst: string }> = [
 export const homeVragen: ReadonlyArray<{ vraag: string; antwoord: string }> = [
   {
     vraag: "Wat kost belettering van een bedrijfsbus?",
-    antwoord: `Dat hangt af van het voertuig, hoeveel je laat beletteren of wrappen, of er al een ontwerp is en hoeveel voertuigen het zijn. Elke klus is maatwerk: je krijgt vooraf een vrijblijvende offerte, met een ${metKleineLetter(site.reactiebelofte)}.`,
+    antwoord: `Dat hangt af van het voertuig, hoeveel je laat beletteren of wrappen, of er al een ontwerp is en hoeveel voertuigen het zijn. Elke klus is maatwerk: je krijgt vooraf een vrijblijvende offerte.`,
   },
   {
     vraag: "Hoe lang gaat autobelettering mee?",

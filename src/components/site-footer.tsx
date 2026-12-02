@@ -27,9 +27,6 @@ export function SiteFooter() {
             <p className="max-w-[20ch] font-display text-3xl leading-kop font-bold">
               {site.slogan}
             </p>
-            <p className="max-w-[40ch]">
-              {site.reactiebelofte}. Je spreekt direct met de vakman zelf.
-            </p>
           </div>
 
           <div className="flex flex-col gap-4 lg:col-span-4">
