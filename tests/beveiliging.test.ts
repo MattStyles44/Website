@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { beveiligingsHeaders, contentSecurityPolicy } from "@/lib/beveiliging";
 
-import nextConfig from "../next.config";
+import { nextConfig } from "../next.config";
 
 function regel(csp: string, naam: string): string | undefined {
   return csp

@@ -19,18 +19,27 @@ function lees(velden: Velden, naam: string): string | undefined {
 }
 
 /**
- * Spam: het honeypotveld is ingevuld, of het formulier is sneller verstuurd
- * dan een mens kan. Zonder invulduur (bijvoorbeeld zonder JavaScript) telt
- * alleen de honeypot.
+ * Wat voor spam het is, als het spam lijkt:
+ * - `honeypot`: het onzichtbare veld is ingevuld; zeker een bot.
+ * - `te-snel`: sneller verstuurd dan een mens kan; waarschijnlijk een bot,
+ *   maar met autofill kan het een haastige klant zijn.
+ * Zonder invulduur (bijvoorbeeld zonder JavaScript) telt alleen de honeypot.
  */
-export function isSpam(velden: Velden): boolean {
+export function spamSoort(velden: Velden): "honeypot" | "te-snel" | undefined {
   const honeypot = lees(velden, honeypotVeld);
-  if (honeypot !== undefined && honeypot !== "") return true;
+  if (honeypot !== undefined && honeypot !== "") return "honeypot";
 
   const invulduur = lees(velden, invulduurVeld);
-  if (invulduur === undefined || invulduur === "") return false;
+  if (invulduur === undefined || invulduur === "") return undefined;
   const ms = Number(invulduur);
-  return !Number.isFinite(ms) || ms < minimaleInvulduurMs;
+  return !Number.isFinite(ms) || ms < minimaleInvulduurMs
+    ? "te-snel"
+    : undefined;
+}
+
+/** Of het verzoek op spam lijkt (zie `spamSoort`). */
+export function isSpam(velden: Velden): boolean {
+  return spamSoort(velden) !== undefined;
 }
 
 /**

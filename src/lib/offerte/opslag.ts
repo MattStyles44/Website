@@ -13,7 +13,9 @@
  */
 import {
   access,
+  constants,
   mkdir,
+  open,
   readdir,
   rename,
   rm,
@@ -31,6 +33,12 @@ export interface TeBewarenAanvraag {
   ontvangen: Date;
   aanvraag: Aanvraag;
   bijlagen: Bijlage[];
+  /**
+   * Verdacht als spam (te snel ingevuld): bewaard in `verdacht/` in plaats
+   * van `aanvragen/`, en niet gemaild. Zo gaat een echte klant die heel snel
+   * was niet stil verloren.
+   */
+  verdacht?: boolean;
 }
 
 /** Wat er in `aanvraag.json` staat. */
@@ -104,11 +112,24 @@ export function maakRecord(invoer: TeBewarenAanvraag): AanvraagRecord {
   };
 }
 
-/** Bewaart aanvragen in `<map>/aanvragen`. Alleen leesbaar voor de server zelf. */
+/** De submappen van DATA_DIR. */
+export const opslagMappen = {
+  aanvragen: "aanvragen",
+  verdacht: "verdacht",
+} as const;
+
+/**
+ * Bewaart aanvragen in `<map>/aanvragen` (verdachte in `<map>/verdacht`).
+ * Alleen leesbaar voor de server zelf.
+ */
 export function schijfOpslag(map: string): AanvraagOpslag {
-  const basis = path.join(map, "aanvragen");
+  const aanvragenMap = path.join(map, opslagMappen.aanvragen);
   return {
     async bewaar(invoer) {
+      const basis = path.join(
+        map,
+        invoer.verdacht ? opslagMappen.verdacht : opslagMappen.aanvragen,
+      );
       const naam = mapNaam(invoer.id, invoer.ontvangen);
       const doel = path.join(basis, naam);
       const tijdelijk = path.join(basis, `.tmp-${naam}`);
@@ -118,20 +139,19 @@ export function schijfOpslag(map: string): AanvraagOpslag {
       await rm(tijdelijk, { recursive: true, force: true });
       try {
         await mkdir(tijdelijk, { mode: 0o700 });
-        await writeFile(
+        await schrijfVast(
           path.join(tijdelijk, "aanvraag.json"),
           `${JSON.stringify(record, null, 2)}\n`,
-          { mode: 0o600, flag: "wx" },
         );
         for (const [index, bijlage] of invoer.bijlagen.entries()) {
           const bestand = record.bijlagen[index]?.bestand;
           if (bestand === undefined) continue;
-          await writeFile(path.join(tijdelijk, bestand), bijlage.inhoud, {
-            mode: 0o600,
-            flag: "wx",
-          });
+          await schrijfVast(path.join(tijdelijk, bestand), bijlage.inhoud);
         }
+        await synchroniseerMap(tijdelijk);
         await rename(tijdelijk, doel);
+        // Ook de hernoeming vastleggen, zodat de map een stroomstoring overleeft.
+        await synchroniseerMap(basis);
       } catch (fout) {
         await rm(tijdelijk, { recursive: true, force: true });
         throw new Error(`Opslag: aanvraag ${invoer.id} niet bewaard.`, {
@@ -143,7 +163,7 @@ export function schijfOpslag(map: string): AanvraagOpslag {
 
     async markeerMailMislukt(plek) {
       // Alleen een map die echt een aanvraag van deze opslag is.
-      if (path.dirname(plek) !== basis) return;
+      if (path.dirname(plek) !== aanvragenMap) return;
       await writeFile(
         path.join(plek, mailMisluktBestand),
         "De interne mail van deze aanvraag is niet verstuurd. Lees aanvraag.json en neem contact op. Verwijder dit bestand daarna.\n",
@@ -152,11 +172,10 @@ export function schijfOpslag(map: string): AanvraagOpslag {
     },
 
     async telMailMislukt() {
-      const mappen = await aanvraagMappen(basis);
       let aantal = 0;
-      for (const map of mappen) {
+      for (const item of await aanvraagMappen(aanvragenMap)) {
         try {
-          await access(path.join(basis, map, mailMisluktBestand));
+          await access(path.join(aanvragenMap, item, mailMisluktBestand));
           aantal += 1;
         } catch {
           // Geen markering: de mail is aangekomen.
@@ -167,19 +186,25 @@ export function schijfOpslag(map: string): AanvraagOpslag {
 
     async ruimOp(nu) {
       const grens = opruimGrens(nu);
-      const oud = (await aanvraagMappen(basis)).filter((map) =>
-        isTeOud(map, grens),
-      );
       // Een tijdelijke map blijft alleen na een crash achter; een van voor
       // vandaag is zeker verlaten en bevat persoonsgegevens.
       const vandaag = nu.toISOString().slice(0, 10);
-      const verlaten = (await tijdelijkeMappen(basis)).filter((map) =>
-        isTeOud(map.slice(".tmp-".length), vandaag),
-      );
-      for (const map of [...oud, ...verlaten]) {
-        await rm(path.join(basis, map), { recursive: true, force: true });
+      let aantal = 0;
+      // Echte en verdachte aanvragen vallen onder dezelfde bewaartermijn.
+      for (const soort of Object.values(opslagMappen)) {
+        const basis = path.join(map, soort);
+        const oud = (await aanvraagMappen(basis)).filter((item) =>
+          isTeOud(item, grens),
+        );
+        const verlaten = (await tijdelijkeMappen(basis)).filter((item) =>
+          isTeOud(item.slice(".tmp-".length), vandaag),
+        );
+        for (const item of [...oud, ...verlaten]) {
+          await rm(path.join(basis, item), { recursive: true, force: true });
+        }
+        aantal += oud.length;
       }
-      return oud.length;
+      return aantal;
     },
   };
 }
@@ -203,6 +228,48 @@ async function aanvraagMappen(basis: string): Promise<string[]> {
 /** Tijdelijke mappen (`.tmp-<datum>-<id>`) van een aanvraag die nog werd geschreven. */
 async function tijdelijkeMappen(basis: string): Promise<string[]> {
   return (await mappen(basis)).filter((map) => map.startsWith(".tmp-"));
+}
+
+/** Schrijft een nieuw bestand (alleen voor de server leesbaar) en zet het vast op schijf. */
+async function schrijfVast(
+  bestand: string,
+  inhoud: string | Uint8Array,
+): Promise<void> {
+  const handvat = await open(bestand, "wx", 0o600);
+  try {
+    await handvat.writeFile(inhoud);
+    await handvat.sync();
+  } finally {
+    await handvat.close();
+  }
+}
+
+/** Zet de inhoud van een map (nieuwe of hernoemde items) vast op schijf. */
+async function synchroniseerMap(map: string): Promise<void> {
+  const handvat = await open(map, "r");
+  try {
+    await handvat.sync();
+  } finally {
+    await handvat.close();
+  }
+}
+
+/**
+ * Of de opslag bruikbaar is: de map bestaat of kan worden gemaakt, en is
+ * beschrijfbaar. Geeft een melding voor het log, of `undefined` als het goed is.
+ */
+export async function controleerOpslagMap(
+  map: string,
+): Promise<string | undefined> {
+  try {
+    const basis = path.join(map, "aanvragen");
+    await mkdir(basis, { recursive: true, mode: 0o700 });
+    await access(basis, constants.W_OK);
+    return undefined;
+  } catch (fout) {
+    const reden = fout instanceof Error ? fout.message : String(fout);
+    return `DATA_DIR (${map}) is niet beschrijfbaar: ${reden}. Aanvragen worden niet bewaard, alleen gemaild.`;
+  }
 }
 
 /** Bewaart aanvragen in het geheugen, voor tests. */

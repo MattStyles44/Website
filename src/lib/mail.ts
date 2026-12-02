@@ -30,6 +30,22 @@ export interface Mail {
   sleutel?: string;
 }
 
+/**
+ * Een fout bij het versturen, met of een nieuwe poging zin heeft. Een
+ * netwerkfout, time-out, 429 of 5xx kan bij een volgende poging lukken; een
+ * ontbrekende instelling of een afgewezen verzoek (4xx) niet.
+ */
+export class MailFout extends Error {
+  constructor(
+    bericht: string,
+    readonly opnieuw: boolean,
+    opties?: { cause?: unknown },
+  ) {
+    super(bericht, opties);
+    this.name = "MailFout";
+  }
+}
+
 export interface MailTransport {
   verstuur(mail: Mail): Promise<void>;
 }
@@ -67,8 +83,9 @@ export function logTransport(): MailTransport {
 export function nietIngesteldTransport(): MailTransport {
   return {
     async verstuur() {
-      throw new Error(
+      throw new MailFout(
         "Mail niet ingesteld: RESEND_API_KEY en MAIL_FROM ontbreken, mail niet verstuurd.",
+        false,
       );
     },
   };
@@ -82,8 +99,9 @@ const resendUrl = "https://api.resend.com/emails";
 
 /**
  * Verstuurt mail via de API van Resend: één POST per mail. Nieuwe pogingen
- * regelt de aanroeper (zie `metHerhaling`), met `Mail.sleutel` tegen dubbele mail. Een foutstatus, een netwerkfout of een time-out geeft een
- * afgewezen promise; de foutmelding bevat nooit de API-sleutel.
+ * regelt de aanroeper (`verstuurMetHerhaling`), met `Mail.sleutel` tegen
+ * dubbele mail. Een fout is een `MailFout` die zegt of een nieuwe poging zin
+ * heeft; de foutmelding bevat nooit de API-sleutel.
  */
 export function resendTransport(opties: {
   apiKey: string;
@@ -91,10 +109,10 @@ export function resendTransport(opties: {
   van: string;
   /** Standaard `globalThis.fetch`; tests geven een eigen fetch mee. */
   fetch?: typeof globalThis.fetch;
-  /** Na zoveel milliseconden wordt het verzoek afgebroken. Standaard 15 seconden. */
+  /** Na zoveel milliseconden wordt het verzoek afgebroken. Standaard 10 seconden. */
   timeoutMs?: number;
 }): MailTransport {
-  const { apiKey, van, timeoutMs = 15_000 } = opties;
+  const { apiKey, van, timeoutMs = 10_000 } = opties;
   const verzend: typeof globalThis.fetch =
     opties.fetch ?? ((invoer, init) => globalThis.fetch(invoer, init));
 
@@ -116,10 +134,11 @@ export function resendTransport(opties: {
           signal: signaal,
         });
       } catch (fout) {
-        throw new Error(
+        throw new MailFout(
           signaal.aborted
             ? `Resend: geen antwoord binnen ${timeoutMs} ms, mail niet verstuurd.`
             : "Resend: de API is niet bereikbaar, mail niet verstuurd.",
+          true,
           { cause: fout },
         );
       }
@@ -129,9 +148,11 @@ export function resendTransport(opties: {
         await antwoord.body?.cancel().catch(() => undefined);
         return;
       }
-      const melding = verberg(await foutmelding(antwoord), apiKey);
-      throw new Error(
-        `Resend: mail niet verstuurd, status ${antwoord.status}${melding === "" ? "" : ` (${melding})`}.`,
+      const { naam, melding } = await foutmelding(antwoord);
+      const tekst = verberg(melding, apiKey);
+      throw new MailFout(
+        `Resend: mail niet verstuurd, status ${antwoord.status}${tekst === "" ? "" : ` (${tekst})`}.`,
+        opnieuwBijStatus(antwoord.status, naam),
       );
     },
   };
@@ -164,22 +185,36 @@ function base64(inhoud: Uint8Array): string {
   ).toString("base64");
 }
 
-/** De foutmelding van Resend (`{ "message": ... }`), als het antwoord die heeft. */
-async function foutmelding(antwoord: Response): Promise<string> {
+/**
+ * Of een nieuwe poging zin heeft bij deze status. 409 met
+ * `concurrent_idempotent_requests` betekent dat een eerdere poging met
+ * dezelfde sleutel nog bezig is: later nog eens. Een 409 om andere inhoud
+ * met dezelfde sleutel, en andere 4xx, lossen zich niet vanzelf op.
+ */
+export function opnieuwBijStatus(status: number, naam: string): boolean {
+  if (status === 429 || status >= 500) return true;
+  return status === 409 && naam === "concurrent_idempotent_requests";
+}
+
+/** De fout van Resend (`{ "name": ..., "message": ... }`), voor zover aanwezig. */
+async function foutmelding(
+  antwoord: Response,
+): Promise<{ naam: string; melding: string }> {
   try {
     const data: unknown = await antwoord.json();
-    if (
-      typeof data === "object" &&
-      data !== null &&
-      "message" in data &&
-      typeof data.message === "string"
-    ) {
-      return enkeleRegel(data.message).slice(0, 200);
+    if (typeof data === "object" && data !== null) {
+      const naam =
+        "name" in data && typeof data.name === "string" ? data.name : "";
+      const melding =
+        "message" in data && typeof data.message === "string"
+          ? enkeleRegel(data.message).slice(0, 200)
+          : "";
+      return { naam, melding };
     }
   } catch {
     // Geen JSON: dan alleen de statuscode.
   }
-  return "";
+  return { naam: "", melding: "" };
 }
 
 /** Haalt de API-sleutel uit een tekst, voor het geval die erin staat. */
