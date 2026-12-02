@@ -1,7 +1,13 @@
 import { categorieen, type Categorie, type Dienst } from "@/content/diensten";
 import { teamfoto } from "@/content/home";
 import { categoriePad, paginas } from "@/content/paginas";
-import { site, werkgebied, type Adres } from "@/content/site";
+import {
+  site,
+  werkgebied,
+  type Adres,
+  openingstijden,
+  type Weekdag,
+} from "@/content/site";
 
 /**
  * Gestructureerde gegevens (JSON-LD, schema.org) voor zoekmachines en AI.
@@ -63,6 +69,17 @@ function aanbodJsonLd(basis: string) {
  * SignUp als organisatie; met een vestigingsadres als lokaal bedrijf.
  * Geef `vestiging` uit src/content/site.ts mee, of undefined voor geen adres.
  */
+/** De weekdagen zoals schema.org ze noemt. */
+const schemaDag: Record<Weekdag, string> = {
+  maandag: "Monday",
+  dinsdag: "Tuesday",
+  woensdag: "Wednesday",
+  donderdag: "Thursday",
+  vrijdag: "Friday",
+  zaterdag: "Saturday",
+  zondag: "Sunday",
+};
+
 export function organisatieJsonLd(
   basis: string,
   adres: Adres | undefined,
@@ -91,6 +108,21 @@ export function organisatieJsonLd(
             addressLocality: adres.plaats,
             addressCountry: "NL",
           },
+          ...(adres.coordinaten
+            ? {
+                geo: {
+                  "@type": "GeoCoordinates",
+                  latitude: adres.coordinaten.breedte,
+                  longitude: adres.coordinaten.lengte,
+                },
+              }
+            : {}),
+          openingHoursSpecification: openingstijden.map((blok) => ({
+            "@type": "OpeningHoursSpecification",
+            dayOfWeek: blok.dagen.map((dag) => schemaDag[dag]),
+            opens: blok.open,
+            closes: blok.dicht,
+          })),
         }
       : {}),
   };

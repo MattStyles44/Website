@@ -12,7 +12,7 @@ import {
 } from "@/components/pictogrammen";
 import { Knop, Sectie } from "@/components/ui";
 import { paginaMetadata, paginas } from "@/content/paginas";
-import { site, vestiging } from "@/content/site";
+import { openingstijdenRegels, site, vestiging } from "@/content/site";
 import { routeplannerLink } from "@/lib/weergave";
 
 export const metadata: Metadata = paginaMetadata(paginas.contact);
@@ -106,6 +106,12 @@ export default function ContactPage() {
                   Plan je route (Google Maps)
                 </Knop>
               </div>
+              <h3 className="text-xl font-semibold">Openingstijden</h3>
+              <ul className="flex flex-col gap-1">
+                {openingstijdenRegels().map((regel) => (
+                  <li key={regel}>{regel}</li>
+                ))}
+              </ul>
             </section>
           ) : null}
           <section aria-labelledby="regio-kop" className="flex flex-col gap-4">

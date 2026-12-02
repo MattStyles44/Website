@@ -155,3 +155,33 @@ describe("serialiseren", () => {
     expect(JSON.parse(json).name).toBe("</script><script>alert(1)</script>");
   });
 });
+
+describe("lokaal bedrijf: openingstijden en ligging", () => {
+  it("geeft de openingstijden en coördinaten van de werkplaats", () => {
+    const data = organisatieJsonLd(basis, {
+      straat: "Voorbeeldstraat 1",
+      postcode: "9700 AA",
+      plaats: "Groningen",
+      coordinaten: { breedte: 53.2, lengte: 6.6 },
+    });
+    expect(data.geo).toEqual({
+      "@type": "GeoCoordinates",
+      latitude: 53.2,
+      longitude: 6.6,
+    });
+    expect(data.openingHoursSpecification).toEqual([
+      {
+        "@type": "OpeningHoursSpecification",
+        dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+        opens: "09:00",
+        closes: "16:00",
+      },
+    ]);
+  });
+
+  it("noemt geen openingstijden zonder vestiging", () => {
+    const data = organisatieJsonLd(basis, undefined);
+    expect(data).not.toHaveProperty("openingHoursSpecification");
+    expect(data).not.toHaveProperty("geo");
+  });
+});
