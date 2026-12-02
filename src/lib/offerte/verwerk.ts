@@ -153,6 +153,8 @@ export async function verwerkAanvraag(
   // 3b. Te snel ingevuld: waarschijnlijk een bot, maar misschien een klant
   //     met autofill. Bewaren in verdacht/ (niet mailen), zodat er niets
   //     stil verloren gaat; de bezoeker ziet de gewone bevestiging.
+  //     Lukt dat bewaren niet, dan gaat de aanvraag gewoon door de normale
+  //     verwerking (mail): liever een spammail dan een verloren klant.
   if (spam === "te-snel") {
     const id = deps.maakId();
     try {
@@ -166,10 +168,13 @@ export async function verwerkAanvraag(
       console.info(
         `Offerteaanvraag ${id}: verdacht (te snel ingevuld), niet gemaild. Bewaard in ${plek}.`,
       );
+      return { status: "ok", bericht: berichten.ok };
     } catch (fout) {
-      console.error(`Offerteaanvraag ${id}: verdacht en niet bewaard.`, fout);
+      console.error(
+        `Offerteaanvraag ${id}: verdacht maar niet bewaard; wordt gewoon verwerkt.`,
+        fout,
+      );
     }
-    return { status: "ok", bericht: berichten.ok };
   }
 
   // 4. Eerst bewaren. Lukt dat niet (volle schijf, geen rechten), dan toch
