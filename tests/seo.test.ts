@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import robots from "@/app/robots";
 import { maakRobots } from "@/lib/seo/robots";
-import sitemap from "@/app/sitemap";
+import { maakSitemap } from "@/lib/seo/sitemap";
 import { alleDiensten, categorieen } from "@/content/diensten";
 import {
   allePaden,
@@ -17,7 +17,9 @@ import {
 import { env } from "@/env";
 
 describe("sitemap", () => {
-  const urls = sitemap().map((entry) => entry.url);
+  const gewijzigd = new Date("2026-12-01T10:00:00Z");
+  const sitemap = maakSitemap(env.APP_URL, gewijzigd);
+  const urls = sitemap.map((entry) => entry.url);
 
   it("bevat elke vaste pagina, categorie en dienst als absolute URL", () => {
     expect(urls).toHaveLength(
@@ -35,6 +37,10 @@ describe("sitemap", () => {
         env.APP_URL,
       ).toString(),
     );
+  });
+
+  it("geeft elke URL de datum van de laatste wijziging", () => {
+    for (const entry of sitemap) expect(entry.lastModified).toBe(gewijzigd);
   });
 
   it("heeft geen dubbele URL's", () => {

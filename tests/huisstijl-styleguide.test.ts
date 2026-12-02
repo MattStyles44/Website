@@ -2,19 +2,21 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import sitemap from "@/app/sitemap";
 import Styleguide, { metadata } from "@/app/styleguide/page";
 import { Kaart, Logo, Sectie, Sticker } from "@/components/ui";
 import { hoofdmenu, footermenu } from "@/content/navigatie";
 import { merkKleuren } from "@/content/merk";
 import { tokenNaam } from "@/lib/kleuren";
+import { maakSitemap } from "@/lib/seo/sitemap";
 
 const markup = renderToStaticMarkup(Styleguide());
 
 describe("stijlgids", () => {
   it("staat niet in zoekmachines, de sitemap of het menu", () => {
     expect(metadata.robots).toEqual({ index: false, follow: false });
-    const paden = sitemap().map((entry) => new URL(entry.url).pathname);
+    const paden = maakSitemap("https://www.sign-up.nl", new Date()).map(
+      (entry) => new URL(entry.url).pathname,
+    );
     expect(paden).not.toContain("/styleguide");
     for (const item of [...hoofdmenu, ...footermenu]) {
       expect(item.href).not.toContain("styleguide");
