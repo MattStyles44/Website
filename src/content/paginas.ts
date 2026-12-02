@@ -176,7 +176,8 @@ export function categorieMetadata(categorieSlug: string): Metadata {
 
   const samenvatting = categorieSamenvatting(categorie);
   const titel = zoekTitel(`${categorie.naam} in Groningen`);
-  const omschrijving = `${samenvatting.charAt(0).toUpperCase()}${samenvatting.slice(1)}, op maat gemaakt door ${site.naam}. ${werkgebiedZin} Vraag een vrijblijvende offerte aan.`;
+  // Het werkgebied vooraan: zoekmachines tonen ongeveer de eerste 160 tekens.
+  const omschrijving = `${categorie.naam} in ${opsomming(werkgebied)}: ${samenvatting}, op maat gemaakt door ${site.naam}. Vraag een vrijblijvende offerte aan.`;
   const pad = categoriePad(categorie.slug);
   return {
     title: { absolute: titel },

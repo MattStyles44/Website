@@ -139,6 +139,8 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
   const geopendRef = useRef<number | null>(null);
   // Terwijl de controle laadt: niet nog een keer versturen.
   const controlerenRef = useRef(false);
+  // Zichtbaar voor de bezoeker: de controle laadt nog (trage verbinding).
+  const [controleren, setControleren] = useState(false);
   useEffect(() => {
     geopendRef.current = performance.now();
   }, []);
@@ -263,6 +265,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     const formData = zonderLegeBestanden(new FormData(event.currentTarget));
 
     controlerenRef.current = true;
+    setControleren(true);
     let gevonden: Fouten | undefined;
     try {
       const { controleerFormulier } = await laadControle();
@@ -272,6 +275,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
       // controleert alles zelf en geeft dezelfde meldingen.
     } finally {
       controlerenRef.current = false;
+      setControleren(false);
     }
 
     if (gevonden !== undefined) {
@@ -530,8 +534,17 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
             </Link>
             .
           </p>
-          <Knop type="submit" grootte="groot" disabled={bezig || verkleinen}>
-            {bezig ? "Bezig met versturen…" : "Aanvraag versturen"}
+          <Knop
+            type="submit"
+            grootte="groot"
+            disabled={bezig || verkleinen || controleren}
+            aria-busy={bezig || controleren}
+          >
+            {bezig
+              ? "Bezig met versturen…"
+              : controleren
+                ? "Even controleren…"
+                : "Aanvraag versturen"}
           </Knop>
           <p aria-live="polite" className="sr-only">
             {bezig ? "Je aanvraag wordt verstuurd." : ""}

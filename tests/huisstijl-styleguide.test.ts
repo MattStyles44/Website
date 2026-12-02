@@ -14,7 +14,7 @@ const markup = renderToStaticMarkup(Styleguide());
 describe("stijlgids", () => {
   it("staat niet in zoekmachines, de sitemap of het menu", () => {
     expect(metadata.robots).toEqual({ index: false, follow: false });
-    const paden = maakSitemap("https://www.sign-up.nl", new Date()).map(
+    const paden = maakSitemap("https://www.sign-up.nl").map(
       (entry) => new URL(entry.url).pathname,
     );
     expect(paden).not.toContain("/styleguide");

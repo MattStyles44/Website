@@ -17,8 +17,7 @@ import {
 import { env } from "@/env";
 
 describe("sitemap", () => {
-  const gewijzigd = new Date("2026-12-01T10:00:00Z");
-  const sitemap = maakSitemap(env.APP_URL, gewijzigd);
+  const sitemap = maakSitemap(env.APP_URL);
   const urls = sitemap.map((entry) => entry.url);
 
   it("bevat elke vaste pagina, categorie en dienst als absolute URL", () => {
@@ -39,8 +38,9 @@ describe("sitemap", () => {
     );
   });
 
-  it("geeft elke URL de datum van de laatste wijziging", () => {
-    for (const entry of sitemap) expect(entry.lastModified).toBe(gewijzigd);
+  it("geeft geen datum die voor alle pagina's gelijk zou zijn", () => {
+    for (const entry of sitemap)
+      expect(entry).not.toHaveProperty("lastModified");
   });
 
   it("heeft geen dubbele URL's", () => {
@@ -136,8 +136,9 @@ describe("metadata", () => {
     });
     expect(meta.description).toContain("DTP & bestandsvoorbereiding");
     expect(meta.description).toContain("demontage & verwijdering");
-    expect(meta.description).toContain(
-      "We werken in Groningen, Friesland en Drenthe.",
+    // Het werkgebied vooraan, binnen de ~160 tekens die zoekmachines tonen.
+    expect(String(meta.description).slice(0, 160)).toContain(
+      "in Groningen, Friesland en Drenthe",
     );
     expect(meta.alternates?.canonical).toBe("/diensten/ontwerp");
   });
