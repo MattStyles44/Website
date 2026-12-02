@@ -7,7 +7,12 @@
  * niet weg: die staat op de server, en het log noemt het nummer.
  */
 import { site } from "@/content/site";
-import type { Bijlage, Mail, MailTransport } from "@/lib/mail";
+import {
+  MailFout,
+  type Bijlage,
+  type Mail,
+  type MailTransport,
+} from "@/lib/mail";
 import {
   parseAanvraag,
   type Fouten,
@@ -15,7 +20,8 @@ import {
 } from "@/lib/offerte/aanvraag";
 import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
 import type { AanvraagOpslag } from "@/lib/offerte/opslag";
-import { isSpam } from "@/lib/offerte/spam";
+import { limietSleutel } from "@/lib/offerte/ip";
+import { spamSoort } from "@/lib/offerte/spam";
 import {
   gekozenBestanden,
   valideerUploads,
@@ -42,6 +48,7 @@ const berichten = {
     "Niet alle velden zijn goed ingevuld. Controleer de velden met een melding en verstuur je aanvraag opnieuw.",
   teVaak: `Je hebt in korte tijd al een paar aanvragen verstuurd. Probeer het later opnieuw, of stuur een WhatsApp of bel ${site.telefoon.weergave}.`,
   nietVerstuurd: `Het versturen van je aanvraag is niet gelukt. Stuur je aanvraag via WhatsApp of bel ${site.telefoon.weergave}.`,
+  bewaardZonderMail: `Bedankt, we hebben je aanvraag ontvangen en bewaard. Door een storing kregen we hem niet per e-mail binnen; we nemen zo snel mogelijk contact met je op. Je hoeft de aanvraag niet opnieuw te versturen.`,
   geenBevestiging: `Bedankt, we hebben je aanvraag ontvangen. Alleen de bevestiging per e-mail lukte niet: controleer of je e-mailadres klopt. Je hoeft de aanvraag niet opnieuw te versturen. ${site.reactiebelofte}.`,
 } as const;
 
@@ -71,6 +78,8 @@ export async function verstuurMetHerhaling(
       await transport.verstuur(mail);
       return;
     } catch (fout) {
+      // Een fout die niet vanzelf overgaat (instelling, afgewezen verzoek): niet opnieuw.
+      if (fout instanceof MailFout && !fout.opnieuw) throw fout;
       const volgende = wachttijden[poging];
       if (volgende === undefined) throw fout;
       console.warn(
@@ -91,7 +100,9 @@ function binnenLimiet(
   nu: Date,
 ): boolean {
   const tijd = nu.getTime();
-  if (ip !== undefined && !limiter.magDoor(`ip:${ip}`, tijd)) return false;
+  if (ip !== undefined && !limiter.magDoor(`ip:${limietSleutel(ip)}`, tijd)) {
+    return false;
+  }
   return limiter.magDoor(`email:${email.toLowerCase()}`, tijd);
 }
 
@@ -109,8 +120,10 @@ export async function verwerkAanvraag(
     wacht?: (ms: number) => Promise<void>;
   },
 ): Promise<VerwerkResultaat> {
-  // 1. Spam: doen alsof alles goed ging, zonder te mailen of de limiet te gebruiken.
-  if (isSpam(invoer.velden)) {
+  // 1. Honeypot: zeker een bot. Doen alsof alles goed ging, zonder iets te
+  //    bewaren, te mailen of de limiet te gebruiken.
+  const spam = spamSoort(invoer.velden);
+  if (spam === "honeypot") {
     return { status: "ok", bericht: berichten.ok };
   }
 
@@ -138,11 +151,33 @@ export async function verwerkAanvraag(
     return { status: "te-vaak", bericht: berichten.teVaak };
   }
 
-  // 4. Eerst bewaren. Lukt dat niet, dan niet mailen: de klant krijgt de
-  //    andere contactmogelijkheden, en de fout staat in het log.
+  // 3b. Te snel ingevuld: waarschijnlijk een bot, maar misschien een klant
+  //     met autofill. Bewaren in verdacht/ (niet mailen), zodat er niets
+  //     stil verloren gaat; de bezoeker ziet de gewone bevestiging.
+  if (spam === "te-snel") {
+    const id = deps.maakId();
+    try {
+      const plek = await deps.opslag.bewaar({
+        id,
+        ontvangen: deps.nu,
+        aanvraag: aanvraag.aanvraag,
+        bijlagen: gekozenBestanden(invoer.bestanden).map(alsBijlage),
+        verdacht: true,
+      });
+      console.info(
+        `Offerteaanvraag ${id}: verdacht (te snel ingevuld), niet gemaild. Bewaard in ${plek}.`,
+      );
+    } catch (fout) {
+      console.error(`Offerteaanvraag ${id}: verdacht en niet bewaard.`, fout);
+    }
+    return { status: "ok", bericht: berichten.ok };
+  }
+
+  // 4. Eerst bewaren. Lukt dat niet (volle schijf, geen rechten), dan toch
+  //    mailen, met die waarschuwing erin: de mail is dan het enige exemplaar.
   const id = deps.maakId();
   const bijlagen = gekozenBestanden(invoer.bestanden).map(alsBijlage);
-  let plek: string;
+  let plek: string | undefined;
   try {
     plek = await deps.opslag.bewaar({
       id,
@@ -151,8 +186,10 @@ export async function verwerkAanvraag(
       bijlagen,
     });
   } catch (fout) {
-    console.error(`Offerteaanvraag ${id}: niet bewaard.`, fout);
-    return { status: "fout", bericht: berichten.nietVerstuurd };
+    console.error(
+      `Offerteaanvraag ${id}: NIET bewaard; de interne mail is het enige exemplaar.`,
+      fout,
+    );
   }
 
   // Oude aanvragen weg (bewaartermijn). Mislukt dat, dan gaat de aanvraag gewoon door.
@@ -168,24 +205,37 @@ export async function verwerkAanvraag(
     await verstuurMetHerhaling(
       deps.transport,
       {
-        ...maakInterneMail(aanvraag.aanvraag, bijlagen, { nu: deps.nu, id }),
+        ...maakInterneMail(aanvraag.aanvraag, bijlagen, {
+          nu: deps.nu,
+          id,
+          bewaard: plek !== undefined,
+        }),
         sleutel: `offerte-${id}-intern`,
       },
       deps.wacht,
     );
   } catch (fout) {
     console.error(
-      `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
+      plek === undefined
+        ? `Offerteaanvraag ${id}: interne mail niet verstuurd en niet bewaard. De aanvraag is verloren.`
+        : `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
       fout,
     );
-    // Zichtbaar maken voor /api/health, zodat de monitoring op de server alarm slaat.
+    if (plek === undefined) {
+      return { status: "fout", bericht: berichten.nietVerstuurd };
+    }
+    // Bewaard, maar niet gemaild: zichtbaar maken voor /api/health/aanvragen,
+    // zodat de monitoring alarm slaat. De klant hoeft niets opnieuw te doen.
     await deps.opslag.markeerMailMislukt(plek).catch((markeerFout: unknown) => {
       console.error(
         `Offerteaanvraag ${id}: markering niet gezet.`,
         markeerFout,
       );
     });
-    return { status: "fout", bericht: berichten.nietVerstuurd };
+    return {
+      status: "ok-zonder-bevestiging",
+      bericht: berichten.bewaardZonderMail,
+    };
   }
   try {
     await verstuurMetHerhaling(

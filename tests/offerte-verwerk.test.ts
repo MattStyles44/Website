@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { site } from "@/content/site";
-import { geheugenTransport, type Mail, type MailTransport } from "@/lib/mail";
+import {
+  geheugenTransport,
+  MailFout,
+  type Mail,
+  type MailTransport,
+} from "@/lib/mail";
 import type { Velden } from "@/lib/offerte/aanvraag";
 import { geheugenOpslag, type AanvraagOpslag } from "@/lib/offerte/opslag";
 import { maakRateLimiter } from "@/lib/offerte/spam";
@@ -195,7 +200,7 @@ describe("verwerkAanvraag", () => {
     expect(deps.transport.verstuurd).toEqual([]);
   });
 
-  it("verwijst naar WhatsApp of telefoon als de interne mail mislukt", async () => {
+  it("meldt 'ontvangen en bewaard' als alleen de interne mail mislukt", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const transport: MailTransport = {
       verstuur: vi.fn().mockRejectedValue(new Error("verbinding weg")),
@@ -204,9 +209,10 @@ describe("verwerkAanvraag", () => {
       { velden, bestanden: [], ip: "1" },
       { ...opzet(), transport },
     );
-    expect(resultaat.status).toBe("fout");
-    expect(resultaat.bericht).toMatch(/WhatsApp/);
-    expect(resultaat.bericht).toContain(site.telefoon.weergave);
+    // Bewaard en gemarkeerd voor het alarm: de klant hoeft niets opnieuw te doen.
+    expect(resultaat.status).toBe("ok-zonder-bevestiging");
+    expect(resultaat.bericht).toMatch(/bewaard/);
+    expect(resultaat.bericht).toMatch(/niet opnieuw te versturen/);
     // Eerste poging plus een nieuwe poging na elke wachttijd.
     expect(transport.verstuur).toHaveBeenCalledTimes(
       mailWachttijden.length + 1,
@@ -279,7 +285,7 @@ describe("verwerkAanvraag", () => {
     expect(bevestiging.sleutel).toBe("offerte-aanvraag-0001-bevestiging");
   });
 
-  it("mailt niet als bewaren mislukt, en verwijst naar WhatsApp of telefoon", async () => {
+  it("mailt toch als bewaren mislukt, met de waarschuwing dat het het enige exemplaar is", async () => {
     const fout = vi.spyOn(console, "error").mockImplementation(() => {});
     const deps = opzet();
     const resultaat = await verwerkAanvraag(
@@ -294,10 +300,39 @@ describe("verwerkAanvraag", () => {
         },
       },
     );
+    expect(resultaat.status).toBe("ok");
+    const [intern] = deps.transport.verstuurd as [Mail];
+    expect(intern.tekst).toContain("NIET op de server bewaard");
+    expect(String(fout.mock.calls[0]?.[0])).toContain("aanvraag-0001");
+  });
+
+  it("geeft een fout als bewaren en mailen allebei mislukken", async () => {
+    const fout = vi.spyOn(console, "error").mockImplementation(() => {});
+    const deps = opzet();
+    const resultaat = await verwerkAanvraag(
+      { velden, bestanden: [], ip: "1" },
+      {
+        ...deps,
+        opslag: {
+          ...deps.opslag,
+          bewaar: async () => {
+            throw new Error("schijf vol");
+          },
+        },
+        transport: {
+          verstuur: async () => {
+            throw new MailFout("niet ingesteld", false);
+          },
+        },
+      },
+    );
     expect(resultaat.status).toBe("fout");
     expect(resultaat.bericht).toContain(site.telefoon.weergave);
-    expect(deps.transport.verstuurd).toEqual([]);
-    expect(String(fout.mock.calls[0]?.[0])).toContain("aanvraag-0001");
+    expect(
+      fout.mock.calls.some((aanroep) =>
+        String(aanroep[0]).includes("De aanvraag is verloren"),
+      ),
+    ).toBe(true);
   });
 
   it("houdt de aanvraag bewaard als de mail blijft mislukken, en logt waar", async () => {
@@ -315,7 +350,7 @@ describe("verwerkAanvraag", () => {
         },
       },
     );
-    expect(resultaat.status).toBe("fout");
+    expect(resultaat.status).toBe("ok-zonder-bevestiging");
     expect(deps.opslag.bewaard).toHaveLength(1);
     expect(String(fout.mock.calls[0]?.[0])).toContain(
       "geheugen:2026-06-01-aanvraag-0001",
@@ -378,5 +413,57 @@ describe("verstuurMetHerhaling", () => {
     await verstuurMetHerhaling({ verstuur }, mail, wacht);
     expect(verstuur).toHaveBeenCalledTimes(1);
     expect(wacht).not.toHaveBeenCalled();
+  });
+
+  it("probeert niet opnieuw bij een fout die niet vanzelf overgaat", async () => {
+    const wacht = vi.fn<(ms: number) => Promise<void>>(async () => {});
+    const verstuur = vi.fn(async () => {
+      throw new MailFout("afgewezen", false);
+    });
+    await expect(
+      verstuurMetHerhaling({ verstuur }, mail, wacht),
+    ).rejects.toThrow("afgewezen");
+    expect(verstuur).toHaveBeenCalledOnce();
+    expect(wacht).not.toHaveBeenCalled();
+  });
+});
+
+describe("verwerkAanvraag met te snel ingevuld formulier", () => {
+  it("bewaart in verdacht/, mailt niet en toont de gewone bevestiging", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const transport = geheugenTransport();
+    const opslag = geheugenOpslag();
+    const bewaar = vi.spyOn(opslag, "bewaar");
+    const resultaat = await verwerkAanvraag(
+      { velden: { ...velden, invulduur: "400" }, bestanden: [], ip: "1" },
+      {
+        opslag,
+        transport,
+        limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
+        nu: NU,
+        maakId: () => "aanvraag-0002",
+      },
+    );
+    expect(resultaat.status).toBe("ok");
+    expect(transport.verstuurd).toEqual([]);
+    expect(bewaar).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "aanvraag-0002", verdacht: true }),
+    );
+  });
+
+  it("bewaart niets bij de honeypot", async () => {
+    const opslag = geheugenOpslag();
+    const resultaat = await verwerkAanvraag(
+      { velden: { ...velden, website: "x" }, bestanden: [], ip: "1" },
+      {
+        opslag,
+        transport: geheugenTransport(),
+        limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
+        nu: NU,
+        maakId: () => "aanvraag-0003",
+      },
+    );
+    expect(resultaat.status).toBe("ok");
+    expect(opslag.bewaard).toEqual([]);
   });
 });

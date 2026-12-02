@@ -1,12 +1,12 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { isIP } from "node:net";
 import { headers } from "next/headers";
 
 import { env } from "@/env";
 import { standaardTransport } from "@/lib/mail";
 import type { Velden } from "@/lib/offerte/aanvraag";
+import { bezoekerIp } from "@/lib/offerte/ip";
 import { kiesOpslag } from "@/lib/offerte/opslag";
 import { maakRateLimiter } from "@/lib/offerte/spam";
 import type { Bestand } from "@/lib/offerte/uploads";
@@ -40,7 +40,7 @@ export async function verstuurOfferte(
   }
   const velden: Velden = Object.fromEntries(tekstvelden);
 
-  const ip = bezoekerIp(await headers());
+  const ip = bezoekerIp(await headers(), env.IP_HEADER);
 
   return verwerkAanvraag(
     { velden, bestanden, ip },
@@ -52,16 +52,4 @@ export async function verstuurOfferte(
       maakId: randomUUID,
     },
   );
-}
-
-/**
- * Het IP-adres van de bezoeker, uit `X-Real-IP`. Die header zet de reverse
- * proxy op de server (Caddy of nginx) zelf, en overschrijft wat de bezoeker
- * meestuurt. `X-Forwarded-For` kan de bezoeker vervalsen en wordt daarom niet
- * gebruikt. Zonder geldig adres: `undefined` (dan telt alleen de limiet per
- * e-mailadres).
- */
-function bezoekerIp(koppen: Headers): string | undefined {
-  const waarde = koppen.get("x-real-ip")?.trim();
-  return waarde !== undefined && isIP(waarde) !== 0 ? waarde : undefined;
 }

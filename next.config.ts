@@ -2,14 +2,17 @@ import type { NextConfig } from "next";
 
 import { nextRedirects } from "./src/content/redirects";
 // Validate environment variables at startup (dev, build and start).
-import { env } from "./src/env";
+import { controleerBuild, env } from "./src/env";
 import { beveiligingsHeaders } from "./src/lib/beveiliging";
 
 const securityHeaders = beveiligingsHeaders({
   ontwikkeling: env.NODE_ENV === "development",
 });
 
-const nextConfig: NextConfig = {
+export const nextConfig: NextConfig = {
+  // De APP_URL van de build, in de code ingevuld (src/env.ts). Canonical,
+  // sitemap en indexering liggen bij de build vast; zo zijn ze één geheel.
+  env: { APP_URL: env.APP_URL },
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
@@ -57,4 +60,11 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * De config als functie, zodat de build weet in welke fase hij is: een
+ * productiebuild zonder verplichte variabelen wordt geweigerd.
+ */
+export default function config(fase: string): NextConfig {
+  controleerBuild(env, fase);
+  return nextConfig;
+}

@@ -52,38 +52,56 @@ npm start       # serve the production build
 - `src/env.ts` - validates environment variables with zod at startup and exports
   a typed `env`. Read configuration only through `env`.
 - `tests/` - Vitest tests
-- `next.config.ts` - security headers (`X-Content-Type-Options`,
-  `Referrer-Policy`, `X-Frame-Options`)
+- `next.config.ts` - security headers (`src/lib/beveiliging.ts`: CSP, HSTS,
+  Permissions-Policy and more) and the production build check
 
 ## Environment variables
 
 See `.env.example`. Add new variables to the schema in `src/env.ts` and to
 `.env.example`.
 
-## Deploy (Vercel)
+## Deploy (own server / VPS)
 
-The site is hosted on Vercel. `vercel.json` runs the server functions in
-Frankfurt (`fra1`), close to the visitors and inside the EU.
+Production runs as one Node.js process (`npm start`) behind a reverse proxy
+(nginx or Caddy) with HTTPS. Vercel is only used for preview deployments of
+pull requests (`vercel.json` pins them to Frankfurt).
 
-1. Import the GitHub repository in Vercel (framework: Next.js, no build
-   settings needed).
-2. Set these environment variables for Production (see `.env.example`):
-   - `APP_URL`: the public address, for example `https://www.sign-up.nl`
-     (used for canonical URLs, the sitemap and robots);
-   - `SANITY_PROJECT_ID` and `SANITY_DATASET`;
-   - `SANITY_WEBHOOK_SECRET`: a random secret of at least 16 characters;
-   - `RESEND_API_KEY` and `MAIL_FROM`. Without both, quote requests are only
-     written to the log and no mail is sent.
-3. Add the domain in Vercel and set the DNS records Vercel shows. Change only
-   the website records; leave the mail (MX) records as they are.
-4. In Sanity, add a webhook to `https://<domain>/api/revalidate` with the same
-   secret, so changes show up right away.
+1. **Build per environment.** Canonical URLs, the sitemap, robots and
+   noindex are fixed at build time. Set the variables below _before_
+   `npm run build`. A production build (`APP_URL=https://www.sign-up.nl`)
+   without `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR` or `IP_HEADER` fails on
+   purpose, so it never goes live. If `APP_URL` at start differs from the
+   build, the log says so.
+2. **Environment variables** (see `.env.example`):
+   - `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
+   - `RESEND_API_KEY` and `MAIL_FROM` (domain verified in Resend);
+   - `DATA_DIR`: absolute path outside the app, with a backup. Every quote
+     request is stored there first (`aanvragen/`, suspicious ones in
+     `verdacht/`) and removed after 12 months;
+   - `IP_HEADER`: the header your proxy sets and always overwrites, e.g.
+     `x-real-ip`. Without a proxy, leave it empty;
+   - `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`.
+3. **Reverse proxy**: pass the visitor IP and allow uploads up to 21 MB.
+   - nginx: `proxy_set_header X-Real-IP $remote_addr;` and
+     `client_max_body_size 21m;`
+   - Caddy: `header_up X-Real-IP {remote_host}` and `request_body { max_size 21MB }`
+4. **Health checks**:
+   - `GET /api/health`: liveness for the process manager or container
+     (always `200` while the app runs);
+   - `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
+     when the internal mail of a stored quote request failed (marker
+     `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling).
+5. **DNS**: change only the A and `www` records; leave the MX records of
+   MXroute as they are. In Sanity, point the webhook to
+   `https://www.sign-up.nl/api/revalidate` with the same secret.
 
-Limits on Vercel:
+Limits of the quote form:
 
-- A request may be at most 4.5 MB, so the quote form accepts at most 4 MiB of
-  files in total (`src/lib/offerte/uploads.ts`). Visitors are told to e-mail
-  larger files.
-- The rate limit of the quote form (5 per hour per IP address) is kept in
-  memory per server instance, so on Vercel it is a soft limit. The honeypot
-  still stops simple bots.
+- At most 20 MiB of files in total; large photos are resized in the browser
+  first (`src/lib/offerte/uploads.ts`, `src/components/offerte/verkleinen.ts`).
+  On Vercel previews the platform limit of 4.5 MB per request still applies.
+  Previews have no mail or storage configured, so sending a request there
+  shows the message with WhatsApp and phone instead.
+- At most 5 valid requests per hour per IP address (IPv6 per /64) and per
+  e-mail address, kept in memory of the single server process (reset on
+  restart). The honeypot and the fill-in time stop simple bots.
