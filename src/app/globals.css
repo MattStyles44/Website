@@ -120,7 +120,11 @@
   width: 100%;
   aspect-ratio: 1 / 0.92;
   background-color: var(--color-navy);
-  animation: neon-aan 1.8s linear 0.3s both;
+}
+
+/* Het tekenwerk laadt pas bij het in beeld komen; dan pas faden we in. */
+.bol-scene[data-aan] canvas {
+  animation: neon-aan 1.2s linear both;
 }
 
 /* Zachte blauwe kern achter de puntjes. */
@@ -168,7 +172,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bol-scene {
+  .bol-scene[data-aan] canvas {
     animation: none;
   }
 }

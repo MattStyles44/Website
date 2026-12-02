@@ -163,10 +163,9 @@ describe("secties", () => {
     expect(koppen(await home(), 2)).not.toContain(homeSecties.projecten);
   });
 
-  it("wisselt witte en lichte vlakken af, met de logo-bol na de hero", async () => {
+  it("wisselt witte en lichte vlakken af, zonder apart vlak voor de logo-bol", async () => {
     expect(tonen(await home())).toEqual([
       "home-kop:bg-wit",
-      "neon-payoff:op-donker",
       "diensten-kop:bg-vlak",
       "wagenpark-kop:bg-wit",
       "waarom-kop:bg-vlak",
@@ -177,7 +176,6 @@ describe("secties", () => {
     cms.projecten = [project("vloot")];
     expect(tonen(await home())).toEqual([
       "home-kop:bg-wit",
-      "neon-payoff:op-donker",
       "diensten-kop:bg-vlak",
       "wagenpark-kop:bg-wit",
       "projecten-kop:bg-vlak",

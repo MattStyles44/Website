@@ -7,8 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { LogoBol } from "@/components/logo-bol";
+import { OfferteCta } from "@/components/offerte-cta";
 import { merkKleuren } from "@/content/merk";
-import { site } from "@/content/site";
 import {
   bolGloed,
   maakBol,
@@ -117,11 +117,30 @@ describe("LogoBol", () => {
 });
 
 describe("logo-bol op de homepage", () => {
-  it("toont de pay-off als tekst onder de bol", () => {
-    expect(site.payoff).toBe("SignUp voor meer zichtbaarheid");
+  it("staat klein in de eindbanner, niet als eigen vlak", () => {
     const pagina = lees("src/app/page.tsx");
-    expect(pagina).toContain("<LogoBol");
-    expect(pagina).toContain("{site.payoff}");
+    expect(pagina).not.toContain("<LogoBol");
+    expect(pagina).toContain("<OfferteCta metBol />");
+    const met = renderToStaticMarkup(
+      createElement(OfferteCta, { metBol: true }),
+    );
+    const zonder = renderToStaticMarkup(createElement(OfferteCta));
+    expect(met).toContain('class="bol-scene"');
+    expect(met).toContain("Beweging uit");
+    expect(met).toContain('href="/offerte"');
+    expect(zonder).not.toContain("bol-scene");
+  });
+
+  it("laadt het tekenwerk pas als de bol in beeld komt", () => {
+    const component = lees("src/components/logo-bol.tsx");
+    expect(component).not.toMatch(
+      /^import\s+\{[^}]*\bstartLogoBol\b[^}]*\}\s+from/m,
+    );
+    expect(component).toMatch(
+      /^import type \{ BolBesturing \} from "@\/lib\/logo-bol";/m,
+    );
+    expect(component).toContain('await import("@/lib/logo-bol")');
+    expect(component).toContain("IntersectionObserver");
   });
 
   it("zet het opkomen stil bij prefers-reduced-motion", () => {
