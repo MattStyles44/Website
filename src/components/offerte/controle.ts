@@ -2,13 +2,10 @@
  * Controle in het formulier, vóór het versturen. Dezelfde regels als op de
  * server (src/lib/offerte/aanvraag.ts en uploads.ts), zodat de bezoeker
  * meteen ziet wat er mist. De server controleert alles daarna opnieuw.
+ *
+ * Zonder zod: de controle van alle velden (met zod) staat in
+ * controle-formulier.ts en laadt pas als het formulier gebruikt wordt.
  */
-import {
-  parseAanvraag,
-  type Fouten,
-  type Velden,
-} from "@/lib/offerte/aanvraag";
-import { isSpam } from "@/lib/offerte/spam";
 import { site } from "@/content/site";
 import {
   maxBestanden,
@@ -103,7 +100,7 @@ export function bestandenSamenvatting(
 }
 
 /** Een leeg bestandsveld stuurt een naamloos bestand van 0 bytes mee. */
-function isLeegBestandsveld(bestand: GekozenBestand): boolean {
+export function isLeegBestandsveld(bestand: GekozenBestand): boolean {
   return bestand.name === "" && bestand.size === 0;
 }
 
@@ -122,34 +119,6 @@ export function zonderLegeBestanden(formData: FormData): FormData {
   formData.delete("bestanden");
   for (const bestand of gekozen) formData.append("bestanden", bestand);
   return formData;
-}
-
-/**
- * Controleert het formulier zoals de server dat doet. Geeft de fouten per
- * veld, of `undefined` als alles klopt. Een ingevuld honeypotveld laat de
- * controle aan de server over.
- */
-export function controleerFormulier(
-  formData: FormData,
-  nu: Date,
-): Fouten | undefined {
-  const velden: Velden = {};
-  const bestanden: GekozenBestand[] = [];
-  for (const [naam, waarde] of formData.entries()) {
-    if (typeof waarde === "string") {
-      // Bij dubbele namen telt de eerste waarde, net als op de server.
-      if (!Object.hasOwn(velden, naam)) velden[naam] = waarde;
-    } else if (naam === "bestanden" && !isLeegBestandsveld(waarde)) {
-      bestanden.push(waarde);
-    }
-  }
-  if (isSpam(velden)) return undefined;
-
-  const aanvraag = parseAanvraag(velden, { nu });
-  const fouten: Fouten = aanvraag.ok ? {} : { ...aanvraag.fouten };
-  const bestandFout = controleerBestanden(bestanden);
-  if (bestandFout !== undefined) fouten.bestanden = bestandFout;
-  return Object.keys(fouten).length > 0 ? fouten : undefined;
 }
 
 /**

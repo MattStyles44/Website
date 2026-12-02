@@ -6,10 +6,10 @@ import {
   bestandenSamenvatting,
   bestandstypen,
   controleerBestanden,
-  controleerFormulier,
   vroegsteAfspraakDatum,
   zonderLegeBestanden,
 } from "@/components/offerte/controle";
+import { controleerFormulier } from "@/components/offerte/controle-formulier";
 import { parseAanvraag } from "@/lib/offerte/aanvraag";
 import { honeypotVeld } from "@/lib/offerte/spam";
 import {
