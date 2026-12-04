@@ -71,4 +71,13 @@ describe("gekozenBestanden", () => {
       leegMaarBenoemd,
     ]);
   });
+
+  it("herkent het lege bestandsveld zoals Next.js het op de server aflevert", () => {
+    // Busboy slaat een lege bestandsnaam over; React maakt er dan "undefined" van.
+    const vanServer = bestand("undefined", 0);
+    expect(gekozenBestanden([vanServer])).toEqual([]);
+    expect(valideerUploads([vanServer])).toEqual({ ok: true });
+    // Met inhoud is het wel een echt bestand.
+    expect(gekozenBestanden([bestand("undefined", 1)])).toHaveLength(1);
+  });
 });
