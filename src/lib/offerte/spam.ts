@@ -3,10 +3,43 @@ import type { Velden } from "@/lib/offerte/aanvraag";
 /** Naam van het honeypotveld: onzichtbaar voor mensen, bots vullen het in. */
 export const honeypotVeld = "website";
 
+/**
+ * Naam van het veld met de invulduur in milliseconden: hoe lang het formulier
+ * open stond voordat het werd verstuurd. Het formulier vult dit zelf in.
+ */
+export const invulduurVeld = "invulduur";
+
+/** Sneller ingevuld dan dit is geen mens. */
+export const minimaleInvulduurMs = 3000;
+
+function lees(velden: Velden, naam: string): string | undefined {
+  if (!Object.hasOwn(velden, naam)) return undefined;
+  const waarde = velden[naam];
+  return typeof waarde === "string" ? waarde.trim() : undefined;
+}
+
+/**
+ * Wat voor spam het is, als het spam lijkt:
+ * - `honeypot`: het onzichtbare veld is ingevuld; zeker een bot.
+ * - `te-snel`: sneller verstuurd dan een mens kan; waarschijnlijk een bot,
+ *   maar met autofill kan het een haastige klant zijn.
+ * Zonder invulduur (bijvoorbeeld zonder JavaScript) telt alleen de honeypot.
+ */
+export function spamSoort(velden: Velden): "honeypot" | "te-snel" | undefined {
+  const honeypot = lees(velden, honeypotVeld);
+  if (honeypot !== undefined && honeypot !== "") return "honeypot";
+
+  const invulduur = lees(velden, invulduurVeld);
+  if (invulduur === undefined || invulduur === "") return undefined;
+  const ms = Number(invulduur);
+  return !Number.isFinite(ms) || ms < minimaleInvulduurMs
+    ? "te-snel"
+    : undefined;
+}
+
+/** Of het verzoek op spam lijkt (zie `spamSoort`). */
 export function isSpam(velden: Velden): boolean {
-  if (!Object.hasOwn(velden, honeypotVeld)) return false;
-  const waarde = velden[honeypotVeld];
-  return typeof waarde === "string" && waarde.trim() !== "";
+  return spamSoort(velden) !== undefined;
 }
 
 /**

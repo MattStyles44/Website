@@ -24,6 +24,12 @@ export interface TeBewarenAanvraag {
   ontvangen: Date;
   aanvraag: Aanvraag;
   bijlagen: Bijlage[];
+  /**
+   * Verdacht als spam (te snel ingevuld): bewaard in `verdacht/` in plaats
+   * van `aanvragen/`, en niet gemaild. Zo gaat een echte klant die heel snel
+   * was niet stil verloren.
+   */
+  verdacht?: boolean;
 }
 
 /** Wat er in `aanvraag.json` staat. */
@@ -72,11 +78,23 @@ export function maakRecord(invoer: TeBewarenAanvraag): AanvraagRecord {
   };
 }
 
-/** Bewaart aanvragen in `<map>/aanvragen`. Alleen leesbaar voor de server zelf. */
+/** De submappen van DATA_DIR. */
+export const opslagMappen = {
+  aanvragen: "aanvragen",
+  verdacht: "verdacht",
+} as const;
+
+/**
+ * Bewaart aanvragen in `<map>/aanvragen` (verdachte in `<map>/verdacht`).
+ * Alleen leesbaar voor de server zelf.
+ */
 export function schijfOpslag(map: string): AanvraagOpslag {
-  const basis = path.join(map, "aanvragen");
   return {
     async bewaar(invoer) {
+      const basis = path.join(
+        map,
+        invoer.verdacht ? opslagMappen.verdacht : opslagMappen.aanvragen,
+      );
       const naam = mapNaam(invoer.id, invoer.ontvangen);
       const doel = path.join(basis, naam);
       const tijdelijk = path.join(basis, `.tmp-${naam}`);

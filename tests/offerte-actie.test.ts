@@ -6,13 +6,22 @@ vi.mock("next/headers", () => ({
   headers: async () => verzoek.headers,
 }));
 
+// De proxy zet X-Real-IP (IP_HEADER); zonder die instelling telt geen IP-limiet.
+vi.mock("@/env", async (origineel) => {
+  const echt = await origineel<typeof import("@/env")>();
+  return { ...echt, env: { ...echt.env, IP_HEADER: "x-real-ip" } };
+});
+
 import { verstuurOfferte } from "@/app/offerte/actions";
+
+let volgnummer = 0;
 
 function formulier(extra: Record<string, string> = {}): FormData {
   const data = new FormData();
+  volgnummer += 1;
   const velden = {
     naam: "Kees Smit",
-    email: "kees@smit.nl",
+    email: `kees${volgnummer}@smit.nl`,
     telefoon: "0612345678",
     plaats: "Zwolle",
     categorie: "ontwerp",
@@ -36,7 +45,7 @@ afterEach(() => {
 
 describe("verstuurOfferte", () => {
   it("verwerkt het formulier en verstuurt via het standaardtransport", async () => {
-    verzoek.headers = new Headers({ "x-forwarded-for": "10.0.0.1" });
+    verzoek.headers = new Headers({ "x-real-ip": "10.0.0.1" });
     const data = formulier();
     data.append(
       "bestanden",
@@ -58,7 +67,7 @@ describe("verstuurOfferte", () => {
   });
 
   it("geeft veldfouten terug in de vorm van useActionState", async () => {
-    verzoek.headers = new Headers({ "x-forwarded-for": "10.0.0.2" });
+    verzoek.headers = new Headers({ "x-real-ip": "10.0.0.2" });
     const resultaat = await verstuurOfferte(
       { status: "ok", bericht: "vorige keer" },
       formulier({ email: "geen-adres" }),
@@ -70,7 +79,7 @@ describe("verstuurOfferte", () => {
   });
 
   it("weigert bestanden met een verkeerd type", async () => {
-    verzoek.headers = new Headers({ "x-forwarded-for": "10.0.0.3" });
+    verzoek.headers = new Headers({ "x-real-ip": "10.0.0.3" });
     const data = formulier();
     data.append("bestanden", new File([new Uint8Array([1])], "virus.exe"));
     const resultaat = await verstuurOfferte(null, data);
@@ -80,33 +89,44 @@ describe("verstuurOfferte", () => {
     }
   });
 
-  it("limiteert op het eerste IP-adres uit x-forwarded-for: 5 per uur", async () => {
+  it("limiteert op X-Real-IP: 5 geldige aanvragen per uur", async () => {
     for (let i = 0; i < 5; i += 1) {
-      verzoek.headers = new Headers({
-        "x-forwarded-for": `203.0.113.7, 10.1.1.${i}`,
-      });
+      verzoek.headers = new Headers({ "x-real-ip": "203.0.113.7" });
       expect((await verstuurOfferte(null, formulier())).status).toBe("ok");
     }
-    verzoek.headers = new Headers({
-      "x-forwarded-for": " 203.0.113.7 ,192.168.0.1",
-    });
+    verzoek.headers = new Headers({ "x-real-ip": " 203.0.113.7 " });
     expect((await verstuurOfferte(null, formulier())).status).toBe("te-vaak");
 
-    verzoek.headers = new Headers({ "x-forwarded-for": "198.51.100.1" });
+    verzoek.headers = new Headers({ "x-real-ip": "2001:db8::1" });
     expect((await verstuurOfferte(null, formulier())).status).toBe("ok");
   });
 
-  it("gebruikt 'onbekend' als er geen x-forwarded-for is", async () => {
-    verzoek.headers = new Headers();
-    for (let i = 0; i < 5; i += 1) {
-      expect((await verstuurOfferte(null, formulier())).status).toBe("ok");
+  it("negeert X-Forwarded-For, dat de bezoeker zelf kan invullen", async () => {
+    for (let i = 0; i < 6; i += 1) {
+      verzoek.headers = new Headers({
+        "x-real-ip": "203.0.113.50",
+        "x-forwarded-for": `198.51.100.${i}`,
+      });
+      const status = (await verstuurOfferte(null, formulier())).status;
+      expect(status).toBe(i < 5 ? "ok" : "te-vaak");
     }
-    verzoek.headers = new Headers({ "x-forwarded-for": "" });
-    expect((await verstuurOfferte(null, formulier())).status).toBe("te-vaak");
+  });
+
+  it("deelt zonder geldig IP-adres geen limiet tussen bezoekers", async () => {
+    for (const koppen of [
+      new Headers(),
+      new Headers({ "x-real-ip": "geen-ip" }),
+      new Headers({ "x-forwarded-for": "10.0.0.9" }),
+    ]) {
+      for (let i = 0; i < 3; i += 1) {
+        verzoek.headers = koppen;
+        expect((await verstuurOfferte(null, formulier())).status).toBe("ok");
+      }
+    }
   });
 
   it("laat spam door zonder te mailen", async () => {
-    verzoek.headers = new Headers({ "x-forwarded-for": "10.9.9.9" });
+    verzoek.headers = new Headers({ "x-real-ip": "10.9.9.9" });
     const resultaat = await verstuurOfferte(
       null,
       formulier({ website: "https://spam.example" }),

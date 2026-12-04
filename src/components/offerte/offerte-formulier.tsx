@@ -45,7 +45,7 @@ import {
 import { getCategorie } from "@/content/diensten";
 import { site, vestiging } from "@/content/site";
 import type { Fouten } from "@/lib/offerte/aanvraag";
-import { honeypotVeld } from "@/lib/offerte/spam";
+import { honeypotVeld, invulduurVeld } from "@/lib/offerte/spam";
 import type { VerwerkResultaat } from "@/lib/offerte/verwerk";
 
 export interface OfferteFormulierProps {
@@ -112,6 +112,12 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
   const [bestanden, setBestanden] = useState<BestandKeuze | null>(null);
 
   const meldingRef = useRef<HTMLDivElement>(null);
+  // Wanneer het formulier in beeld kwam; de server weert verzendingen die
+  // sneller komen dan een mens kan invullen.
+  const geopendRef = useRef<number | null>(null);
+  useEffect(() => {
+    geopendRef.current = performance.now();
+  }, []);
 
   // Na elk resultaat gaat de focus naar de melding, zodat ook wie met het
   // toetsenbord of een schermlezer werkt meteen weet wat er gebeurd is.
@@ -202,6 +208,12 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
       return;
     }
     setLokaal(null);
+    if (geopendRef.current !== null) {
+      formData.set(
+        invulduurVeld,
+        String(Math.round(performance.now() - geopendRef.current)),
+      );
+    }
     startTransition(() => verstuur(formData));
   }
 

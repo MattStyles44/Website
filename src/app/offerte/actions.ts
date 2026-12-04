@@ -6,12 +6,15 @@ import { headers } from "next/headers";
 import { env } from "@/env";
 import { standaardTransport } from "@/lib/mail";
 import type { Velden } from "@/lib/offerte/aanvraag";
+import { bezoekerIp } from "@/lib/offerte/ip";
 import { kiesOpslag } from "@/lib/offerte/opslag";
 import { maakRateLimiter } from "@/lib/offerte/spam";
 import type { Bestand } from "@/lib/offerte/uploads";
 import { verwerkAanvraag, type VerwerkResultaat } from "@/lib/offerte/verwerk";
 
-// Maximaal 5 aanvragen per uur per IP-adres, per serverproces.
+// Maximaal 5 geldige aanvragen per uur, per IP-adres en per e-mailadres. De
+// site draait als één serverproces op de VPS, dus de telling in het geheugen
+// geldt voor alle bezoekers (en begint opnieuw na een herstart).
 const limiter = maakRateLimiter({ max: 5, vensterMs: 60 * 60 * 1000 });
 const opslag = kiesOpslag(env);
 
@@ -37,8 +40,7 @@ export async function verstuurOfferte(
   }
   const velden: Velden = Object.fromEntries(tekstvelden);
 
-  const doorgestuurdVoor = (await headers()).get("x-forwarded-for");
-  const ip = doorgestuurdVoor?.split(",")[0]?.trim() || "onbekend";
+  const ip = bezoekerIp(await headers(), env.IP_HEADER);
 
   return verwerkAanvraag(
     { velden, bestanden, ip },

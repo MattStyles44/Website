@@ -20,7 +20,8 @@ import {
 } from "@/lib/offerte/aanvraag";
 import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
 import type { AanvraagOpslag } from "@/lib/offerte/opslag";
-import { isSpam } from "@/lib/offerte/spam";
+import { limietSleutel } from "@/lib/offerte/ip";
+import { spamSoort } from "@/lib/offerte/spam";
 import {
   gekozenBestanden,
   valideerUploads,
@@ -82,12 +83,29 @@ export async function verstuurMetHerhaling(
   }
 }
 
+type Limiter = { magDoor(sleutel: string, nu: number): boolean };
+
+/** Beide limieten moeten het toestaan; zonder IP-adres telt alleen het e-mailadres. */
+function binnenLimiet(
+  limiter: Limiter,
+  ip: string | undefined,
+  email: string,
+  nu: Date,
+): boolean {
+  const tijd = nu.getTime();
+  if (ip !== undefined && !limiter.magDoor(`ip:${limietSleutel(ip)}`, tijd)) {
+    return false;
+  }
+  return limiter.magDoor(`email:${email.toLowerCase()}`, tijd);
+}
+
 export async function verwerkAanvraag(
-  invoer: { velden: Velden; bestanden: Bestand[]; ip: string },
+  /** `ip` is het adres van de bezoeker, of `undefined` als dat niet bekend is. */
+  invoer: { velden: Velden; bestanden: Bestand[]; ip: string | undefined },
   deps: {
     opslag: AanvraagOpslag;
     transport: MailTransport;
-    limiter: { magDoor(sleutel: string, nu: number): boolean };
+    limiter: Limiter;
     nu: Date;
     /** Maakt het nummer van de aanvraag. */
     maakId: () => string;
@@ -95,17 +113,14 @@ export async function verwerkAanvraag(
     wacht?: (ms: number) => Promise<void>;
   },
 ): Promise<VerwerkResultaat> {
-  // 1. Spam: doen alsof alles goed ging, zonder te mailen of de limiet te gebruiken.
-  if (isSpam(invoer.velden)) {
+  // 1. Honeypot: zeker een bot. Doen alsof alles goed ging, zonder iets te
+  //    bewaren, te mailen of de limiet te gebruiken.
+  const spam = spamSoort(invoer.velden);
+  if (spam === "honeypot") {
     return { status: "ok", bericht: berichten.ok };
   }
 
-  // 2. Rate limit: elke andere aanvraag telt mee, geldig of niet.
-  if (!deps.limiter.magDoor(invoer.ip, deps.nu.getTime())) {
-    return { status: "te-vaak", bericht: berichten.teVaak };
-  }
-
-  // 3. Velden en bestanden samen controleren, zodat alle meldingen in één keer komen.
+  // 2. Velden en bestanden samen controleren, zodat alle meldingen in één keer komen.
   const aanvraag = parseAanvraag(invoer.velden, { nu: deps.nu });
   const uploads = valideerUploads(invoer.bestanden);
   if (!aanvraag.ok || !uploads.ok) {
@@ -114,6 +129,41 @@ export async function verwerkAanvraag(
       ...(uploads.ok ? {} : { bestanden: uploads.fout }),
     };
     return { status: "ongeldig", bericht: berichten.ongeldig, fouten };
+  }
+
+  // 3. Limiet: alleen geldige aanvragen tellen, per IP-adres (als dat bekend
+  //    is) en per e-mailadres. Wie een veld vergeet, raakt dus geen kans kwijt.
+  if (
+    !binnenLimiet(deps.limiter, invoer.ip, aanvraag.aanvraag.email, deps.nu)
+  ) {
+    return { status: "te-vaak", bericht: berichten.teVaak };
+  }
+
+  // 3b. Te snel ingevuld: waarschijnlijk een bot, maar misschien een klant
+  //     met autofill. Bewaren in verdacht/ (niet mailen), zodat er niets
+  //     stil verloren gaat; de bezoeker ziet de gewone bevestiging.
+  //     Lukt dat bewaren niet, dan gaat de aanvraag gewoon door de normale
+  //     verwerking (mail): liever een spammail dan een verloren klant.
+  if (spam === "te-snel") {
+    const id = deps.maakId();
+    try {
+      const plek = await deps.opslag.bewaar({
+        id,
+        ontvangen: deps.nu,
+        aanvraag: aanvraag.aanvraag,
+        bijlagen: gekozenBestanden(invoer.bestanden).map(alsBijlage),
+        verdacht: true,
+      });
+      console.info(
+        `Offerteaanvraag ${id}: verdacht (te snel ingevuld), niet gemaild. Bewaard in ${plek}.`,
+      );
+      return { status: "ok", bericht: berichten.ok };
+    } catch (fout) {
+      console.error(
+        `Offerteaanvraag ${id}: verdacht maar niet bewaard; wordt gewoon verwerkt.`,
+        fout,
+      );
+    }
   }
 
   // 4. Eerst bewaren. Lukt dat niet (volle schijf, geen rechten), dan toch

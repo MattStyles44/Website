@@ -43,6 +43,15 @@ export const envSchema = z.object({
     .optional(),
   // Map op de server waarin elke offerteaanvraag wordt bewaard (absoluut pad,
   // buiten de app, met backup). Verplicht op de productiesite.
+  // De header met het IP van de bezoeker die de eigen reverse proxy zet en
+  // overschrijft (bijv. x-real-ip). Verplicht op de productiesite; zonder
+  // telt alleen de limiet per e-mailadres.
+  IP_HEADER: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, "Alleen de naam van een header, bijv. x-real-ip.")
+    .optional(),
   DATA_DIR: z
     .string()
     .trim()
@@ -68,6 +77,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     RESEND_API_KEY: emptyToUndefined(source.RESEND_API_KEY),
     MAIL_FROM: emptyToUndefined(source.MAIL_FROM),
     DATA_DIR: emptyToUndefined(source.DATA_DIR),
+    IP_HEADER: emptyToUndefined(source.IP_HEADER),
   });
 
   if (!result.success) {
@@ -118,6 +128,7 @@ export function ontbrekendVoorProductie(instellingen: Env): string[] {
     RESEND_API_KEY: instellingen.RESEND_API_KEY,
     MAIL_FROM: instellingen.MAIL_FROM,
     DATA_DIR: instellingen.DATA_DIR,
+    IP_HEADER: instellingen.IP_HEADER,
   };
   return Object.entries(verplicht)
     .filter(([, waarde]) => waarde === undefined)
