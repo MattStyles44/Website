@@ -21,7 +21,6 @@ import {
   bestandenHint,
   bestandenSamenvatting,
   controleerBestanden,
-  controleerFormulier,
   ongeldigBericht,
   vroegsteAfspraakDatum,
   zonderLegeBestanden,
@@ -83,6 +82,24 @@ const dagdeelOpties = [
   { waarde: "middag", label: "Middag" },
 ] as const;
 
+const importeerControle = () =>
+  import("@/components/offerte/controle-formulier");
+let controle: ReturnType<typeof importeerControle> | undefined;
+
+/**
+ * De controle van alle velden gebruikt zod, het grootste deel van de
+ * JavaScript op deze pagina. Die laadt pas als iemand het formulier gebruikt
+ * (eerste focus) of verstuurt, en daarna niet opnieuw.
+ */
+function laadControle() {
+  controle ??= importeerControle();
+  // Mislukt het laden, dan bij een volgende poging opnieuw proberen.
+  controle.catch(() => {
+    controle = undefined;
+  });
+  return controle;
+}
+
 const linkKlassen =
   "font-semibold text-blauw underline decoration-2 underline-offset-4 hover:text-navy";
 
@@ -120,6 +137,10 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
   // Wanneer het formulier in beeld kwam; de server weert verzendingen die
   // sneller komen dan een mens kan invullen.
   const geopendRef = useRef<number | null>(null);
+  // Terwijl de controle laadt: niet nog een keer versturen.
+  const controlerenRef = useRef(false);
+  // Zichtbaar voor de bezoeker: de controle laadt nog (trage verbinding).
+  const [controleren, setControleren] = useState(false);
   useEffect(() => {
     geopendRef.current = performance.now();
   }, []);
@@ -237,12 +258,26 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     toonBestanden(definitief);
   }
 
-  function bijVersturen(event: FormEvent<HTMLFormElement>) {
+  async function bijVersturen(event: FormEvent<HTMLFormElement>) {
     // Zelf versturen: zo blijft alles wat de bezoeker invulde staan.
     event.preventDefault();
-    if (bezig || verkleinen) return;
+    if (bezig || verkleinen || controlerenRef.current) return;
     const formData = zonderLegeBestanden(new FormData(event.currentTarget));
-    const gevonden = controleerFormulier(formData, new Date());
+
+    controlerenRef.current = true;
+    setControleren(true);
+    let gevonden: Fouten | undefined;
+    try {
+      const { controleerFormulier } = await laadControle();
+      gevonden = controleerFormulier(formData, new Date());
+    } catch {
+      // Controle niet geladen (bijvoorbeeld geen verbinding): de server
+      // controleert alles zelf en geeft dezelfde meldingen.
+    } finally {
+      controlerenRef.current = false;
+      setControleren(false);
+    }
+
     if (gevonden !== undefined) {
       setLokaal({
         status: "ongeldig",
@@ -294,6 +329,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
       <form
         action={verstuur}
         onSubmit={bijVersturen}
+        onFocus={() => void laadControle()}
         noValidate
         className="relative flex flex-col gap-8"
       >
@@ -498,8 +534,17 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
             </Link>
             .
           </p>
-          <Knop type="submit" grootte="groot" disabled={bezig || verkleinen}>
-            {bezig ? "Bezig met versturen…" : "Aanvraag versturen"}
+          <Knop
+            type="submit"
+            grootte="groot"
+            disabled={bezig || verkleinen || controleren}
+            aria-busy={bezig || controleren}
+          >
+            {bezig
+              ? "Bezig met versturen…"
+              : controleren
+                ? "Even controleren…"
+                : "Aanvraag versturen"}
           </Knop>
           <p aria-live="polite" className="sr-only">
             {bezig ? "Je aanvraag wordt verstuurd." : ""}

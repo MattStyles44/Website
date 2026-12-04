@@ -15,6 +15,7 @@ import {
   categoriePad,
   dienstPad,
   paginas,
+  werkgebiedZin,
 } from "@/content/paginas";
 import { env } from "@/env";
 import { haalCategorieTekst, haalProjecten } from "@/lib/cms";
@@ -74,7 +75,7 @@ export default async function CategoriePage({ params }: CategoriePageProps) {
       <PaginaKop titel={categorie.naam} kruimels={kruimels}>
         {tekst.intro ? <Intro>{tekst.intro}</Intro> : null}
         <p className="max-w-[60ch]">
-          Alles op maat, met een vrijblijvende offerte vooraf.
+          Alles op maat, met een vrijblijvende offerte vooraf. {werkgebiedZin}
         </p>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
           <Knop href={offerteHref} className="w-full sm:w-auto">
