@@ -179,7 +179,8 @@ function agendaBijlage(aanvraag: Aanvraag, nu: Date): Bijlage | undefined {
 export function maakInterneMail(
   aanvraag: Aanvraag,
   bijlagen: Bijlage[],
-  opties: { nu?: Date } = {},
+  /** `bewaard: false`: de opslag op de server mislukte, deze mail is het enige exemplaar. */
+  opties: { nu?: Date; id?: string; bewaard?: boolean } = {},
 ): Mail {
   const agenda = agendaBijlage(aanvraag, opties.nu ?? new Date());
   const grote = isGroteKlus(aanvraag);
@@ -227,11 +228,18 @@ export function maakInterneMail(
   ];
 
   const toelichting = aanvraag.toelichting;
+  const bewaard =
+    opties.bewaard === false
+      ? "LET OP: deze aanvraag is NIET op de server bewaard (opslagfout). Deze mail is het enige exemplaar."
+      : opties.id === undefined
+        ? undefined
+        : `Deze aanvraag is ook bewaard op de server, onder nummer ${opties.id}.`;
   const tekst = [
     intro,
     tekstVanBlokken(blokken),
     ...(toelichting === undefined ? [] : [`Toelichting\n${toelichting}`]),
     `Antwoorden op deze mail gaan naar ${aanvraag.email}.`,
+    ...(bewaard === undefined ? [] : [bewaard]),
   ].join("\n\n");
 
   const html = htmlDocument(
@@ -242,6 +250,7 @@ export function maakInterneMail(
         ? []
         : [`<h2>Toelichting</h2>${alinea(toelichting)}`]),
       alinea(`Antwoorden op deze mail gaan naar ${aanvraag.email}.`),
+      ...(bewaard === undefined ? [] : [alinea(bewaard)]),
     ].join(""),
   );
 

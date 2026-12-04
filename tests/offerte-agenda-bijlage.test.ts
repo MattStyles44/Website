@@ -5,6 +5,7 @@ import { geheugenTransport, type Bijlage, type Mail } from "@/lib/mail";
 import { parseAanvraag, type Aanvraag } from "@/lib/offerte/aanvraag";
 import { maakAfspraakIcs } from "@/lib/offerte/agenda";
 import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
+import { geheugenOpslag } from "@/lib/offerte/opslag";
 import { maxTotaleGrootte } from "@/lib/offerte/uploads";
 import { verwerkAanvraag } from "@/lib/offerte/verwerk";
 
@@ -102,7 +103,13 @@ describe("verwerkAanvraag met een afspraakverzoek", () => {
     };
     const resultaat = await verwerkAanvraag(
       { velden: metAfspraak, bestanden: [pdf], ip: "9.9.9.9" },
-      { transport, limiter: { magDoor: () => true }, nu: NU },
+      {
+        opslag: geheugenOpslag(),
+        transport,
+        limiter: { magDoor: () => true },
+        nu: NU,
+        maakId: () => "aanvraag-0001",
+      },
     );
     expect(resultaat.status).toBe("ok");
     const [intern, bevestiging] = transport.verstuurd as [Mail, Mail];

@@ -5,12 +5,23 @@
  * en de build had dit al moeten tegenhouden (`controleerBuild`).
  */
 export async function register(): Promise<void> {
-  const { appUrlAfwijking, appUrlBijStart, env, productieProbleem } =
-    await import("@/env");
-  for (const probleem of [
+  const {
+    appUrlAfwijking,
+    appUrlBijStart,
+    env,
+    nextRuntime,
+    productieProbleem,
+  } = await import("@/env");
+  const problemen = [
     productieProbleem(env),
     appUrlAfwijking(env.APP_URL, appUrlBijStart()),
-  ]) {
+  ];
+  // De opslagmap alleen in Node controleren (niet in de edge-runtime).
+  if (nextRuntime === "nodejs" && env.DATA_DIR !== undefined) {
+    const { controleerOpslagMap } = await import("@/lib/offerte/opslag");
+    problemen.push(await controleerOpslagMap(env.DATA_DIR));
+  }
+  for (const probleem of problemen) {
     if (probleem !== undefined) console.error(`LET OP: ${probleem}`);
   }
 }

@@ -1,15 +1,19 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 
+import { env } from "@/env";
 import { standaardTransport } from "@/lib/mail";
 import type { Velden } from "@/lib/offerte/aanvraag";
+import { kiesOpslag } from "@/lib/offerte/opslag";
 import { maakRateLimiter } from "@/lib/offerte/spam";
 import type { Bestand } from "@/lib/offerte/uploads";
 import { verwerkAanvraag, type VerwerkResultaat } from "@/lib/offerte/verwerk";
 
 // Maximaal 5 aanvragen per uur per IP-adres, per serverproces.
 const limiter = maakRateLimiter({ max: 5, vensterMs: 60 * 60 * 1000 });
+const opslag = kiesOpslag(env);
 
 /** Server Action voor het offerteformulier, met de signatuur van `useActionState`. */
 export async function verstuurOfferte(
@@ -38,6 +42,12 @@ export async function verstuurOfferte(
 
   return verwerkAanvraag(
     { velden, bestanden, ip },
-    { transport: standaardTransport, limiter, nu: new Date() },
+    {
+      opslag,
+      transport: standaardTransport,
+      limiter,
+      nu: new Date(),
+      maakId: randomUUID,
+    },
   );
 }

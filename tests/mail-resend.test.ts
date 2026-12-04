@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseEnv } from "@/env";
 import {
   kiesTransport,
+  MailFout,
+  opnieuwBijStatus,
   resendTransport,
   type Bijlage,
   type Mail,
@@ -78,6 +80,24 @@ describe("resendTransport", () => {
     expect(koppen.get("authorization")).toBe(`Bearer ${SLEUTEL}`);
     expect(koppen.get("content-type")).toBe("application/json");
     expect(aanroep?.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("stuurt de sleutel van de mail mee als Idempotency-Key, en anders niet", async () => {
+    const { fetch, aanroepen } = nepFetch();
+    const transport = resendTransport({
+      apiKey: SLEUTEL,
+      van: "offerte@voorbeeld.nl",
+      fetch,
+    });
+    await transport.verstuur({ ...mail, sleutel: "offerte-123-intern" });
+    await transport.verstuur(mail);
+    expect(new Headers(aanroepen[0]?.init.headers).get("idempotency-key")).toBe(
+      "offerte-123-intern",
+    );
+    expect(new Headers(aanroepen[1]?.init.headers).has("idempotency-key")).toBe(
+      false,
+    );
+    expect(lichaam(aanroepen[0])).not.toHaveProperty("sleutel");
   });
 
   it("zet afzender, ontvanger, inhoud, antwoordadres en bijlagen in het lichaam", async () => {
@@ -309,5 +329,61 @@ describe("mailinstellingen in parseEnv", () => {
         /MAIL_FROM/,
       );
     }
+  });
+});
+
+describe("opnieuwBijStatus", () => {
+  it("probeert opnieuw bij drukte, storingen en een nog lopende poging", () => {
+    expect(opnieuwBijStatus(429, "")).toBe(true);
+    expect(opnieuwBijStatus(500, "")).toBe(true);
+    expect(opnieuwBijStatus(503, "")).toBe(true);
+    expect(opnieuwBijStatus(409, "concurrent_idempotent_requests")).toBe(true);
+  });
+
+  it("probeert niet opnieuw bij een afgewezen verzoek", () => {
+    expect(opnieuwBijStatus(400, "validation_error")).toBe(false);
+    expect(opnieuwBijStatus(401, "")).toBe(false);
+    expect(opnieuwBijStatus(403, "")).toBe(false);
+    expect(opnieuwBijStatus(409, "invalid_idempotent_request")).toBe(false);
+  });
+});
+
+describe("resendTransport: soort fout", () => {
+  it("markeert een 422 als niet opnieuw, en een 503 als wel opnieuw", async () => {
+    for (const [status, opnieuw] of [
+      [422, false],
+      [503, true],
+    ] as const) {
+      const { fetch } = nepFetch(status, { name: "x", message: "m" });
+      const fout = await resendTransport({
+        apiKey: SLEUTEL,
+        van: "a@b.nl",
+        fetch,
+      })
+        .verstuur(mail)
+        .then(
+          () => undefined,
+          (reden: unknown) => reden,
+        );
+      expect(fout).toBeInstanceOf(MailFout);
+      expect((fout as MailFout).opnieuw).toBe(opnieuw);
+    }
+  });
+
+  it("markeert een netwerkfout als opnieuw", async () => {
+    const fetch = (async () => {
+      throw new Error("weg");
+    }) as unknown as typeof globalThis.fetch;
+    const fout = await resendTransport({
+      apiKey: SLEUTEL,
+      van: "a@b.nl",
+      fetch,
+    })
+      .verstuur(mail)
+      .then(
+        () => undefined,
+        (reden: unknown) => reden,
+      );
+    expect((fout as MailFout).opnieuw).toBe(true);
   });
 });

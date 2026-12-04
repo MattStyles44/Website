@@ -68,6 +68,13 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ NODE_ENV: "staging" })).toThrow(/NODE_ENV/);
   });
 
+  it("accepts an absolute DATA_DIR and rejects a relative one", () => {
+    expect(parseEnv({ DATA_DIR: " /var/lib/signup " }).DATA_DIR).toBe(
+      "/var/lib/signup",
+    );
+    expect(() => parseEnv({ DATA_DIR: "data" })).toThrow(/DATA_DIR/);
+  });
+
   it("rejects an invalid APP_URL", () => {
     expect(() => parseEnv({ APP_URL: "not a url" })).toThrow(/APP_URL/);
   });
@@ -103,16 +110,18 @@ describe("productie herkennen", () => {
     expect(isProductie({ ...productie, VERCEL: "1" })).toBe(false);
   });
 
-  it("noemt de ontbrekende mailvariabelen", () => {
+  it("noemt de ontbrekende variabelen voor mail en opslag", () => {
     expect(ontbrekendVoorProductie(productie)).toEqual([
       "RESEND_API_KEY",
       "MAIL_FROM",
+      "DATA_DIR",
     ]);
     expect(
       ontbrekendVoorProductie({
         ...productie,
         RESEND_API_KEY: "re_abc",
         MAIL_FROM: "offerte@sign-up.nl",
+        DATA_DIR: "/var/lib/signup",
       }),
     ).toEqual([]);
   });
@@ -127,11 +136,12 @@ describe("controle op de productiesite", () => {
     ...productie,
     RESEND_API_KEY: "re_abc",
     MAIL_FROM: "a@sign-up.nl",
+    DATA_DIR: "/var/lib/signup",
   };
 
   it("weigert een productiebuild zonder mailinstellingen", () => {
     expect(() => controleerBuild(productie, "phase-production-build")).toThrow(
-      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM/,
+      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM, DATA_DIR/,
     );
   });
 
