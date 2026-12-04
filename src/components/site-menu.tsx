@@ -72,6 +72,8 @@ function HuidigeMenuLink({
 }
 
 export interface MobielMenuProps {
+  /** Naam van het menu, anders dan die van het brede menu. */
+  naam: string;
   items: readonly NavItem[];
   offerte: NavItem;
   telefoon: { weergave: string; link: string };
@@ -87,6 +89,7 @@ export interface MobielMenuProps {
  * - Een link kiezen, buiten het menu tikken of de focus eruit halen sluit het.
  */
 export function MobielMenu({
+  naam,
   items,
   offerte,
   telefoon,
@@ -152,7 +155,7 @@ export function MobielMenu({
         className="absolute inset-x-0 top-full h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain bg-wit lg:hidden"
       >
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 pt-2 pb-8 sm:px-6">
-          <nav aria-label="Hoofdmenu">
+          <nav aria-label={naam}>
             <ul className="flex flex-col">
               {items.map((item) => (
                 <li key={item.href} className="border-b-2 border-vlak">

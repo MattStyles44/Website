@@ -17,6 +17,7 @@ import { SiteHeader } from "@/components/site-header";
 import { menuPaneelId } from "@/components/site-menu";
 import { categorieen } from "@/content/diensten";
 import { hoofdmenu } from "@/content/navigatie";
+import { categoriePad } from "@/content/paginas";
 import { site } from "@/content/site";
 import type { Foto, ProjectKaart } from "@/lib/cms";
 
@@ -136,6 +137,30 @@ describe("kop van de site", () => {
     expect(paneel).toContain('href="/offerte"');
   });
 
+  it("toont WhatsApp breed en smal buiten het menupaneel, met een naam", () => {
+    const buiten = markup.slice(0, markup.indexOf(` id="${menuPaneelId}"`));
+    const links = [
+      ...buiten.matchAll(
+        new RegExp(
+          `<a\\b[^>]*href="${site.whatsapp}"[^>]*>([\\s\\S]*?)</a>`,
+          "g",
+        ),
+      ),
+    ];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link[1]!.replace(/<[^>]+>/g, "")).toBe("Stuur een WhatsApp");
+      expect(link[0]).toMatch(/\bsize-11\b/);
+    }
+  });
+
+  it("geeft het brede en het smalle menu elk een eigen naam", () => {
+    const namen = [...markup.matchAll(/<nav\b[^>]*aria-label="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(namen).toEqual(["Hoofdmenu", "Hoofdmenu (mobiel)"]);
+  });
+
   it("toont het telefoonnummer en blijft zonder kop", () => {
     expect(markup).toContain(site.telefoon.weergave);
     expect(koppen(markup)).toEqual([]);
@@ -145,11 +170,34 @@ describe("kop van de site", () => {
 describe("voet van de site", () => {
   const markup = renderToStaticMarkup(createElement(SiteFooter));
 
-  it("is een navy vlak met de slogan, de reactiebelofte en het werkgebied", () => {
+  it("is een navy vlak met de slogan en het werkgebied", () => {
     expect(markup).toMatch(/<footer\b[^>]*class="op-donker"/);
     expect(markup).toContain(site.slogan);
-    expect(markup).toContain(site.reactiebelofte);
     expect(markup).toContain(site.regio);
+  });
+
+  it("linkt naar de zes categorieën en elke link maar één keer", () => {
+    for (const categorie of categorieen) {
+      expect(markup).toContain(`href="${categoriePad(categorie.slug)}"`);
+    }
+    const hrefs = [...markup.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(new Set(hrefs).size).toBe(hrefs.length);
+    expect(hrefs).not.toContain("/offerte");
+  });
+
+  it("heeft geen koppen, maar lijsten en menu's met een naam", () => {
+    expect(koppen(markup)).toEqual([]);
+    const namen = [
+      ...markup.matchAll(/<nav\b[^>]*aria-labelledby="([^"]+)"/g),
+    ].map((m) => markup.match(new RegExp(`id="${m[1]}"[^>]*>([^<]+)<`))?.[1]);
+    expect(namen).toEqual(["Diensten", "Menu"]);
+    expect(markup).toMatch(/<ul aria-labelledby="voet-contact"/);
+  });
+
+  it("herhaalt de reactiebelofte niet: die staat in de offerte-oproep erboven", () => {
+    expect(markup).not.toContain(site.reactiebelofte);
   });
 });
 

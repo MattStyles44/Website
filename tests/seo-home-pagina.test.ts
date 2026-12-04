@@ -71,6 +71,17 @@ function tonen(markup: string): string[] {
   ].map((m) => `${m[1]}:${m[2]}`);
 }
 
+/** De HTML van de sectie met deze kop. */
+function markup(html: string, kopId: string): string {
+  return (
+    html.match(
+      new RegExp(
+        `<section\\b[^>]*aria-labelledby="${kopId}"[\\s\\S]*?</section>`,
+      ),
+    )?.[0] ?? ""
+  );
+}
+
 function jsonLd(markup: string): Array<Record<string, unknown>> {
   return [
     ...markup.matchAll(
@@ -141,13 +152,21 @@ describe("openingsvlak", () => {
 describe("secties", () => {
   it("heeft de h2's in de afgesproken volgorde, zonder projecten", async () => {
     expect(koppen(await home(), 2)).toEqual([
-      "Onze diensten: van bedrijfsbus tot gevel",
-      "Voor wagenparken en complete panden",
-      "Waarom ondernemers in Noord-Nederland voor SignUp kiezen",
-      "Zo werkt het: van aanvraag tot montage",
-      "Veelgestelde vragen over belettering",
+      "We beletteren van bedrijfsbus tot gevel",
+      "Regel wagenpark en pand bij één aanspreekpunt",
+      "Waarom je voor SignUp kiest",
+      "Van aanvraag tot montage in vier stappen",
+      "Veelgestelde vragen",
       "Vrijblijvende offerte op maat",
     ]);
+  });
+
+  it("houdt de koppen kort, zonder 'onze' en zonder dubbele punt", () => {
+    for (const kop of Object.values(homeSecties)) {
+      expect(kop.length, kop).toBeLessThanOrEqual(45);
+      expect(kop, kop).not.toMatch(/\bonze\b/i);
+      expect(kop, kop).not.toContain(":");
+    }
   });
 
   it("zet de projecten tussen wagenparken en waarom, alleen met uitgelichte projecten", async () => {
@@ -156,17 +175,16 @@ describe("secties", () => {
     expect(h2.slice(0, 4)).toEqual([
       homeSecties.diensten,
       homeSecties.wagenpark,
-      "Recent werk in Groningen en omgeving",
+      "Recent werk",
       homeSecties.waarom,
     ]);
     cms.projecten = [{ ...project("vloot"), uitgelicht: false }];
     expect(koppen(await home(), 2)).not.toContain(homeSecties.projecten);
   });
 
-  it("wisselt witte en lichte vlakken af, met de logo-bol na de hero", async () => {
+  it("wisselt witte en lichte vlakken af, zonder apart vlak voor de logo-bol", async () => {
     expect(tonen(await home())).toEqual([
       "home-kop:bg-wit",
-      "neon-payoff:op-donker",
       "diensten-kop:bg-vlak",
       "wagenpark-kop:bg-wit",
       "waarom-kop:bg-vlak",
@@ -177,7 +195,6 @@ describe("secties", () => {
     cms.projecten = [project("vloot")];
     expect(tonen(await home())).toEqual([
       "home-kop:bg-wit",
-      "neon-payoff:op-donker",
       "diensten-kop:bg-vlak",
       "wagenpark-kop:bg-wit",
       "projecten-kop:bg-vlak",
@@ -255,7 +272,7 @@ describe("zo werkt het", () => {
       "Productie en montage",
     ]);
     expect(tekst(lijst)).toContain(
-      "Reactie binnen 24 uur op werkdagen. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.",
+      "We reageren persoonlijk op je aanvraag. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.",
     );
     for (const stap of stappen) expect(tekst(lijst)).toContain(stap.tekst);
   });
@@ -291,6 +308,15 @@ describe("veelgestelde vragen", () => {
       expect(tekst(markup)).toContain(item.vraag);
       expect(tekst(markup)).toContain(item.antwoord);
     }
+  });
+
+  it("noemt de reactiebelofte en de vakman alleen in de hero en de eindbanner", async () => {
+    const zichtbaar = tekst(await home());
+    const aantal = (zin: string) => zichtbaar.split(zin).length - 1;
+    expect(aantal(site.reactiebelofte)).toBe(2);
+    expect(aantal("met de vakman")).toBe(2);
+    const cta = markup(await home(), "cta-kop");
+    expect(tekst(cta)).toContain(site.reactiebelofte);
   });
 
   it("noemt geen prijzen", async () => {

@@ -14,11 +14,6 @@ function opsomming(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} en ${items[items.length - 1]}`;
 }
 
-/** De eerste letter als kleine letter, voor midden in een zin. */
-function metKleineLetter(tekst: string): string {
-  return tekst.charAt(0).toLowerCase() + tekst.slice(1);
-}
-
 /** "Groningen, Friesland en Drenthe" */
 const provincies = opsomming(werkgebied);
 
@@ -45,14 +40,17 @@ export const vertrouwenspunten: readonly string[] = [
   ...(werkplaatsAdres ? [`Eigen werkplaats${werkplaatsAdres}`] : []),
 ];
 
-/** De koppen (`<h2>`) van de secties, in volgorde op de pagina. */
+/**
+ * De koppen (`<h2>`) van de secties, in volgorde op de pagina. Kort en actief,
+ * met je/jij (docs/merk.md); de zoekterm staat in de h1 en de metadata.
+ */
 export const homeSecties = {
-  diensten: "Onze diensten: van bedrijfsbus tot gevel",
-  wagenpark: "Voor wagenparken en complete panden",
-  projecten: "Recent werk in Groningen en omgeving",
-  waarom: "Waarom ondernemers in Noord-Nederland voor SignUp kiezen",
-  werkwijze: "Zo werkt het: van aanvraag tot montage",
-  vragen: "Veelgestelde vragen over belettering",
+  diensten: "We beletteren van bedrijfsbus tot gevel",
+  wagenpark: "Regel wagenpark en pand bij één aanspreekpunt",
+  projecten: "Recent werk",
+  waarom: "Waarom je voor SignUp kiest",
+  werkwijze: "Van aanvraag tot montage in vier stappen",
+  vragen: "Veelgestelde vragen",
 } as const;
 
 export const wagenparkTekst =
@@ -87,7 +85,8 @@ export const stappen: ReadonlyArray<{ titel: string; tekst: string }> = [
   },
   {
     titel: "Reactie en advies",
-    tekst: `${site.reactiebelofte}. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.`,
+    tekst:
+      "We reageren persoonlijk op je aanvraag. Waar nodig volgt een meet- of adviesafspraak op locatie of in de werkplaats.",
   },
   {
     titel: "Offerte op maat",
@@ -104,7 +103,7 @@ export const stappen: ReadonlyArray<{ titel: string; tekst: string }> = [
 export const homeVragen: ReadonlyArray<{ vraag: string; antwoord: string }> = [
   {
     vraag: "Wat kost belettering van een bedrijfsbus?",
-    antwoord: `Dat hangt af van het voertuig, hoeveel je laat beletteren of wrappen, of er al een ontwerp is en hoeveel voertuigen het zijn. Elke klus is maatwerk: je krijgt vooraf een vrijblijvende offerte, met een ${metKleineLetter(site.reactiebelofte)}.`,
+    antwoord: `Dat hangt af van het voertuig, hoeveel je laat beletteren of wrappen, of er al een ontwerp is en hoeveel voertuigen het zijn. Elke klus is maatwerk: je krijgt vooraf een vrijblijvende offerte.`,
   },
   {
     vraag: "Hoe lang gaat autobelettering mee?",
