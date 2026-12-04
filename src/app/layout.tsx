@@ -8,7 +8,7 @@ import { SiteHeader } from "@/components/site-header";
 import { SnelleActies } from "@/components/snelle-acties";
 import { basisOpenGraph, paginas } from "@/content/paginas";
 import { site, vestiging } from "@/content/site";
-import { env } from "@/env";
+import { env, isProductie } from "@/env";
 import { organisatieJsonLd, websiteJsonLd } from "@/lib/seo/json-ld";
 
 import "./globals.css";
@@ -36,6 +36,8 @@ export const metadata: Metadata = {
   },
   description: paginas.home.omschrijving,
   openGraph: basisOpenGraph,
+  // Previews en testservers niet in Google; de productiesite wel.
+  robots: isProductie(env) ? undefined : { index: false, follow: false },
 };
 
 export default function RootLayout({

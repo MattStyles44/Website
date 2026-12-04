@@ -10,6 +10,9 @@ export const envSchema = z.object({
     .default("development"),
   APP_NAME: z.string().trim().min(1).default("SignUp Reclame"),
   APP_URL: z.url().default("http://localhost:3000"),
+  // Zet Vercel zelf ("1"). Vercel is alleen voor previews: een build daar is
+  // nooit de productiesite, ook niet met de productie-URL als APP_URL.
+  VERCEL: z.string().optional(),
   // Sanity (fase 4). Zonder project-ID toont de site de vaste teksten uit de code.
   SANITY_PROJECT_ID: z
     .string()
@@ -51,6 +54,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     NODE_ENV: source.NODE_ENV,
     APP_NAME: emptyToUndefined(source.APP_NAME),
     APP_URL: emptyToUndefined(source.APP_URL),
+    VERCEL: emptyToUndefined(source.VERCEL),
     SANITY_PROJECT_ID: emptyToUndefined(source.SANITY_PROJECT_ID),
     SANITY_DATASET: emptyToUndefined(source.SANITY_DATASET),
     SANITY_WEBHOOK_SECRET: emptyToUndefined(source.SANITY_WEBHOOK_SECRET),
@@ -80,5 +84,108 @@ function isAfzender(waarde: string): boolean {
   return z.email().safeParse(adres).success;
 }
 
+/** De enige URL waarop de site als productie geldt (canonical, sitemap, indexering). */
+export const PRODUCTIE_URL = "https://www.sign-up.nl";
+
+/**
+ * Of dit de echte productiesite is: een productiebuild met `APP_URL` op het
+ * eigen domein, op de eigen server. Previews (ook alles op Vercel, waar
+ * APP_URL voor de canonical naar www kan wijzen), testservers en ontwikkeling
+ * vallen hierbuiten.
+ */
+export function isProductie(
+  instellingen: Pick<Env, "NODE_ENV" | "APP_URL"> &
+    Partial<Pick<Env, "VERCEL">>,
+): boolean {
+  return (
+    instellingen.NODE_ENV === "production" &&
+    instellingen.VERCEL === undefined &&
+    new URL(instellingen.APP_URL).origin === PRODUCTIE_URL
+  );
+}
+
+/** De variabelen die op de productiesite niet mogen ontbreken. */
+export function ontbrekendVoorProductie(instellingen: Env): string[] {
+  const verplicht = {
+    RESEND_API_KEY: instellingen.RESEND_API_KEY,
+    MAIL_FROM: instellingen.MAIL_FROM,
+  };
+  return Object.entries(verplicht)
+    .filter(([, waarde]) => waarde === undefined)
+    .map(([naam]) => naam);
+}
+
+/**
+ * Wat er op de productiesite ontbreekt, als melding; `undefined` als alles er
+ * is of als dit niet de productiesite is.
+ */
+export function productieProbleem(instellingen: Env): string | undefined {
+  if (!isProductie(instellingen)) return undefined;
+  const ontbrekend = ontbrekendVoorProductie(instellingen);
+  return ontbrekend.length === 0
+    ? undefined
+    : `Productie (${PRODUCTIE_URL}): deze variabelen ontbreken: ${ontbrekend.join(", ")}.`;
+}
+
+/**
+ * Controle tijdens `next build` (next.config.ts): een productiebuild zonder
+ * de verplichte variabelen mislukt. Zo komt hij nooit online en blijft de
+ * vorige versie draaien. Bij het starten zelf stopt de server niet: dan zou
+ * de hele site offline gaan, terwijl alleen het formulier geraakt wordt
+ * (dat verwijst dan naar WhatsApp en telefoon). Zie `src/instrumentation.ts`.
+ *
+ * Canonical, sitemap, robots en noindex worden bij de build vastgelegd:
+ * bouw dus per omgeving, met de `APP_URL` van die omgeving.
+ */
+export function controleerBuild(instellingen: Env, fase: string): void {
+  if (fase !== "phase-production-build") return;
+  const probleem = productieProbleem(instellingen);
+  if (probleem !== undefined) {
+    throw new Error(`Build geweigerd. ${probleem}`);
+  }
+}
+
+/**
+ * Een afwijking tussen de APP_URL van de build en die bij het starten, als
+ * melding. Canonical, sitemap, robots en noindex liggen vast bij de build;
+ * een andere APP_URL bij het starten verandert daar niets aan.
+ */
+export function appUrlAfwijking(
+  bijBuild: string,
+  bijStart: string | undefined,
+): string | undefined {
+  if (bijStart === undefined || bijStart.trim() === "") return undefined;
+  let start: string;
+  try {
+    start = new URL(bijStart).origin;
+  } catch {
+    return `APP_URL bij het starten (${bijStart}) is geen geldige URL; de site gebruikt ${bijBuild} van de build.`;
+  }
+  return start === new URL(bijBuild).origin
+    ? undefined
+    : `APP_URL bij het starten (${start}) wijkt af van de build (${new URL(bijBuild).origin}). Canonical, sitemap en indexering volgen de build: bouw opnieuw met de juiste APP_URL.`;
+}
+
+/**
+ * APP_URL zoals bij de build vastgelegd: next.config.ts zet hem in `env`, en
+ * Next.js vult `process.env.APP_URL` bij de build in de code in. Zo gebruikt
+ * de hele site één waarde, ook als APP_URL bij het starten anders is.
+ * (In next.config.ts zelf en in tests is dit gewoon de huidige waarde.)
+ */
+const appUrlVanBuild = process.env.APP_URL;
+
+/**
+ * Een variabele zoals die bij het starten is. Via een variabele sleutel, want
+ * `process.env.APP_URL` vult de bundler bij de build in.
+ */
+function bijStart(naam: string): string | undefined {
+  return process.env[naam];
+}
+
+/** APP_URL bij het starten, om afwijkingen van de build te melden. */
+export function appUrlBijStart(): string | undefined {
+  return bijStart("APP_URL");
+}
+
 /** Validated environment, parsed once at startup. */
-export const env: Env = parseEnv(process.env);
+export const env: Env = parseEnv({ ...process.env, APP_URL: appUrlVanBuild });

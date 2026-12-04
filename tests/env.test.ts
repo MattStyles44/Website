@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { env, parseEnv } from "@/env";
+import {
+  appUrlAfwijking,
+  controleerBuild,
+  env,
+  isProductie,
+  ontbrekendVoorProductie,
+  parseEnv,
+  productieProbleem,
+} from "@/env";
 
 describe("parseEnv", () => {
   it("applies defaults when variables are missing", () => {
@@ -67,5 +75,117 @@ describe("parseEnv", () => {
   it("exports a validated env object", () => {
     expect(env.NODE_ENV).toBe("test");
     expect(typeof env.APP_NAME).toBe("string");
+  });
+});
+
+describe("productie herkennen", () => {
+  const productie = parseEnv({
+    NODE_ENV: "production",
+    APP_URL: "https://www.sign-up.nl",
+  });
+
+  it("alleen een productiebuild op het eigen domein is productie", () => {
+    expect(isProductie(productie)).toBe(true);
+    expect(
+      isProductie({ ...productie, APP_URL: "https://www.sign-up.nl/" }),
+    ).toBe(true);
+    expect(
+      isProductie({
+        ...productie,
+        APP_URL: "https://signup-reclame.vercel.app",
+      }),
+    ).toBe(false);
+    expect(
+      isProductie({ ...productie, APP_URL: "http://www.sign-up.nl" }),
+    ).toBe(false);
+    expect(isProductie({ ...productie, NODE_ENV: "development" })).toBe(false);
+    // Vercel is alleen voor previews, ook met de productie-URL als APP_URL.
+    expect(isProductie({ ...productie, VERCEL: "1" })).toBe(false);
+  });
+
+  it("noemt de ontbrekende mailvariabelen", () => {
+    expect(ontbrekendVoorProductie(productie)).toEqual([
+      "RESEND_API_KEY",
+      "MAIL_FROM",
+    ]);
+    expect(
+      ontbrekendVoorProductie({
+        ...productie,
+        RESEND_API_KEY: "re_abc",
+        MAIL_FROM: "offerte@sign-up.nl",
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("controle op de productiesite", () => {
+  const productie = parseEnv({
+    NODE_ENV: "production",
+    APP_URL: "https://www.sign-up.nl",
+  });
+  const compleet = {
+    ...productie,
+    RESEND_API_KEY: "re_abc",
+    MAIL_FROM: "a@sign-up.nl",
+  };
+
+  it("weigert een productiebuild zonder mailinstellingen", () => {
+    expect(() => controleerBuild(productie, "phase-production-build")).toThrow(
+      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM/,
+    );
+  });
+
+  it("laat een complete productiebuild door", () => {
+    expect(() =>
+      controleerBuild(compleet, "phase-production-build"),
+    ).not.toThrow();
+  });
+
+  it("weigert geen build op Vercel (previews), ook met de productie-URL", () => {
+    expect(() =>
+      controleerBuild({ ...productie, VERCEL: "1" }, "phase-production-build"),
+    ).not.toThrow();
+  });
+
+  it("controleert niet bij starten of ontwikkelen, en niet voor previews", () => {
+    expect(() =>
+      controleerBuild(productie, "phase-production-server"),
+    ).not.toThrow();
+    expect(() =>
+      controleerBuild(productie, "phase-development-server"),
+    ).not.toThrow();
+    expect(() =>
+      controleerBuild(
+        { ...productie, APP_URL: "https://signup-reclame.vercel.app" },
+        "phase-production-build",
+      ),
+    ).not.toThrow();
+  });
+
+  it("noemt het probleem alleen voor de productiesite", () => {
+    expect(productieProbleem(productie)).toMatch(/RESEND_API_KEY/);
+    expect(productieProbleem(compleet)).toBeUndefined();
+    expect(productieProbleem(parseEnv({}))).toBeUndefined();
+  });
+});
+
+describe("appUrlAfwijking", () => {
+  it("meldt niets als APP_URL bij het starten ontbreekt of gelijk is", () => {
+    expect(
+      appUrlAfwijking("https://www.sign-up.nl", undefined),
+    ).toBeUndefined();
+    expect(appUrlAfwijking("https://www.sign-up.nl", " ")).toBeUndefined();
+    expect(
+      appUrlAfwijking("https://www.sign-up.nl", "https://www.sign-up.nl/"),
+    ).toBeUndefined();
+  });
+
+  it("meldt een andere of ongeldige APP_URL bij het starten", () => {
+    expect(
+      appUrlAfwijking("http://localhost:3000", "https://www.sign-up.nl"),
+    ).toMatch(/wijkt af van de build \(http:\/\/localhost:3000\)/);
+    expect(appUrlAfwijking("https://www.sign-up.nl", "geen url")).toMatch(
+      /geen geldige URL/,
+    );
   });
 });

@@ -8,7 +8,7 @@ import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
 import { maxTotaleGrootte } from "@/lib/offerte/uploads";
 import { verwerkAanvraag } from "@/lib/offerte/verwerk";
 
-import nextConfig from "../next.config";
+import { nextConfig } from "../next.config";
 
 const NU = new Date("2026-05-04T12:00:00Z");
 

@@ -1,10 +1,8 @@
 import type { MetadataRoute } from "next";
 
 import { env } from "@/env";
+import { maakRobots } from "@/lib/seo/robots";
 
 export default function robots(): MetadataRoute.Robots {
-  return {
-    rules: { userAgent: "*", allow: "/", disallow: "/api/" },
-    sitemap: new URL("/sitemap.xml", env.APP_URL).toString(),
-  };
+  return maakRobots(env);
 }
