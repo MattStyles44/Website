@@ -157,7 +157,7 @@ describe("verwerkAanvraag", () => {
     );
   });
 
-  it("geeft ook 'fout' als alleen de bevestiging mislukt", async () => {
+  it("meldt ontvangen, zonder fout, als alleen de bevestiging mislukt", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const verstuurd: Mail[] = [];
     const transport: MailTransport = {
@@ -170,8 +170,10 @@ describe("verwerkAanvraag", () => {
       { velden, bestanden: [], ip: "1" },
       { ...opzet(), transport },
     );
-    expect(resultaat.status).toBe("fout");
-    expect(resultaat.bericht).toMatch(/WhatsApp|bel/);
+    expect(resultaat.status).toBe("ok-zonder-bevestiging");
+    expect(resultaat.bericht).toMatch(/ontvangen/);
+    expect(resultaat.bericht).toMatch(/niet opnieuw te versturen/);
+    expect(resultaat.bericht).toContain(site.reactiebelofte);
     expect(verstuurd).toHaveLength(1);
   });
 

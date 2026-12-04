@@ -29,6 +29,8 @@ import {
 
 export type VerwerkResultaat =
   | { status: "ok"; bericht: string }
+  // Aanvraag bewaard en bij SignUp gemaild, alleen de bevestiging aan de klant mislukte.
+  | { status: "ok-zonder-bevestiging"; bericht: string }
   | { status: "ongeldig"; bericht: string; fouten: Fouten }
   | { status: "te-vaak"; bericht: string }
   | { status: "fout"; bericht: string };
@@ -39,7 +41,7 @@ const berichten = {
     "Niet alle velden zijn goed ingevuld. Controleer de velden met een melding en verstuur je aanvraag opnieuw.",
   teVaak: `Je hebt in korte tijd al een paar aanvragen verstuurd. Probeer het later opnieuw, of stuur een WhatsApp of bel ${site.telefoon.weergave}.`,
   nietVerstuurd: `Het versturen van je aanvraag is niet gelukt. Stuur je aanvraag via WhatsApp of bel ${site.telefoon.weergave}.`,
-  geenBevestiging: `We hebben je aanvraag ontvangen, maar konden je geen bevestiging mailen. Twijfel je? Stuur een WhatsApp of bel ${site.telefoon.weergave}.`,
+  geenBevestiging: `Bedankt, we hebben je aanvraag ontvangen. Alleen de bevestiging per e-mail lukte niet: controleer of je e-mailadres klopt. Je hoeft de aanvraag niet opnieuw te versturen. ${site.reactiebelofte}.`,
 } as const;
 
 /** Wachttijden tussen de pogingen om een mail te versturen (3 pogingen). */
@@ -171,7 +173,10 @@ export async function verwerkAanvraag(
       `Offerteaanvraag ${id}: bevestigingsmail niet verstuurd.`,
       fout,
     );
-    return { status: "fout", bericht: berichten.geenBevestiging };
+    return {
+      status: "ok-zonder-bevestiging",
+      bericht: berichten.geenBevestiging,
+    };
   }
 
   return { status: "ok", bericht: berichten.ok };
