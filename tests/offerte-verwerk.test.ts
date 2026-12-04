@@ -200,7 +200,7 @@ describe("verwerkAanvraag", () => {
     expect(deps.transport.verstuurd).toEqual([]);
   });
 
-  it("verwijst naar WhatsApp of telefoon als de interne mail mislukt", async () => {
+  it("meldt 'ontvangen en bewaard' als alleen de interne mail mislukt", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const transport: MailTransport = {
       verstuur: vi.fn().mockRejectedValue(new Error("verbinding weg")),
@@ -209,9 +209,10 @@ describe("verwerkAanvraag", () => {
       { velden, bestanden: [], ip: "1" },
       { ...opzet(), transport },
     );
-    expect(resultaat.status).toBe("fout");
-    expect(resultaat.bericht).toMatch(/WhatsApp/);
-    expect(resultaat.bericht).toContain(site.telefoon.weergave);
+    // Bewaard en gemarkeerd voor het alarm: de klant hoeft niets opnieuw te doen.
+    expect(resultaat.status).toBe("ok-zonder-bevestiging");
+    expect(resultaat.bericht).toMatch(/bewaard/);
+    expect(resultaat.bericht).toMatch(/niet opnieuw te versturen/);
     // Eerste poging plus een nieuwe poging na elke wachttijd.
     expect(transport.verstuur).toHaveBeenCalledTimes(
       mailWachttijden.length + 1,
@@ -242,6 +243,7 @@ describe("verwerkAanvraag", () => {
     const deps = opzet();
     const volgorde: string[] = [];
     const opslag: AanvraagOpslag = {
+      ...deps.opslag,
       async bewaar(aanvraag) {
         volgorde.push("bewaar");
         return deps.opslag.bewaar(aanvraag);
@@ -291,6 +293,7 @@ describe("verwerkAanvraag", () => {
       {
         ...deps,
         opslag: {
+          ...deps.opslag,
           bewaar: async () => {
             throw new Error("schijf vol");
           },
@@ -311,6 +314,7 @@ describe("verwerkAanvraag", () => {
       {
         ...deps,
         opslag: {
+          ...deps.opslag,
           bewaar: async () => {
             throw new Error("schijf vol");
           },
@@ -346,11 +350,15 @@ describe("verwerkAanvraag", () => {
         },
       },
     );
-    expect(resultaat.status).toBe("fout");
+    expect(resultaat.status).toBe("ok-zonder-bevestiging");
     expect(deps.opslag.bewaard).toHaveLength(1);
     expect(String(fout.mock.calls[0]?.[0])).toContain(
       "geheugen:2026-06-01-aanvraag-0001",
     );
+    // Gemarkeerd, zodat /api/health het meldt.
+    expect(deps.opslag.mailMislukt).toEqual([
+      "geheugen:2026-06-01-aanvraag-0001",
+    ]);
   });
 
   it("slaagt als de mail bij een nieuwe poging lukt", async () => {

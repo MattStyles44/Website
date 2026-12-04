@@ -48,6 +48,7 @@ const berichten = {
     "Niet alle velden zijn goed ingevuld. Controleer de velden met een melding en verstuur je aanvraag opnieuw.",
   teVaak: `Je hebt in korte tijd al een paar aanvragen verstuurd. Probeer het later opnieuw, of stuur een WhatsApp of bel ${site.telefoon.weergave}.`,
   nietVerstuurd: `Het versturen van je aanvraag is niet gelukt. Stuur je aanvraag via WhatsApp of bel ${site.telefoon.weergave}.`,
+  bewaardZonderMail: `Bedankt, we hebben je aanvraag ontvangen en bewaard. Door een storing kregen we hem niet per e-mail binnen; we nemen zo snel mogelijk contact met je op. Je hoeft de aanvraag niet opnieuw te versturen.`,
   geenBevestiging: `Bedankt, we hebben je aanvraag ontvangen. Alleen de bevestiging per e-mail lukte niet: controleer of je e-mailadres klopt. Je hoeft de aanvraag niet opnieuw te versturen. ${site.reactiebelofte}.`,
 } as const;
 
@@ -196,6 +197,13 @@ export async function verwerkAanvraag(
     );
   }
 
+  // Oude aanvragen weg (bewaartermijn). Mislukt dat, dan gaat de aanvraag gewoon door.
+  try {
+    await deps.opslag.ruimOp(deps.nu);
+  } catch (fout) {
+    console.error("Offerteaanvragen: oude aanvragen niet opgeruimd.", fout);
+  }
+
   // 5. Dan de aanvraag naar SignUp, daarna de bevestiging naar de klant.
   //    Elke mail heeft een vaste sleutel, zodat een nieuwe poging nooit dubbel aankomt.
   try {
@@ -218,7 +226,21 @@ export async function verwerkAanvraag(
         : `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
       fout,
     );
-    return { status: "fout", bericht: berichten.nietVerstuurd };
+    if (plek === undefined) {
+      return { status: "fout", bericht: berichten.nietVerstuurd };
+    }
+    // Bewaard, maar niet gemaild: zichtbaar maken voor /api/health/aanvragen,
+    // zodat de monitoring alarm slaat. De klant hoeft niets opnieuw te doen.
+    await deps.opslag.markeerMailMislukt(plek).catch((markeerFout: unknown) => {
+      console.error(
+        `Offerteaanvraag ${id}: markering niet gezet.`,
+        markeerFout,
+      );
+    });
+    return {
+      status: "ok-zonder-bevestiging",
+      bericht: berichten.bewaardZonderMail,
+    };
   }
   try {
     await verstuurMetHerhaling(

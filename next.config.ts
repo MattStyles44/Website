@@ -3,12 +3,11 @@ import type { NextConfig } from "next";
 import { nextRedirects } from "./src/content/redirects";
 // Validate environment variables at startup (dev, build and start).
 import { controleerBuild, env } from "./src/env";
+import { beveiligingsHeaders } from "./src/lib/beveiliging";
 
-const securityHeaders = [
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "X-Frame-Options", value: "DENY" },
-];
+const securityHeaders = beveiligingsHeaders({
+  ontwikkeling: env.NODE_ENV === "development",
+});
 
 export const nextConfig: NextConfig = {
   // De APP_URL van de build, in de code ingevuld (src/env.ts). Canonical,

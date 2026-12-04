@@ -7,6 +7,10 @@
  */
 import { z } from "zod";
 
+// Zod test anders met Function("") of eval mag; de CSP verbiedt dat en de
+// browser meldt een schending. Zonder JIT is de validatie hier snel genoeg.
+z.config({ jitless: true });
+
 import {
   getCategorie,
   getDienst,

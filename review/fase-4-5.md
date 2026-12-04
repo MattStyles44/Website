@@ -2,7 +2,7 @@
 
 ## Samenvatting
 
-Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke tekst en de webhook `/api/revalidate`) en fase 5 (JSON-LD, metadata en Open Graph, gegenereerde deelafbeeldingen) nagekeken aan de hand van de checklist C1 tot en met C13. Dat leverde zeven bevindingen op. Vier zijn opgelost, elk met een regressietest in `tests/review-*.test.ts`: onveilige links in rijke tekst, vaste pagina's zonder deelafbeelding, deelafbeeldingen voor webadressen die niet bestaan, en het depubliceren van vaste documenten via een release in de Studio. Drie bevindingen zitten in beschermde bestanden of vragen een keuze van de eigenaar en staan hieronder als advies. Na de wijzigingen slagen `lint`, `typecheck`, `format:check`, `test`, `build`, de acceptatietests en in `studio/` `typecheck` en `sanity schema validate`.
+Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke tekst en de webhook `/api/revalidate`) en fase 5 (JSON-LD, metadata en Open Graph, gegenereerde deelafbeeldingen) nagekeken aan de hand van de checklist C1 tot en met C13. Dat leverde zeven bevindingen op. Vier zijn opgelost, elk met een regressietest: onveilige links in rijke tekst, vaste pagina's zonder deelafbeelding, deelafbeeldingen voor webadressen die niet bestaan, en het depubliceren van vaste documenten via een release in de Studio. Drie bevindingen zitten in beschermde bestanden of vragen een keuze van de eigenaar en staan hieronder als advies. Na de wijzigingen slagen `lint`, `typecheck`, `format:check`, `test`, `build`, de acceptatietests en in `studio/` `typecheck` en `sanity schema validate`.
 
 ## Bevindingen
 
@@ -13,7 +13,7 @@ Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke te
 - **Probleem:** Elke tekenreeks als `href` werd een link. Alles wat met `/` begon werd een interne `Link`, dus `//voorbeeld.nl` en `/\voorbeeld.nl` gingen naar een ander domein, zonder `rel`. Alle andere waarden werden een `<a>`, ook `javascript:`, `data:`, `vbscript:`, `ftp:` en een lege `href`. React blokkeert alleen `javascript:`, en de validatie in de Studio geldt niet voor documenten die via de API of een import binnenkomen.
 - **Oplossing:** De nieuwe functie `linkDoel` laat de URL-parser beslissen. Een pad wordt alleen een interne link als het na het parsen op hetzelfde domein blijft. Een extern adres wordt alleen een link met `http:`, `https:`, `mailto:` of `tel:`, en houdt `rel="noopener noreferrer"`. Al het andere wordt gewone tekst, ook adressen met tabs of spaties ertussen. Spaties rond een adres worden weggehaald.
 - **Status:** opgelost
-- **Test:** `tests/review-links.test.ts`
+- **Test:** `tests/rijke-tekst-links.test.ts`
 
 ### R2: Vaste pagina's hebben geen deelafbeelding
 
@@ -22,7 +22,7 @@ Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke te
 - **Probleem:** Next.js voegt metadata van verschillende segmenten alleen op het bovenste niveau samen. `paginaMetadata` geeft elke vaste pagina een eigen `openGraph`, en daarmee verdwijnt de afbeelding die `app/opengraph-image.tsx` op het niveau van de layout zet. In de build van de basis hadden `/diensten`, `/projecten`, `/over-ons`, `/contact`, `/offerte` en `/privacy` geen `og:image` en kregen ze `twitter:card` `summary`. Een gedeelde link naar die pagina's toonde dus geen afbeelding. Alleen de homepage en de categorie- en dienstpagina's (met een eigen `opengraph-image` in hun map) hadden er een.
 - **Oplossing:** De vaste pagina's, behalve de homepage, verwijzen nu zelf naar de algemene deelafbeelding `/opengraph-image`, met formaat, type en alt. Die gegevens staan op één plek, in het nieuwe `src/lib/seo/standaard-deelafbeelding.ts`, dat geen `next/og` laadt. De homepage, categorieën en diensten blijven de afbeelding uit hun eigen map gebruiken. Na de build hebben alle zes pagina's `og:image` en `summary_large_image`.
 - **Status:** opgelost
-- **Test:** `tests/review-og-afbeelding.test.ts`
+- **Test:** `tests/deelafbeelding-vaste-paginas.test.ts`
 
 ### R3: Deelafbeelding voor webadressen die niet bestaan
 
@@ -31,7 +31,7 @@ Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke te
 - **Probleem:** Voor een onbekende categorie of dienst gaf de afbeeldingsroute status 200 met de slogan als titel, bijvoorbeeld bij `/diensten/bestaat-niet/opengraph-image` en `/diensten/interieur/autobelettering/opengraph-image`. Met Cache Components is `dynamicParams = false` niet beschikbaar. Elk willekeurig webadres liet de server dus een nieuwe afbeelding tekenen en bewaren, terwijl de bijbehorende pagina een 404 is.
 - **Oplossing:** Beide routes roepen nu `notFound()` aan als de categorie of de combinatie van categorie en dienst niet bestaat, net als de pagina's. Met `next start` gecontroleerd: onbekende adressen geven 404, de 30 bestaande afbeeldingen worden nog steeds vooraf gebouwd en geven 200.
 - **Status:** opgelost
-- **Test:** `tests/review-og-onbekend.test.ts`
+- **Test:** `tests/deelafbeelding-onbekend.test.ts`
 
 ### R4: Studio laat vaste documenten depubliceren via een release
 
@@ -40,7 +40,7 @@ Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke te
 - **Probleem:** Het filter op documentacties verwijderde alleen `delete`, `duplicate` en `unpublish`. In Sanity 6 biedt de releases-plugin bij een versie in een release ook `unpublishVersion` aan, en die depubliceert het document zodra de release wordt gepubliceerd. Op een abonnement met Content Releases kon een redacteur zo een categorie of dienst toch laten verdwijnen, en dan toont de site weer de vaste tekst uit de code.
 - **Oplossing:** Het filter staat nu in `studio/schemaTypes/vast.ts`, als `toegestaneActies`, samen met `vasteTypes`, zonder afhankelijkheid van het `sanity`-pakket zodat het in de tests van de site te controleren is. `unpublishVersion` is aan de verboden acties toegevoegd. De Studio-configuratie roept deze functie aan; projecten houden al hun acties. In de basis bestond die module nog niet, dus de test faalt daar al bij het importeren.
 - **Status:** opgelost
-- **Test:** `tests/review-studio-acties.test.ts`
+- **Test:** `tests/studio-acties.test.ts`
 
 ### R5: Adres in de gestructureerde gegevens staat nergens op de site
 
@@ -80,4 +80,4 @@ Ik heb de code van fase 4 (Sanity Studio, de datalaag in `src/lib/cms`, rijke te
 - **C10** Studio, GROQ en zod komen overeen in veldnamen en types (`intro`, `tekst`, `voordelen`, `werkwijze{titel, tekst}`, `vragen{vraag, antwoord}`, `garantie`, `slug.current`, `diensten[]->{categorie, slug}`). De limieten staan alleen in de Studio, wat volstaat. Het seed-script gebruikt ID's `categorie-<slug>` en `dienst-<categorie>-<slug>` die passen bij `structure.ts`, unieke `_key`'s, de `_type`'s `stap` en `vraag` uit het schema, en `--missing` laat bestaande documenten ongemoeid. Bevindingen R6 en R7 (advies).
 - **C11** Studio-configuratie: sjablonen en `newDocumentOptions` voor categorie en dienst zijn verwijderd, dus aanmaken kan niet, en verwijderen, dupliceren en depubliceren zijn uitgezet. Depubliceren via een release kon nog: bevinding R4 (opgelost). Het menu filtert diensten per categorie met `categorie == $categorie`, op basis van de ID-conventie uit de seed. Geen verdere bevinding.
 - **C12** HTML en toegankelijkheid: één `h1` per pagina, secties met `h2` en `aria-labelledby`, een `ol` voor de werkwijze, een `dl` met `div`-groepen voor de vragen (geldige HTML), lijsten voor diensten en projecten, en het kruimelpad als `nav` met `ol` en `aria-current`. Rijke tekst levert alleen `p`, `h2`, `h3` en lijsten. Geen bevinding.
-- **C13** Testgaten: er waren geen tests voor de links in rijke tekst, voor `og:image` in de metadata, voor de afbeeldingsroutes en voor de Studio-acties. Die zijn nu gedekt door de vier `tests/review-*.test.ts`. Nog niet getest zijn de cache-instellingen in `src/lib/cms/index.ts` en de clientinstellingen in `src/lib/cms/client.ts`; die tests zijn de moeite waard bij de volgende wijziging daar.
+- **C13** Testgaten: er waren geen tests voor de links in rijke tekst, voor `og:image` in de metadata, voor de afbeeldingsroutes en voor de Studio-acties. Die zijn nu gedekt door deze vier tests. Nog niet getest zijn de cache-instellingen in `src/lib/cms/index.ts` en de clientinstellingen in `src/lib/cms/client.ts`; die tests zijn de moeite waard bij de volgende wijziging daar.
