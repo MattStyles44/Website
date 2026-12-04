@@ -118,10 +118,18 @@ describe("velden per categorie", () => {
 
   it("markeert alleen verplichte velden als verplicht", () => {
     const markup = formulier({ categorie: "raamfolie" });
-    for (const naam of ["categorie", "breedteCm", "aantalRamen", "zijde"]) {
+    for (const naam of ["categorie", "naam", "email", "telefoon", "plaats"]) {
       expect(veld(markup, naam), naam).toMatch(/\srequired=""/);
     }
-    for (const naam of ["dienst", "toelichting", "bestanden", "bedrijfsnaam"]) {
+    for (const naam of [
+      "dienst",
+      "toelichting",
+      "bestanden",
+      "bedrijfsnaam",
+      "breedteCm",
+      "aantalRamen",
+      "zijde",
+    ]) {
       expect(veld(markup, naam), naam).not.toMatch(/\srequired=""/);
     }
     // Het aantal zichtbare markeringen is gelijk aan het aantal verplichte velden.
@@ -205,9 +213,19 @@ describe("na het versturen", () => {
     expect(markup).toMatch(/<div\b[^>]*role="alert"[^>]*tabindex="-1"/);
   });
 
-  it("vraagt na een fout om de bestanden opnieuw te kiezen", () => {
-    const markup = formulier({ resultaat: ongeldig });
-    expect(tekst(markup)).toContain("Kies ze dan opnieuw");
+  it("vraagt na een fout om de bestanden opnieuw te kiezen, als die er waren", () => {
+    const markup = formulier({
+      resultaat: { ...ongeldig, metBestanden: true },
+    });
+    expect(tekst(markup)).toContain("Je bestanden zijn niet meegekomen");
+  });
+
+  it("vraagt niet naar bestanden als er geen waren gekozen", () => {
+    for (const resultaat of [ongeldig, { ...ongeldig, metBestanden: false }]) {
+      expect(tekst(formulier({ resultaat }))).not.toContain(
+        "Je bestanden zijn niet meegekomen",
+      );
+    }
   });
 
   it("geeft het bestandsveld de melding over de bestanden", () => {

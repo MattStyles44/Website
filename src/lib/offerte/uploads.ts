@@ -23,10 +23,12 @@ export const toegestaneExtensies = [
 export const maxBestanden = 10;
 
 /**
- * Samen maximaal 4 MiB. Vercel neemt per verzoek maximaal 4,5 MB aan, en het
- * formulier stuurt de velden mee. Grotere bestanden kunnen per e-mail.
+ * Samen maximaal 20 MiB. De site draait op een eigen server, dus de grens van
+ * 4,5 MB per verzoek van Vercel geldt niet meer. 20 MiB past ruim in een mail
+ * van Resend (maximaal 40 MB, bijlagen tellen na base64 ongeveer 4/3 mee).
+ * Grote foto's verkleint het formulier eerst (src/components/offerte/verkleinen.ts).
  */
-export const maxTotaleGrootte = 4 * 1024 * 1024;
+export const maxTotaleGrootte = 20 * 1024 * 1024;
 
 /**
  * Een leeg bestandsveld: de browser stuurt dan een naamloos bestand van 0

@@ -22,7 +22,7 @@ export const ongeldigBericht =
 
 const megabyte = 1024 * 1024;
 
-/** De maximale totale grootte in MB (4). */
+/** De maximale totale grootte in MB (20). */
 export const maxMegabytes = maxTotaleGrootte / megabyte;
 
 /** Het `accept`-attribuut van het bestandsveld: `.eps,.ai,.pdf,…`. */

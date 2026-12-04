@@ -26,6 +26,7 @@ import {
   vroegsteAfspraakDatum,
   zonderLegeBestanden,
 } from "@/components/offerte/controle";
+import { moetVerkleinen, verkleinFotos } from "@/components/offerte/verkleinen";
 import {
   beginKeuze,
   categorieOpties,
@@ -112,6 +113,10 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
   const [bestanden, setBestanden] = useState<BestandKeuze | null>(null);
 
   const meldingRef = useRef<HTMLDivElement>(null);
+  // Bij elke nieuwe keuze van bestanden een hoger nummer, zodat een trage
+  // verkleining van een oudere keuze niets meer overschrijft.
+  const keuzeRef = useRef(0);
+  const [verkleinen, setVerkleinen] = useState(false);
   // Wanneer het formulier in beeld kwam; de server weert verzendingen die
   // sneller komen dan een mens kan invullen.
   const geopendRef = useRef<number | null>(null);
@@ -145,8 +150,12 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     bestanden !== null && bestanden.bij === resultaat
       ? bestanden.melding
       : (fouten.bestanden ?? bestanden?.melding);
+  // Alleen als er echt bestanden meegingen en het veld nu leeg is (zonder
+  // JavaScript laadt de pagina opnieuw en is de keuze weg).
   const bestandenOpnieuw =
-    resultaat?.status === "ongeldig" && (bestanden?.aantal ?? 0) === 0;
+    resultaat?.status === "ongeldig" &&
+    resultaat.metBestanden === true &&
+    (bestanden?.aantal ?? 0) === 0;
 
   const zichtbaar = new Set<string>([
     "categorie",
@@ -183,8 +192,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     }
   }
 
-  function bijBestanden(event: ChangeEvent<HTMLInputElement>) {
-    const lijst = Array.from(event.currentTarget.files ?? []);
+  function toonBestanden(lijst: readonly File[]) {
     setBestanden({
       aantal: lijst.length,
       samenvatting: lijst.length === 0 ? "" : bestandenSamenvatting(lijst),
@@ -193,10 +201,46 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     });
   }
 
+  async function bijBestanden(event: ChangeEvent<HTMLInputElement>) {
+    const veld = event.currentTarget;
+    const lijst = Array.from(veld.files ?? []);
+    const keuze = ++keuzeRef.current;
+    // Elke keuze zet de stand opnieuw, ook als een vorige nog bezig was.
+    const verkleinNodig = lijst.some(moetVerkleinen);
+    setVerkleinen(verkleinNodig);
+    if (!verkleinNodig) {
+      toonBestanden(lijst);
+      return;
+    }
+
+    // Grote foto's verkleinen en in het veld zetten, zodat de melding en het
+    // versturen met de echte grootte werken. Tot dan geen groottecontrole.
+    setBestanden({
+      aantal: lijst.length,
+      samenvatting: "Je foto's worden verkleind, een moment…",
+      bij: resultaat,
+    });
+    const verkleind = await verkleinFotos(lijst);
+    if (keuze !== keuzeRef.current) return; // intussen iets anders gekozen
+    setVerkleinen(false);
+    let definitief: readonly File[] = lijst;
+    if (verkleind.some((bestand, index) => bestand !== lijst[index])) {
+      try {
+        const overdracht = new DataTransfer();
+        for (const bestand of verkleind) overdracht.items.add(bestand);
+        veld.files = overdracht.files;
+        definitief = verkleind;
+      } catch {
+        // Oude browser zonder DataTransfer: dan gaan de originelen mee.
+      }
+    }
+    toonBestanden(definitief);
+  }
+
   function bijVersturen(event: FormEvent<HTMLFormElement>) {
     // Zelf versturen: zo blijft alles wat de bezoeker invulde staan.
     event.preventDefault();
-    if (bezig) return;
+    if (bezig || verkleinen) return;
     const formData = zonderLegeBestanden(new FormData(event.currentTarget));
     const gevonden = controleerFormulier(formData, new Date());
     if (gevonden !== undefined) {
@@ -221,7 +265,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
     bestanden !== null && bestanden.aantal > 0
       ? bestanden.samenvatting
       : bestandenOpnieuw
-        ? "Had je bestanden gekozen? Kies ze dan opnieuw."
+        ? "Je bestanden zijn niet meegekomen. Kies ze opnieuw."
         : "";
 
   return (
@@ -454,7 +498,7 @@ export function OfferteFormulier(props: OfferteFormulierProps): ReactElement {
             </Link>
             .
           </p>
-          <Knop type="submit" grootte="groot" disabled={bezig}>
+          <Knop type="submit" grootte="groot" disabled={bezig || verkleinen}>
             {bezig ? "Bezig met versturen…" : "Aanvraag versturen"}
           </Knop>
           <p aria-live="polite" className="sr-only">
@@ -608,7 +652,8 @@ function FoutOverzicht({
       ) : null}
       {bestandenOpnieuw ? (
         <p>
-          Had je bestanden gekozen? Kies ze dan opnieuw voordat je verstuurt.
+          Je bestanden zijn niet meegekomen. Kies ze opnieuw voordat je
+          verstuurt.
         </p>
       ) : null}
     </div>

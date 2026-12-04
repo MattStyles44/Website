@@ -132,15 +132,15 @@ function getal(regels: GetalRegels) {
     .pipe(nummer);
 }
 
+/** Een maat is nooit verplicht: wie hem niet weet, laat hem leeg en SignUp vraagt hem na. */
 function maat(veld: "breedte" | "hoogte") {
   return getal({
-    leeg: `Vul de ${veld} in centimeters in.`,
     ongeldig: `Vul de ${veld} in als getal in centimeters, bijvoorbeeld 250.`,
     bereik: `De ${veld} moet groter zijn dan 0 en maximaal 100.000 cm.`,
     min: 0,
     minUitgesloten: true,
     max: 100_000,
-  });
+  }).optional();
 }
 
 // ---------------------------------------------------------------------------
@@ -180,20 +180,16 @@ const contactSchema = z.object({
 function voertuigSchema(nu: Date) {
   const maxBouwjaar = nu.getUTCFullYear() + 1;
   return z.object({
-    merk: z
-      .string({ error: "Vul het merk van het voertuig in." })
-      .max(50, "Het merk mag maximaal 50 tekens hebben."),
-    model: z
-      .string({ error: "Vul het model van het voertuig in." })
-      .max(50, "Het model mag maximaal 50 tekens hebben."),
+    // Alles over het voertuig is optioneel: een eerste aanvraag mag kort zijn.
+    merk: optioneleTekst("Het merk", 50),
+    model: optioneleTekst("Het model", 50),
     aantalVoertuigen: getal({
-      leeg: "Vul het aantal voertuigen in.",
       ongeldig: "Vul het aantal voertuigen in als heel getal, bijvoorbeeld 3.",
       bereik: "Het aantal voertuigen moet tussen 1 en 500 liggen.",
       min: 1,
       max: 500,
       geheel: true,
-    }),
+    }).optional(),
     bouwjaar: getal({
       ongeldig: "Vul het bouwjaar in als jaartal, bijvoorbeeld 2021.",
       bereik: `Het bouwjaar moet tussen 1950 en ${maxBouwjaar} liggen.`,
@@ -234,19 +230,15 @@ const raamSchema = z.object({
   breedteCm: maat("breedte"),
   hoogteCm: maat("hoogte"),
   aantalRamen: getal({
-    leeg: "Vul het aantal ramen in.",
     ongeldig: "Vul het aantal ramen in als heel getal, bijvoorbeeld 4.",
     bereik: "Het aantal ramen moet tussen 1 en 500 liggen.",
     min: 1,
     max: 500,
     geheel: true,
-  }),
-  zijde: z.enum(["binnen", "buiten"], {
-    error: (issue) =>
-      issue.input === undefined
-        ? "Kies of de folie aan de binnen- of buitenkant komt."
-        : "Kies binnen of buiten.",
-  }),
+  }).optional(),
+  zijde: z
+    .enum(["binnen", "buiten"], { error: "Kies binnen of buiten." })
+    .optional(),
 });
 
 const algemeenSchema = z.object({});
@@ -314,6 +306,22 @@ function valideer<S extends z.ZodObject>(
     }
   }
   return undefined;
+}
+
+/**
+ * De projectvelden die bij een formuliertype horen, in de volgorde van het
+ * formulier. Afgeleid van de schema's, zodat de mail precies kan zeggen wat
+ * er niet is ingevuld.
+ */
+export function detailVelden(formulier: FormulierType): string[] {
+  const schemas = {
+    voertuig: voertuigSchema(new Date(0)),
+    gevel: gevelSchema,
+    interieur: interieurSchema,
+    raam: raamSchema,
+    algemeen: algemeenSchema,
+  } satisfies Record<FormulierType, z.ZodObject>;
+  return Object.keys(schemas[formulier].shape);
 }
 
 function valideerDetails(

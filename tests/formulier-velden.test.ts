@@ -85,20 +85,16 @@ describe("projectvelden per formuliertype", () => {
     expect(projectGroepen.algemeen).toBeUndefined();
   });
 
-  it("markeert dezelfde velden als verplicht als de server", () => {
-    expect(verplicht("voertuig")).toEqual([
-      "merk",
-      "model",
-      "aantalVoertuigen",
-    ]);
-    expect(verplicht("gevel")).toEqual(["breedteCm", "hoogteCm"]);
-    expect(verplicht("interieur")).toEqual(["breedteCm", "hoogteCm"]);
-    expect(verplicht("raam")).toEqual([
-      "breedteCm",
-      "hoogteCm",
-      "aantalRamen",
-      "zijde",
-    ]);
+  it("maakt geen projectveld verplicht, net als de server", () => {
+    // Een eerste aanvraag mag kort zijn; SignUp vraagt na wat ontbreekt.
+    for (const formulier of [
+      "voertuig",
+      "gevel",
+      "interieur",
+      "raam",
+    ] as const) {
+      expect(verplicht(formulier), formulier).toEqual([]);
+    }
   });
 
   it("noemt de eenheid in het label van elke maat", () => {

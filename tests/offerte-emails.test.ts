@@ -7,7 +7,11 @@ import mailStandaard, {
   standaardTransport,
   type Bijlage,
 } from "@/lib/mail";
-import { parseAanvraag, type Aanvraag } from "@/lib/offerte/aanvraag";
+import {
+  detailVelden,
+  parseAanvraag,
+  type Aanvraag,
+} from "@/lib/offerte/aanvraag";
 import {
   escapeHtml,
   maakBevestigingsMail,
@@ -176,5 +180,49 @@ describe("transports", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     await standaardTransport.verstuur(maakBevestigingsMail(volledig));
     expect(info).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("lege projectvelden", () => {
+  const kort = aanvraag({
+    naam: "Kees Smit",
+    email: "kees@smit.nl",
+    telefoon: "0612345678",
+    plaats: "Assen",
+    categorie: "voertuigreclame",
+    merk: "Ford",
+  });
+
+  it("noemt in de interne mail elk leeg projectveld 'niet ingevuld'", () => {
+    const mail = maakInterneMail(kort, []);
+    expect(mail.tekst).toContain("Merk: Ford");
+    for (const label of [
+      "Model",
+      "Aantal voertuigen",
+      "Bouwjaar",
+      "Lakkleur",
+    ]) {
+      expect(mail.tekst, label).toContain(`${label}: niet ingevuld`);
+    }
+    expect(mail.html).toContain("niet ingevuld");
+  });
+
+  it("toont de klant alleen wat is ingevuld", () => {
+    const mail = maakBevestigingsMail(kort);
+    expect(mail.tekst).toContain("Ford");
+    expect(mail.tekst).not.toContain("niet ingevuld");
+  });
+});
+
+describe("detailVelden", () => {
+  it("volgt de velden van elk formuliertype", () => {
+    expect(detailVelden("raam")).toEqual([
+      "breedteCm",
+      "hoogteCm",
+      "aantalRamen",
+      "zijde",
+    ]);
+    expect(detailVelden("algemeen")).toEqual([]);
+    expect(detailVelden("voertuig")).toContain("aantalVoertuigen");
   });
 });

@@ -184,7 +184,7 @@ describe("verwerkAanvraag", () => {
     const deps = opzet();
     const resultaat = await verwerkAanvraag(
       {
-        velden: { ...velden, hoogteCm: "" },
+        velden: { ...velden, hoogteCm: "hoog" },
         bestanden: [{ ...pdf, naam: "wand.tiff" }],
         ip: "1",
       },

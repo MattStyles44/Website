@@ -34,7 +34,7 @@ describe("valideerUploads", () => {
     expect(valideerUploads([...tien, leegVeld, leegVeld]).ok).toBe(true);
   });
 
-  it("staat precies 4 MiB samen toe, en geen byte meer", () => {
+  it("staat precies de maximale totale grootte toe, en geen byte meer", () => {
     expect(valideerUploads([bestand("a.pdf", maxTotaleGrootte)]).ok).toBe(true);
     expect(valideerUploads([bestand("a.pdf", maxTotaleGrootte + 1)]).ok).toBe(
       false,
@@ -45,7 +45,9 @@ describe("valideerUploads", () => {
     const resultaat = valideerUploads([bestand("a.pdf", maxTotaleGrootte + 1)]);
     expect(resultaat.ok).toBe(false);
     if (!resultaat.ok) {
-      expect(resultaat.fout).toContain("4 MB");
+      expect(resultaat.fout).toContain(
+        `${maxTotaleGrootte / (1024 * 1024)} MB`,
+      );
       expect(resultaat.fout).toContain(site.email);
     }
   });
