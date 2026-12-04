@@ -1,10 +1,8 @@
 import type { MetadataRoute } from "next";
 
-import { allePaden } from "@/content/paginas";
 import { env } from "@/env";
+import { maakSitemap } from "@/lib/seo/sitemap";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return allePaden().map((pad) => ({
-    url: new URL(pad, env.APP_URL).toString(),
-  }));
+  return maakSitemap(env.APP_URL);
 }
