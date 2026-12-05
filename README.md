@@ -34,6 +34,7 @@ npm run lint          # ESLint
 npm run typecheck     # tsc --noEmit
 npm run format:check  # Prettier (npm run format to fix)
 npm test              # Vitest
+npm run test:db       # database access rules (needs Postgres, see below)
 ```
 
 ## Build
@@ -105,3 +106,79 @@ Limits of the quote form:
 - At most 5 valid requests per hour per IP address (IPv6 per /64) and per
   e-mail address, kept in memory of the single server process (reset on
   restart). The honeypot and the fill-in time stop simple bots.
+
+## Admin area: database (Supabase)
+
+Foundation for the admin dashboard for quote requests. In this phase it is
+only the database: tables, access rules (RLS) and a private storage bucket in
+`supabase/migrations/`. The site does not use Supabase yet: the form still
+stores requests in `DATA_DIR` and the `SUPABASE_*` variables are optional.
+
+**Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`). No
+self-hosted Supabase.
+
+**Who can do what** (details in the migration):
+
+- `anon` (not logged in): nothing.
+- Logged in, but not in `beheerders` or `actief = false`: nothing.
+- Active admin (`beheerders`): read requests, attachments, notes and the log;
+  change only the `status` of a request (written to `logboek` automatically);
+  add notes as themselves. Only an `eigenaar` manages admins, and there is
+  always at least one active `eigenaar`.
+- The server (secret key, `service_role`): adds and deletes requests and
+  attachments. Nobody can change or empty `logboek`.
+
+### Apply the migration
+
+1. Create a project on supabase.com in region **Frankfurt (eu-central-1)**.
+2. Apply `supabase/migrations/*.sql`, either:
+   - with the [Supabase CLI](https://supabase.com/docs/guides/cli):
+     `supabase link --project-ref <ref>` and then `supabase db push`; or
+   - by pasting each migration, in order, into the SQL editor of the
+     dashboard.
+3. Under Authentication, turn off "Allow new users to sign up". Admins are
+   invited by an owner; a sign-up without a `beheerders` row sees nothing
+   anyway.
+
+### First owner
+
+1. Authentication > Users > Add user (or invite) with the owner's e-mail.
+2. In the SQL editor (runs as `postgres`, outside RLS):
+
+   ```sql
+   insert into public.beheerders (user_id, naam, rol)
+   select id, 'Name of the owner', 'eigenaar'
+   from auth.users
+   where email = 'owner@example.com';
+   ```
+
+After that, the owner can add other admins (`medewerker` or `eigenaar`).
+
+### Test the access rules
+
+`npm run test:db` applies a small imitation of Supabase
+(`supabase/tests/supabase-stub.sql`: roles, `auth.uid()`, storage tables)
+plus all migrations to an empty database, and tests every role
+(`tests/db/`). It is separate from `npm test`, which needs no database.
+
+- With `TEST_DATABASE_URL` (a superuser, e.g.
+  `postgresql://postgres:postgres@localhost:5432/postgres`): creates and
+  drops a temporary database there. CI does this with a `postgres:16`
+  service.
+- Without it: starts a temporary Postgres from `initdb`/`pg_ctl` (found via
+  `PG_BIN`, `pg_config --bindir` or `/usr/lib/postgresql/<version>/bin`) and
+  removes it afterwards. When run as root, it runs Postgres as the user
+  `postgres`.
+
+If neither works, the run fails with an explanation; the tests are never
+skipped silently.
+
+### Open points
+
+- A data processing agreement (verwerkersovereenkomst) with Supabase is
+  needed before real requests are stored there.
+- The privacy statement must name Supabase as a processor.
+- Linking the form (writing requests and attachments), login and the
+  dashboard pages follow in later phases. Removing an attachment row does not
+  yet remove its file from storage; that belongs with the clean-up after the
+  12-month retention period (`bewaren_tot`).
