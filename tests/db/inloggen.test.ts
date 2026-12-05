@@ -155,6 +155,33 @@ describe("mislukte codes", () => {
     });
   });
 
+  it("voegt boven het plafond van 50 in het uur niets meer toe", async () => {
+    await terug(db, async () => {
+      await db.query(
+        `insert into public.mislukte_codes (user_id)
+         select $1 from generate_series(1, 50)`,
+        [gebruikers.medewerker],
+      );
+      await als(
+        db,
+        "authenticated",
+        gebruikers.medewerker,
+        async () => {
+          expect(
+            await functie<number>("public.registreer_mislukte_code()"),
+          ).toBe(50);
+          expect(
+            await functie<number>("public.registreer_mislukte_code()"),
+          ).toBe(50);
+          expect(await functie<number>("public.aantal_mislukte_codes()")).toBe(
+            50,
+          );
+        },
+        { aal: "aal1" },
+      );
+    });
+  });
+
   it("telt alleen het laatste uur", async () => {
     await terug(db, async () => {
       await db.query(

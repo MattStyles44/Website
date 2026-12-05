@@ -107,6 +107,16 @@ as $$
   select interval '1 hour';
 $$;
 
+-- Meer rijen per gebruiker in het venster worden niet vastgelegd.
+create function public.mislukte_codes_plafond()
+returns integer
+language sql
+immutable
+set search_path = ''
+as $$
+  select 50;
+$$;
+
 -- Het aantal mislukte codes van de ingelogde gebruiker in het venster.
 create function public.aantal_mislukte_codes()
 returns integer
@@ -122,7 +132,8 @@ as $$
 $$;
 
 -- Legt een mislukte code vast voor de ingelogde gebruiker (ook met alleen een
--- wachtwoord, aal1) en geeft het aantal in het venster. Ruimt oude regels op.
+-- wachtwoord, aal1) en geeft het aantal in het venster. Ruimt oude regels op;
+-- boven het plafond voegt het niets meer toe.
 create function public.registreer_mislukte_code()
 returns integer
 language plpgsql
@@ -139,12 +150,17 @@ begin
   delete from public.mislukte_codes
   where user_id = auth.uid()
     and tijd < now() - interval '24 hours';
-  insert into public.mislukte_codes (user_id) values (auth.uid());
   select count(*)::integer into aantal
   from public.mislukte_codes
   where user_id = auth.uid()
     and tijd >= now() - public.mislukte_codes_venster();
-  return aantal;
+  -- Een plafond: wie rechtstreeks (buiten de site om) blijft registreren,
+  -- laat de tabel niet onbeperkt groeien. De site weigert al bij 10.
+  if aantal >= public.mislukte_codes_plafond() then
+    return aantal;
+  end if;
+  insert into public.mislukte_codes (user_id) values (auth.uid());
+  return aantal + 1;
 end;
 $$;
 
@@ -193,6 +209,7 @@ revoke all on function
   public.sessie_maximale_duur(),
   public.sessie_niet_verlopen(),
   public.mislukte_codes_venster(),
+  public.mislukte_codes_plafond(),
   public.aantal_mislukte_codes(),
   public.registreer_mislukte_code(),
   public.wis_mislukte_codes(),
