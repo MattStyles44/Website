@@ -14,9 +14,12 @@
 -- intussen heeft gewijzigd (status, verdacht, een afgehandelde mail).
 --
 -- Een aanvraag die is verwijderd (na de bewaartermijn, of eerder op verzoek)
--- komt nooit terug: wie verwijdert, schrijft het nummer in
--- verwijderde_aanvragen, en importeer_aanvraag weigert die nummers. Ook een
--- aanvraag na de bewaartermijn (bewaren_tot) weigert hij.
+-- komt nooit terug: verwijderen gaat alleen via verwijder_aanvraag(), die
+-- het nummer in verwijderde_aanvragen schrijft, en importeer_aanvraag weigert
+-- die nummers. Beide nemen per nummer hetzelfde slot (aanvraag_slot), zodat
+-- een gelijktijdige import en verwijdering na elkaar gebeuren: een import
+-- kan een verwijdering die nog niet is vastgelegd niet inhalen. Ook een
+-- aanvraag na de bewaartermijn (bewaren_tot) zet importeer_aanvraag niet neer.
 --
 -- Security invoker: de functies draaien met de rechten van de aanroeper.
 -- Alleen service_role mag ze aanroepen; die heeft de nodige tabelrechten al.
@@ -39,6 +42,15 @@ revoke all on table public.verwijderde_aanvragen
 from public, anon, authenticated;
 
 -- Functies --------------------------------------------------------------------
+
+-- Neemt het slot op één aanvraagnummer tot het eind van de transactie.
+create function public.aanvraag_slot(aanvraag text)
+returns void
+language sql
+set search_path = ''
+as $$
+  select pg_advisory_xact_lock(hashtext('signup.aanvraag'), hashtext(aanvraag));
+$$;
 
 -- Zet mail_mislukt van een aanvraag aan (de trigger schrijft de logregel
 -- mail_mislukt). Niet als een beheerder de mislukte mail van deze aanvraag
@@ -69,12 +81,14 @@ $$;
 --             bijgewerkt), plus mail_mislukt;
 --   bijlagen  een array van {naam, type, bytes, opslagpad}.
 -- Geeft terug:
---   'nieuw'      de aanvraag is toegevoegd;
 --   'bestond'    hij stond er al: die blijft zoals hij is; ontbrekende
 --                bijlage-rijen komen erbij en mail_mislukt gaat zo nodig aan
---                (zie markeer_mail_mislukt);
+--                (zie markeer_mail_mislukt). Dit gaat vóór de controles
+--                hieronder: een bestaande aanvraag is nooit "verwijderd" of
+--                "verlopen" (zijn bestanden blijven dus staan);
 --   'verwijderd' het nummer staat in verwijderde_aanvragen: niets gedaan;
---   'verlopen'   de bewaartermijn is voorbij: niets gedaan.
+--   'verlopen'   de bewaartermijn is voorbij: niets gedaan;
+--   'nieuw'      de aanvraag is toegevoegd.
 create function public.importeer_aanvraag(rij jsonb, bijlagen jsonb)
 returns text
 language plpgsql
@@ -90,28 +104,36 @@ begin
       using errcode = 'invalid_parameter_value';
   end if;
 
-  if exists (select 1 from public.verwijderde_aanvragen as v where v.id = nummer) then
-    return 'verwijderd';
-  end if;
-  -- Dezelfde rekenregel als de kolom bewaren_tot.
-  if (((rij ->> 'ontvangen')::timestamptz at time zone 'UTC') + interval '12 months')
-      at time zone 'UTC' <= now() then
-    return 'verlopen';
-  end if;
+  perform public.aanvraag_slot(nummer);
 
-  -- Altijd zonder mislukte mail invoegen: aanzetten gaat hieronder via een
-  -- update, zodat de trigger de logregel schrijft.
-  insert into public.aanvragen (
-    id, ontvangen, verdacht, grote_klus, categorie, dienst, naam, bedrijf,
-    email, telefoon, plaats, toelichting, details, record
-  )
-  select
-    r.id, r.ontvangen, r.verdacht, r.grote_klus, r.categorie, r.dienst,
-    r.naam, r.bedrijf, r.email, r.telefoon, r.plaats, r.toelichting,
-    r.details, r.record
-  from jsonb_populate_record(null::public.aanvragen, rij) as r
-  on conflict (id) do nothing;
-  nieuw := found;
+  if exists (select 1 from public.aanvragen as a where a.id = nummer) then
+    nieuw := false;
+  else
+    if exists (
+      select 1 from public.verwijderde_aanvragen as v where v.id = nummer
+    ) then
+      return 'verwijderd';
+    end if;
+    -- Dezelfde rekenregel als de kolom bewaren_tot.
+    if (((rij ->> 'ontvangen')::timestamptz at time zone 'UTC') + interval '12 months')
+        at time zone 'UTC' <= now() then
+      return 'verlopen';
+    end if;
+
+    -- Altijd zonder mislukte mail invoegen: aanzetten gaat hieronder via een
+    -- update, zodat de trigger de logregel schrijft.
+    insert into public.aanvragen (
+      id, ontvangen, verdacht, grote_klus, categorie, dienst, naam, bedrijf,
+      email, telefoon, plaats, toelichting, details, record
+    )
+    select
+      r.id, r.ontvangen, r.verdacht, r.grote_klus, r.categorie, r.dienst,
+      r.naam, r.bedrijf, r.email, r.telefoon, r.plaats, r.toelichting,
+      r.details, r.record
+    from jsonb_populate_record(null::public.aanvragen, rij) as r
+    on conflict (id) do nothing;
+    nieuw := found;
+  end if;
 
   insert into public.bijlagen (aanvraag_id, naam, type, bytes, opslagpad)
   select nummer, b.naam, b.type, b.bytes, b.opslagpad
@@ -124,6 +146,35 @@ begin
   end if;
 
   return case when nieuw then 'nieuw' else 'bestond' end;
+end;
+$$;
+
+-- Verwijdert een aanvraag (met bijlage-rijen en notities, via cascade) en
+-- schrijft het nummer in verwijderde_aanvragen, in één transactie en onder
+-- het slot van het nummer. De enige manier om een aanvraag te verwijderen
+-- (fase 6: na de bewaartermijn, of eerder op verzoek). De bestanden in de
+-- bucket haalt de server daarna weg via de Storage API; een latere upload
+-- van hetzelfde nummer ruimt importeer_aanvraag ('verwijderd') op. Logt
+-- aanvraag_verwijderd (zonder persoonsgegevens). Geeft true als er een
+-- aanvraag was.
+create function public.verwijder_aanvraag(aanvraag text)
+returns boolean
+language plpgsql
+set search_path = ''
+as $$
+declare
+  was_er boolean;
+begin
+  perform public.aanvraag_slot(aanvraag);
+  insert into public.verwijderde_aanvragen (id) values (aanvraag)
+  on conflict (id) do nothing;
+  delete from public.aanvragen as a where a.id = aanvraag;
+  was_er := found;
+  if was_er then
+    insert into public.logboek (actie, aanvraag_id)
+    values ('aanvraag_verwijderd', aanvraag);
+  end if;
+  return was_er;
 end;
 $$;
 
@@ -162,13 +213,17 @@ as $$
 $$;
 
 revoke all on function
+  public.aanvraag_slot(text),
   public.markeer_mail_mislukt(text),
   public.importeer_aanvraag(jsonb, jsonb),
+  public.verwijder_aanvraag(text),
   public.bekende_aanvragen(text[])
 from public, anon, authenticated, service_role;
 
 grant execute on function
+  public.aanvraag_slot(text),
   public.markeer_mail_mislukt(text),
   public.importeer_aanvraag(jsonb, jsonb),
+  public.verwijder_aanvraag(text),
   public.bekende_aanvragen(text[])
 to service_role;

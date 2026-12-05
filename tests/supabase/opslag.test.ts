@@ -345,8 +345,19 @@ describe("kopie en synchronisatie", () => {
     const map = await nieuweMap();
     const id = nieuwId();
     await schijfOpslag(map).bewaar(invoer(id));
-    const { error } = await client.from("verwijderde_aanvragen").insert({ id });
+    await synchroniseerMetStatus(map, opslag);
+    expect(await rij(id)).toMatchObject({ id });
+
+    // Verwijderen zoals fase 6: eerst verwijder_aanvraag (tombstone en rij
+    // in één transactie), dan de bestanden.
+    const { data: was, error } = await client.rpc("verwijder_aanvraag", {
+      aanvraag: id,
+    });
     expect(error).toBeNull();
+    expect(was).toBe(true);
+    await client.storage
+      .from("bijlagen")
+      .remove([`${id}/bijlage-1.pdf`, `${id}/bijlage-2.eps`]);
 
     expect(await synchroniseerMetStatus(map, opslag)).toEqual({
       soort: "klaar",

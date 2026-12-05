@@ -14,6 +14,7 @@ import {
   gebruikers,
   openTestbestand,
   sluitTestbestand,
+  terug,
 } from "./hulp";
 
 let db: Client;
@@ -270,6 +271,75 @@ describe("verwijderde en verlopen aanvragen", () => {
   });
 });
 
+describe("een bestaande aanvraag gaat voor (bestond)", () => {
+  it("meldt bestond, ook met een tombstone of na de bewaartermijn", async () => {
+    await als(db, "service_role", undefined, async () => {
+      await importeer(rij());
+      await db.query(
+        "insert into public.verwijderde_aanvragen (id) values ($1)",
+        [id],
+      );
+      expect(await importeer(rij())).toBe("bestond");
+    });
+    await terug(db, async () => {
+      // Een oude aanvraag die er (nog) staat.
+      const ontvangen = new Date(
+        Date.now() - 400 * 24 * 60 * 60 * 1000,
+      ).toISOString();
+      const oud = rij({ ontvangen, record: { ...rij().record, ontvangen } });
+      await db.query(
+        `insert into public.aanvragen
+           (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
+         values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)`,
+        [id, ontvangen, JSON.stringify(oud.record)],
+      );
+      await db.query("set local role service_role");
+      expect(await importeer(oud)).toBe("bestond");
+    });
+  });
+});
+
+describe("verwijder_aanvraag (service_role)", () => {
+  it("verwijdert de aanvraag, schrijft de tombstone en een logregel, in één keer", async () => {
+    await als(db, "service_role", undefined, async () => {
+      await importeer(rij());
+      const { rows } = await db.query<{ was: boolean }>(
+        "select public.verwijder_aanvraag($1) as was",
+        [id],
+      );
+      expect(rows).toEqual([{ was: true }]);
+      expect(
+        await aantal(db, "select * from public.aanvragen where id = $1", [id]),
+      ).toBe(0);
+      expect(
+        await aantal(
+          db,
+          "select * from public.bijlagen where aanvraag_id = $1",
+          [id],
+        ),
+      ).toBe(0);
+      expect(
+        await aantal(
+          db,
+          "select * from public.verwijderde_aanvragen where id = $1",
+          [id],
+        ),
+      ).toBe(1);
+      expect(await logregels("aanvraag_verwijderd")).toBe(1);
+
+      // Nog een keer: geen fout, niets meer te verwijderen.
+      const { rows: weer } = await db.query<{ was: boolean }>(
+        "select public.verwijder_aanvraag($1) as was",
+        [id],
+      );
+      expect(weer).toEqual([{ was: false }]);
+      expect(await logregels("aanvraag_verwijderd")).toBe(1);
+      // En een latere import zet hem niet terug.
+      expect(await importeer(rij())).toBe("verwijderd");
+    });
+  });
+});
+
 describe("bekende_aanvragen (service_role)", () => {
   it("geeft per nummer: bestaat, verwijderd, mislukte mail en afhandeling", async () => {
     await als(db, "service_role", undefined, async () => {
@@ -372,6 +442,8 @@ describe("rechten", () => {
     for (const sql of [
       "select public.importeer_aanvraag('{}'::jsonb, '[]'::jsonb)",
       "select public.markeer_mail_mislukt('x')",
+      "select public.verwijder_aanvraag('x-00000000')",
+      "select public.aanvraag_slot('x')",
       "select * from public.bekende_aanvragen(array['x'])",
       "select * from public.verwijderde_aanvragen",
       "insert into public.verwijderde_aanvragen (id) values ('x-00000000')",
