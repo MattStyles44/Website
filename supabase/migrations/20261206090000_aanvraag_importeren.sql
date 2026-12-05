@@ -9,18 +9,40 @@
 -- dan blijven er hooguit bestanden zonder aanvraag over in <aanvraag_id>/;
 -- de volgende poging overschrijft ze.
 --
--- Beide functies zijn idempotent: dezelfde aanvraag opnieuw importeren geeft
+-- De functies zijn idempotent: dezelfde aanvraag opnieuw importeren geeft
 -- geen dubbele rijen en geen fout, en verandert niets aan wat een beheerder
 -- intussen heeft gewijzigd (status, verdacht, een afgehandelde mail).
 --
--- Security invoker: ze draaien met de rechten van de aanroeper. Alleen
--- service_role mag ze aanroepen; die heeft de nodige tabelrechten al.
+-- Een aanvraag die is verwijderd (na de bewaartermijn, of eerder op verzoek)
+-- komt nooit terug: wie verwijdert, schrijft het nummer in
+-- verwijderde_aanvragen, en importeer_aanvraag weigert die nummers. Ook een
+-- aanvraag na de bewaartermijn (bewaren_tot) weigert hij.
+--
+-- Security invoker: de functies draaien met de rechten van de aanroeper.
+-- Alleen service_role mag ze aanroepen; die heeft de nodige tabelrechten al.
+
+-- Tabellen --------------------------------------------------------------------
+
+-- Nummers van verwijderde aanvragen, zodat de synchronisatie vanaf schijf ze
+-- niet terugzet. Bewust zonder persoonsgegevens: alleen het nummer en
+-- wanneer. Een rij is nodig zolang de aanvraag nog op schijf kan staan; na
+-- de bewaartermijn plus een marge mag hij weg (fase 6).
+create table public.verwijderde_aanvragen (
+  id text primary key check (id ~ '^[A-Za-z0-9-]{8,64}$'),
+  verwijderd timestamptz not null default now()
+);
+
+alter table public.verwijderde_aanvragen enable row level security;
+
+-- Alleen de server: geen policies, en geen rechten voor anon of authenticated.
+revoke all on table public.verwijderde_aanvragen
+from public, anon, authenticated;
+
+-- Functies --------------------------------------------------------------------
 
 -- Zet mail_mislukt van een aanvraag aan (de trigger schrijft de logregel
 -- mail_mislukt). Niet als een beheerder de mislukte mail van deze aanvraag
--- al eens heeft afgehandeld: een aanvraag heeft maar één interne mail, en de
--- markering op schijf (MAIL-NIET-VERSTUURD.txt) blijft staan tot iemand hem
--- daar weghaalt. Zo zet de synchronisatie hem niet steeds opnieuw aan. Geeft
+-- al eens heeft afgehandeld: een aanvraag heeft maar één interne mail. Geeft
 -- true als er iets wijzigde; false ook als de aanvraag (nog) niet bestaat.
 create function public.markeer_mail_mislukt(aanvraag text)
 returns boolean
@@ -46,11 +68,15 @@ $$;
 --   rij       de kolommen van public.aanvragen (zonder status, bewaren_tot en
 --             bijgewerkt), plus mail_mislukt;
 --   bijlagen  een array van {naam, type, bytes, opslagpad}.
--- Bestaat de aanvraag al, dan blijft die zoals hij is; ontbrekende
--- bijlage-rijen komen erbij en mail_mislukt gaat zo nodig aan (zie
--- markeer_mail_mislukt). Geeft true als de aanvraag nieuw is.
+-- Geeft terug:
+--   'nieuw'      de aanvraag is toegevoegd;
+--   'bestond'    hij stond er al: die blijft zoals hij is; ontbrekende
+--                bijlage-rijen komen erbij en mail_mislukt gaat zo nodig aan
+--                (zie markeer_mail_mislukt);
+--   'verwijderd' het nummer staat in verwijderde_aanvragen: niets gedaan;
+--   'verlopen'   de bewaartermijn is voorbij: niets gedaan.
 create function public.importeer_aanvraag(rij jsonb, bijlagen jsonb)
-returns boolean
+returns text
 language plpgsql
 set search_path = ''
 as $$
@@ -62,6 +88,15 @@ begin
     or jsonb_typeof(bijlagen) is distinct from 'array' then
     raise exception 'importeer_aanvraag: rij moet een object zijn en bijlagen een array.'
       using errcode = 'invalid_parameter_value';
+  end if;
+
+  if exists (select 1 from public.verwijderde_aanvragen as v where v.id = nummer) then
+    return 'verwijderd';
+  end if;
+  -- Dezelfde rekenregel als de kolom bewaren_tot.
+  if (((rij ->> 'ontvangen')::timestamptz at time zone 'UTC') + interval '12 months')
+      at time zone 'UTC' <= now() then
+    return 'verlopen';
   end if;
 
   -- Altijd zonder mislukte mail invoegen: aanzetten gaat hieronder via een
@@ -88,16 +123,52 @@ begin
     perform public.markeer_mail_mislukt(nummer);
   end if;
 
-  return nieuw;
+  return case when nieuw then 'nieuw' else 'bestond' end;
 end;
+$$;
+
+-- Wat de synchronisatie per aanvraag moet weten, in één keer voor een lijst
+-- nummers: staat hij erin, is hij verwijderd, en hoe staat het met de
+-- mislukte mail (al gemarkeerd, of al eens afgehandeld). Nummers die nergens
+-- voorkomen, ontbreken in het resultaat.
+create function public.bekende_aanvragen(nummers text[])
+returns table (
+  id text,
+  verwijderd boolean,
+  mail_mislukt boolean,
+  mail_afgehandeld boolean
+)
+language sql
+stable
+set search_path = ''
+as $$
+  select
+    a.id,
+    false,
+    a.mail_mislukt,
+    exists (
+      select 1
+      from public.logboek as l
+      where l.aanvraag_id = a.id
+        and l.actie = 'mail_afgehandeld'
+    )
+  from public.aanvragen as a
+  where a.id = any (nummers)
+  union all
+  select v.id, true, false, false
+  from public.verwijderde_aanvragen as v
+  where v.id = any (nummers)
+    and not exists (select 1 from public.aanvragen as a where a.id = v.id);
 $$;
 
 revoke all on function
   public.markeer_mail_mislukt(text),
-  public.importeer_aanvraag(jsonb, jsonb)
+  public.importeer_aanvraag(jsonb, jsonb),
+  public.bekende_aanvragen(text[])
 from public, anon, authenticated, service_role;
 
 grant execute on function
   public.markeer_mail_mislukt(text),
-  public.importeer_aanvraag(jsonb, jsonb)
+  public.importeer_aanvraag(jsonb, jsonb),
+  public.bekende_aanvragen(text[])
 to service_role;

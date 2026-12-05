@@ -6,6 +6,8 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { bewaarGrens } from "@/lib/offerte/opslag";
+
 import {
   aantal,
   als,
@@ -28,7 +30,8 @@ const geweigerd = /permission denied/;
 const id = "import-test-0001";
 
 function rij(overschrijf: Record<string, unknown> = {}) {
-  const ontvangen = "2026-06-01T08:00:00.000Z";
+  // Gisteren: binnen de bewaartermijn, ook als de test later draait.
+  const ontvangen = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const aanvraag = {
     naam: "Sara Mulder",
     email: "sara@mulder.nl",
@@ -78,12 +81,12 @@ const bijlagen = [
 async function importeer(
   invoer: Record<string, unknown>,
   lijst: unknown[] = bijlagen,
-): Promise<boolean> {
-  const { rows } = await db.query<{ nieuw: boolean }>(
-    "select public.importeer_aanvraag($1::jsonb, $2::jsonb) as nieuw",
+): Promise<string | undefined> {
+  const { rows } = await db.query<{ uitkomst: string }>(
+    "select public.importeer_aanvraag($1::jsonb, $2::jsonb) as uitkomst",
     [JSON.stringify(invoer), JSON.stringify(lijst)],
   );
-  return rows[0]?.nieuw === true;
+  return rows[0]?.uitkomst;
 }
 
 async function logregels(actie: string): Promise<number> {
@@ -97,7 +100,7 @@ async function logregels(actie: string): Promise<number> {
 describe("importeer_aanvraag (service_role)", () => {
   it("zet de aanvraag en zijn bijlagen erin, en is daarna idempotent", async () => {
     await als(db, "service_role", undefined, async () => {
-      expect(await importeer(rij({ verdacht: true }))).toBe(true);
+      expect(await importeer(rij({ verdacht: true }))).toBe("nieuw");
       const { rows } = await db.query(
         `select status, verdacht, mail_mislukt, grote_klus, categorie, dienst,
                 naam, bedrijf, email, telefoon, plaats, toelichting, details,
@@ -130,7 +133,7 @@ describe("importeer_aanvraag (service_role)", () => {
       expect(bestanden).toEqual(bijlagen);
 
       // Nog een keer: geen fout, geen dubbele rijen, niet "nieuw".
-      expect(await importeer(rij({ verdacht: true }))).toBe(false);
+      expect(await importeer(rij({ verdacht: true }))).toBe("bestond");
       expect(
         await aantal(db, "select * from public.aanvragen where id = $1", [id]),
       ).toBe(1);
@@ -215,6 +218,96 @@ describe("importeer_aanvraag (service_role)", () => {
   });
 });
 
+describe("verwijderde en verlopen aanvragen", () => {
+  it("zet een verwijderde aanvraag niet terug, en ruimt geen bestanden in de tabel op", async () => {
+    await als(db, "service_role", undefined, async () => {
+      await db.query(
+        "insert into public.verwijderde_aanvragen (id) values ($1)",
+        [id],
+      );
+      expect(await importeer(rij())).toBe("verwijderd");
+      expect(
+        await aantal(db, "select * from public.aanvragen where id = $1", [id]),
+      ).toBe(0);
+      expect(
+        await aantal(
+          db,
+          "select * from public.bijlagen where aanvraag_id = $1",
+          [id],
+        ),
+      ).toBe(0);
+    });
+  });
+
+  it("zet geen aanvraag na de bewaartermijn neer (zelfde regel als bewaren_tot)", async () => {
+    await als(db, "service_role", undefined, async () => {
+      const oud = new Date(Date.now() - 366 * 24 * 60 * 60 * 1000);
+      const ontvangen = oud.toISOString();
+      const record = { ...rij().record, ontvangen };
+      expect(await importeer(rij({ ontvangen, record }))).toBe("verlopen");
+      expect(
+        await aantal(db, "select * from public.aanvragen where id = $1", [id]),
+      ).toBe(0);
+    });
+  });
+
+  it("rekent de bewaartermijn net zo als de site (ook rond schrikkeldagen)", async () => {
+    for (const tijd of [
+      "2028-02-29T12:00:00.000Z",
+      "2027-01-31T23:59:59.999Z",
+      "2026-03-31T00:00:00.000Z",
+      "2026-12-31T22:30:00.000Z",
+    ]) {
+      const { rows } = await db.query<{ grens: Date }>(
+        `select ((($1::timestamptz at time zone 'UTC') + interval '12 months')
+                 at time zone 'UTC') as grens`,
+        [tijd],
+      );
+      expect(rows[0]?.grens.toISOString()).toBe(
+        bewaarGrens(new Date(tijd)).toISOString(),
+      );
+    }
+  });
+});
+
+describe("bekende_aanvragen (service_role)", () => {
+  it("geeft per nummer: bestaat, verwijderd, mislukte mail en afhandeling", async () => {
+    await als(db, "service_role", undefined, async () => {
+      await importeer(rij({ mail_mislukt: true }));
+      await db.query(
+        "insert into public.verwijderde_aanvragen (id) values ('weg-aanvraag-0001')",
+      );
+      const { rows } = await db.query(
+        "select * from public.bekende_aanvragen($1) order by id",
+        [[id, "weg-aanvraag-0001", "onbekend-0001"]],
+      );
+      expect(rows).toEqual([
+        {
+          id,
+          verwijderd: false,
+          mail_mislukt: true,
+          mail_afgehandeld: false,
+        },
+        {
+          id: "weg-aanvraag-0001",
+          verwijderd: true,
+          mail_mislukt: false,
+          mail_afgehandeld: false,
+        },
+      ]);
+      await db.query(
+        "insert into public.logboek (actie, aanvraag_id) values ('mail_afgehandeld', $1)",
+        [id],
+      );
+      const { rows: daarna } = await db.query(
+        "select mail_afgehandeld from public.bekende_aanvragen($1)",
+        [[id]],
+      );
+      expect(daarna).toEqual([{ mail_afgehandeld: true }]);
+    });
+  });
+});
+
 describe("markeer_mail_mislukt (service_role)", () => {
   async function markeer(aanvraag: string): Promise<boolean> {
     const { rows } = await db.query<{ gewijzigd: boolean }>(
@@ -279,6 +372,9 @@ describe("rechten", () => {
     for (const sql of [
       "select public.importeer_aanvraag('{}'::jsonb, '[]'::jsonb)",
       "select public.markeer_mail_mislukt('x')",
+      "select * from public.bekende_aanvragen(array['x'])",
+      "select * from public.verwijderde_aanvragen",
+      "insert into public.verwijderde_aanvragen (id) values ('x-00000000')",
     ]) {
       await als(db, rol, wie, async () => {
         await expect(db.query(sql)).rejects.toThrow(geweigerd);
