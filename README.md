@@ -95,8 +95,9 @@ pull requests (`vercel.json` pins them to Frankfurt).
    - `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
      when the internal mail of a stored quote request failed (marker
      `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling),
-     and, only when Supabase is configured, when Supabase was unreachable at
-     the last sync or requests are still missing there after 30 minutes. The
+     and, only when Supabase is configured, when the last successful sync
+     is more than 30 minutes ago or requests are still missing there after
+     30 minutes. The
      reason is in the server log (`Gezondheid: …`), never in the response.
 5. **DNS**: change only the A and `www` records; leave the MX records of
    MXroute as they are. In Sanity, point the webhook to
@@ -176,10 +177,15 @@ for the dashboard. The form never fails because of Supabase.
 
 | `DATA_DIR` | `SUPABASE_URL` + `SUPABASE_SECRET_KEY` | What happens                                                     |
 | ---------- | -------------------------------------- | ---------------------------------------------------------------- |
-| set        | set                                    | Disk first (decides success), then Supabase, plus a sync         |
+| set        | set                                    | Disk, mail, answer; then a copy in Supabase, plus a sync         |
 | set        | missing                                | Disk only; one log line at start                                 |
 | missing    | any                                    | As before: nothing stored in development, an error in production |
 
+- **Order** (`src/lib/offerte/verwerk.ts`): disk first, then the internal
+  mail, then the answer to the visitor. Only after the answer (Next.js
+  `after()`) is the request written to Supabase, together with the outcome
+  of the internal mail (`mail_mislukt`). The visitor never waits for
+  Supabase. If the disk failed, the copy is still tried with the same id.
 - **Per request** (`src/lib/offerte/supabase-opslag.ts`): first the files go
   into the bucket `bijlagen` under `<id>/<bestand>` (content type from
   `opslagTypen`, not the browser's type), then one call to
@@ -188,26 +194,45 @@ for the dashboard. The form never fails because of Supabase.
   rows; a failure halfway leaves at most files without a request, which the
   next attempt overwrites. Everything is idempotent and leaves changes made
   by admins (status, `verdacht`, a handled mail) alone.
-- **When Supabase fails** (down, slow for more than 10 seconds), the request
-  is still stored and mailed; the log names its id, and a sync is planned a
-  minute later.
-- **Sync** (`src/lib/offerte/supabase-sync.ts`): puts every request on disk
-  (`aanvragen/` and `verdacht/`, within the 12-month retention period) that
-  is not in Supabase yet into Supabase, and sets `mail_mislukt` where the
-  disk has `MAIL-NIET-VERSTUURD.txt` (not again once an admin handled it).
-  It runs at server start and every 10 minutes (`src/instrumentation.ts`, in
-  the background), after a failed write, and by hand:
+- **Deleted and expired requests never come back.** `importeer_aanvraag()`
+  refuses an id in `verwijderde_aanvragen` (a tombstone table: only id and
+  time, no personal data, RLS on, server only) and a request past its
+  retention date (the same rule as `bewaren_tot`: received + 12 months in
+  UTC, 29 February becomes 28 February). The site uses the identical rule
+  (`bewaarGrens()` in `src/lib/offerte/opslag.ts`, checked against Postgres
+  by `test:db`) for clean-up on disk and in the sync. Uploaded files of a
+  refused request are removed again.
+- **When Supabase fails**, the request is still stored and mailed; the log
+  names its id, and a sync is planned a minute later.
+- **Sync** (`src/lib/offerte/supabase-sync.ts`): first checks that the
+  database and the storage are reachable (also with nothing to do), then
+  puts every request on disk (`aanvragen/` and `verdacht/`, within the
+  retention period) that is not in Supabase yet into Supabase, and sets
+  `mail_mislukt` where the disk has `MAIL-NIET-VERSTUURD.txt`, unless it is
+  already set or an admin handled it before. It runs at server start and
+  every 10 minutes (`src/instrumentation.ts`, in the background), after a
+  failed write, and by hand:
 
   ```bash
   npm run supabase:sync   # on the server, with DATA_DIR and SUPABASE_* set
   ```
 
   Use the same command once for the requests stored before phase 2. It is
-  safe to run any time. Only one sync runs at a time: one per process, and a
-  lock file `DATA_DIR/.supabase-sync.lock` between the server and the
-  script. Each sync writes `DATA_DIR/supabase-sync.json` (ids only, no
-  personal data), which `/api/health/aanvragen` reads.
+  safe to run any time.
 
+- **One sync at a time:** one per process, and a lock file
+  `DATA_DIR/.supabase-sync.lock` between processes (also on other hosts
+  sharing `DATA_DIR`). The lock holds a random token, the host and the pid;
+  the holder touches it every minute. A lock not touched for 5 minutes is
+  abandoned, as is one on the same host whose process is gone or whose pid
+  is this process's own while this process does not hold it (pid reuse after
+  a container restart). Only the holder (matching token) releases it. The
+  sync is idempotent, so the lock saves work but correctness does not
+  depend on it.
+- **Health:** each sync writes `DATA_DIR/supabase-sync.json` (ids only, no
+  personal data), which `/api/health/aanvragen` reads. It alerts only when
+  the last _successful_ sync is more than 30 minutes ago (one failed run is
+  no alarm) or a request is still missing 30 minutes after it arrived.
 - **The secret key** is read only by `src/lib/supabase/server.ts`, which
   imports `server-only`: the build fails if it ends up in browser code.
 
@@ -224,14 +249,24 @@ for the dashboard. The form never fails because of Supabase.
   go through Supabase with that user's own JWT, so RLS applies and `wie` in
   `logboek` is filled. Only the invitation itself in Supabase Auth uses the
   secret key.
+- **Handling a failed mail (phase 4)** clears it in Supabase
+  (`markeer_mail_afgehandeld()`, as the admin) _and_ deletes
+  `MAIL-NIET-VERSTUURD.txt` in the request's folder on disk (the dashboard
+  runs on the same server). Chosen because the disk stays the primary store
+  and the source of the health check: if only Supabase were cleared,
+  `/api/health/aanvragen` would keep alerting, and without Supabase the
+  marker is the only signal. Until then, the sync does not undo a handled
+  mail (it checks the `mail_afgehandeld` log entry).
 - **Clean-up (phase 6):** an attachment's file lives in the bucket under
   `<aanvraag_id>/`. Deleting a request (and its `bijlagen` rows, by cascade)
   does not delete those files. First delete the files under `<aanvraag_id>/`
-  through the Storage API, then delete the request. Also remove folders in
-  the bucket without a request (left by a write that failed halfway) once
-  they are past the retention period. The sync never re-adds a request past
-  the retention period, so deleting in Supabase and on disk on the same
-  schedule is safe. Call
+  through the Storage API, then delete the request, and **write its id to
+  `verwijderde_aanvragen` in the same step** (also for an early deletion on
+  request, e.g. under the GDPR): otherwise the sync puts it back from disk.
+  Delete it from disk too. Tombstones may go once the retention period plus
+  a margin has passed (the request cannot be on disk anymore). Also remove
+  folders in the bucket without a request (left by a write that failed
+  halfway) once they are past the retention period. Call
   `ruim_logboek_op()` from the same scheduled job. The retention period of
   the log is 24 months (`logboek_bewaartermijn()`, see `docs/processen.md`).
 - The bucket `bijlagen` accepts at most 20 MiB per file and only the types in
@@ -285,14 +320,17 @@ imitation, and a real local Supabase started with the Supabase CLI.
 `npm run test:supabase` (`tests/supabase/`) writes requests with files to a
 real local Supabase (database, API and Storage) and runs the sync. Same
 safety rules as `test:db`: only with `TEST_SUPABASE_LOKAAL=1`, only on a
-loopback address, never hosted Supabase. It removes its requests and files
+loopback address, never hosted Supabase. On top of that, the address and the
+secret key are taken from `supabase status` (the local stack the CLI
+manages); `TEST_SUPABASE_URL` and `TEST_SUPABASE_SECRET_KEY`, if set, must
+match them exactly. So a port-forward of a hosted project to `127.0.0.1` is
+refused, and no key is stored in the repository. Set `SUPABASE_CLI` if the
+CLI is not on the `PATH`. It removes its requests and files
 afterwards; log entries stay (the log is append-only).
 
 ```bash
 supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
-TEST_SUPABASE_LOKAAL=1 TEST_SUPABASE_URL=http://127.0.0.1:54321 \
-TEST_SUPABASE_SECRET_KEY=<SECRET_KEY from supabase status> \
-  npm run test:supabase
+TEST_SUPABASE_LOKAAL=1 npm run test:supabase
 supabase stop --no-backup
 ```
 
