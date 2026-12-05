@@ -11,6 +11,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
+import { createClient } from "@supabase/supabase-js";
 import type { TestProject } from "vitest/node";
 
 import {
@@ -19,6 +20,7 @@ import {
   kiesLokaleSupabase,
   leesCliStatus,
 } from "../db/doel";
+import { wachtOpSjablonen } from "./mailpit";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -86,6 +88,15 @@ export default async function setup(project: TestProject) {
     throw new Error("supabase status gaf geen lokale DB_URL.");
   }
   project.provide("supabaseDbUrl", dbUrl);
+  const mailpit = status?.MAILPIT_URL ?? status?.INBUCKET_URL;
+  if (mailpit) {
+    await wachtOpSjablonen(
+      createClient(url, sleutel, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }),
+      mailpit,
+    );
+  }
   project.provide("supabaseUrl", url);
   project.provide("supabaseSleutel", sleutel);
   project.provide("supabasePublishableKey", publishable);

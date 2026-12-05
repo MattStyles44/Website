@@ -8,6 +8,7 @@ import { expect, type Page } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as OTPAuth from "otpauth";
 
+import { linkUitMail as linkUitMailpit } from "../tests/supabase/mailpit";
 import { verwijderAccounts } from "../tests/supabase/opruimen";
 import { lokaleSupabase } from "./doel";
 
@@ -110,24 +111,7 @@ export async function logVolledigIn(page: Page, account: Account) {
   await expect(page).toHaveURL(/\/beheer$/);
 }
 
-/** De link uit de nieuwste mail aan dit adres in Mailpit. */
-export async function linkUitMail(aan: string): Promise<URL> {
-  for (let poging = 0; poging < 40; poging += 1) {
-    const zoek = await fetch(
-      `${supabase.mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${aan}"`)}`,
-    );
-    const lijst = (await zoek.json()) as { messages: { ID: string }[] };
-    const eerste = lijst.messages[0];
-    if (eerste) {
-      const bericht = (await (
-        await fetch(`${supabase.mailpit}/api/v1/message/${eerste.ID}`)
-      ).json()) as { HTML: string };
-      const href = /href="([^"]*\/beheer\/bevestigen[^"]*)"/.exec(
-        bericht.HTML,
-      )?.[1];
-      if (href) return new URL(href.replaceAll("&amp;", "&"));
-    }
-    await new Promise((klaar) => setTimeout(klaar, 250));
-  }
-  throw new Error(`Geen mail voor ${aan} in Mailpit.`);
+/** De link naar /beheer/bevestigen uit de nieuwste mail aan dit adres. */
+export function linkUitMail(aan: string): Promise<URL> {
+  return linkUitMailpit(supabase.mailpit, aan);
 }

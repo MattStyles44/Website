@@ -25,6 +25,7 @@ import { leesBeheerder, leesSessie } from "@/lib/beheer/sessie";
 import { beoordeelBeheerder, besluitVoorPad } from "@/lib/beheer/toegang";
 import { maakServiceClient } from "@/lib/supabase/server";
 
+import { linkUitMail } from "./mailpit";
 import { verwijderAccounts } from "./opruimen";
 
 const url = inject("supabaseUrl");
@@ -247,7 +248,7 @@ describe("beheerders beheren met de JWT van de eigenaar", () => {
 
   it("de link uit de uitnodigingsmail geeft een sessie om een wachtwoord te kiezen", async () => {
     expect(mailpit, "Mailpit hoort bij supabase start").not.toBe("");
-    const link = await linkUitMail(uitgenodigd);
+    const link = await linkUitMail(mailpit, uitgenodigd);
     expect(link.pathname).toBe("/beheer/bevestigen");
     expect(link.searchParams.get("type")).toBe("invite");
 
@@ -340,27 +341,3 @@ describe("beheerders beheren met de JWT van de eigenaar", () => {
     expect(error).not.toBeNull();
   });
 });
-
-/** De link uit de nieuwste mail aan dit adres in Mailpit. */
-async function linkUitMail(aan: string): Promise<URL> {
-  for (let poging = 0; poging < 20; poging += 1) {
-    const zoek = await fetch(
-      `${mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${aan}"`)}`,
-    );
-    const lijst = (await zoek.json()) as { messages: { ID: string }[] };
-    const eerste = lijst.messages[0];
-    if (eerste) {
-      const bericht = (await (
-        await fetch(`${mailpit}/api/v1/message/${eerste.ID}`)
-      ).json()) as {
-        HTML: string;
-      };
-      const href = /href="([^"]*\/beheer\/bevestigen[^"]*)"/.exec(
-        bericht.HTML,
-      )?.[1];
-      if (href) return new URL(href.replaceAll("&amp;", "&"));
-    }
-    await new Promise((klaar) => setTimeout(klaar, 250));
-  }
-  throw new Error(`Geen uitnodigingsmail voor ${aan} in Mailpit.`);
-}

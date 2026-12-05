@@ -510,5 +510,9 @@ TEST_SUPABASE_LOKAAL=1 npm run test:e2e
 supabase stop --no-backup
 ```
 
-Mailpit must run (it is no longer in the `-x` list). Playwright needs
+Mailpit must run (it is no longer in the `-x` list). A freshly started local
+Auth loads the templates from `supabase/templates/` in the background, so its
+first mails can still use Supabase's default template; both test runs first
+send trial invitations until the own template is used
+(`tests/supabase/mailpit.ts`). Playwright needs
 Chromium (`npx playwright install chromium`).

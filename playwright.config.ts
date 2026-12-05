@@ -13,6 +13,7 @@ const supabase = lokaleSupabase();
 
 export default defineConfig({
   testDir: "e2e",
+  globalSetup: "./e2e/voorbereiding.ts",
   // Eén server met limieten in het geheugen: na elkaar.
   workers: 1,
   fullyParallel: false,
