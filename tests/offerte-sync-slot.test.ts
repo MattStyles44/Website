@@ -1,5 +1,6 @@
 import {
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -11,7 +12,11 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { metSyncSlot, syncSlotBestand } from "@/lib/offerte/sync-slot";
+import {
+  haalVerlatenSlotWeg,
+  metSyncSlot,
+  syncSlotBestand,
+} from "@/lib/offerte/sync-slot";
 
 let map: string;
 let slot: string;
@@ -141,5 +146,33 @@ describe("metSyncSlot", () => {
       }),
     ).rejects.toThrow("mis");
     await expect(readFile(slot)).rejects.toThrow(/ENOENT/);
+  });
+
+  it("neemt een verlaten slot over via hernoemen, en laat geen bestanden achter", async () => {
+    await slotVan({ host: "andere-host", pid: 1 }, 6 * 60 * 1000);
+    expect((await metSyncSlot(map, klaar)).uitgevoerd).toBe(true);
+    expect(await readdir(map)).toEqual([]);
+  });
+});
+
+describe("haalVerlatenSlotWeg", () => {
+  it("haalt het verlaten slot weg als de token klopt", async () => {
+    await slotVan({ token: "verlaten" });
+    expect(await haalVerlatenSlotWeg(slot, "verlaten")).toBe(true);
+    expect(await readdir(map)).toEqual([]);
+  });
+
+  it("zet een intussen nieuw slot van een ander terug", async () => {
+    // Tussen het oordeel "verlaten" en het weghalen nam een ander het over.
+    await slotVan({ host: "andere-host", token: "nieuwe-houder" });
+    expect(await haalVerlatenSlotWeg(slot, "verlaten")).toBe(false);
+    expect(await readdir(map)).toEqual([syncSlotBestand]);
+    expect(JSON.parse(await readFile(slot, "utf8")).token).toBe(
+      "nieuwe-houder",
+    );
+  });
+
+  it("vindt het goed als het slot al weg is", async () => {
+    expect(await haalVerlatenSlotWeg(slot, "verlaten")).toBe(true);
   });
 });

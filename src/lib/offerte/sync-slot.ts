@@ -17,7 +17,16 @@
  * juistheid hangt er niet van af.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm, stat, utimes } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+} from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 
@@ -107,6 +116,39 @@ async function isVerlaten(
 }
 
 /**
+ * Haalt een verlaten slot weg zonder venster: eerst in één keer opzij
+ * zetten (hernoemen naar een unieke naam), dan pas de token controleren.
+ * Was het intussen het nieuwe slot van een ander, dan komt dat terug (link:
+ * overschrijft niets). Geeft true als het verlaten slot weg is.
+ */
+export async function haalVerlatenSlotWeg(
+  slot: string,
+  verlatenToken: string | undefined,
+): Promise<boolean> {
+  const opzij = `${slot}.verlaten-${randomUUID()}`;
+  try {
+    await rename(slot, opzij);
+  } catch (fout) {
+    // Al weg: dan is het vrij.
+    if ((fout as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw fout;
+  }
+  const inhoud = await leesSlot(opzij);
+  if (inhoud?.token === verlatenToken) {
+    await rm(opzij, { force: true });
+    return true;
+  }
+  try {
+    await link(opzij, slot);
+  } catch {
+    // Er staat alweer een slot; de hartslag van de vorige houder meldt dat
+    // hij het kwijt is. De synchronisatie is idempotent.
+  }
+  await rm(opzij, { force: true });
+  return false;
+}
+
+/**
  * Voert `werk` uit met het slot in DATA_DIR, of niet als een ander het heeft
  * (`uitgevoerd: false`).
  */
@@ -146,12 +188,12 @@ export async function metSyncSlot<T>(
       if (poging > 0) return { uitgevoerd: false };
       const oordeel = await isVerlaten(slot, opties);
       if (oordeel?.verlaten === false) return { uitgevoerd: false };
-      // Verlaten: alleen weghalen als het nog hetzelfde slot is.
+      // Verlaten: weghalen, maar alleen als het nog hetzelfde slot is.
       if (
         oordeel !== undefined &&
-        (await leesSlot(slot))?.token === oordeel.token
+        !(await haalVerlatenSlotWeg(slot, oordeel.token))
       ) {
-        await rm(slot, { force: true });
+        return { uitgevoerd: false };
       }
     }
   }
