@@ -186,6 +186,10 @@ for the dashboard. The form never fails because of Supabase.
   `after()`) is the request written to Supabase, together with the outcome
   of the internal mail (`mail_mislukt`). The visitor never waits for
   Supabase. If the disk failed, the copy is still tried with the same id.
+  Only in the emergency where both the disk and the internal mail failed
+  does the form wait for the copy (at most 15 seconds): if it succeeds, the
+  request counts as stored and the visitor is told not to send it again
+  (no duplicate request); otherwise they get the error message.
 - **Per request** (`src/lib/offerte/supabase-opslag.ts`): first the files go
   into the bucket `bijlagen` under `<id>/<bestand>` (content type from
   `opslagTypen`, not the browser's type), then one call to
@@ -194,11 +198,16 @@ for the dashboard. The form never fails because of Supabase.
   rows; a failure halfway leaves at most files without a request, which the
   next attempt overwrites. Everything is idempotent and leaves changes made
   by admins (status, `verdacht`, a handled mail) alone.
-- **Deleted and expired requests never come back.** `importeer_aanvraag()`
-  refuses an id in `verwijderde_aanvragen` (a tombstone table: only id and
-  time, no personal data, RLS on, server only) and a request past its
-  retention date (the same rule as `bewaren_tot`: received + 12 months in
-  UTC, 29 February becomes 28 February). The site uses the identical rule
+- **Deleted and expired requests never come back.** Deleting goes only
+  through `verwijder_aanvraag(id)` (server only), which writes the id to
+  `verwijderde_aanvragen` (a tombstone table: only id and time, no personal
+  data, RLS on, server only) and deletes the request in one transaction.
+  `importeer_aanvraag()` refuses a tombstoned id and a request past its
+  retention date, but an existing request always wins (`bestond`, nothing
+  removed). Both take the same per-id lock, so an import cannot overtake a
+  deletion that is not committed yet (tested with two connections). The
+  retention date follows the rule of `bewaren_tot`: received + 12 months in
+  UTC, 29 February becomes 28 February. The site uses the identical rule
   (`bewaarGrens()` in `src/lib/offerte/opslag.ts`, checked against Postgres
   by `test:db`) for clean-up on disk and in the sync. Uploaded files of a
   refused request are removed again.
@@ -257,13 +266,15 @@ for the dashboard. The form never fails because of Supabase.
   `/api/health/aanvragen` would keep alerting, and without Supabase the
   marker is the only signal. Until then, the sync does not undo a handled
   mail (it checks the `mail_afgehandeld` log entry).
-- **Clean-up (phase 6):** an attachment's file lives in the bucket under
-  `<aanvraag_id>/`. Deleting a request (and its `bijlagen` rows, by cascade)
-  does not delete those files. First delete the files under `<aanvraag_id>/`
-  through the Storage API, then delete the request, and **write its id to
-  `verwijderde_aanvragen` in the same step** (also for an early deletion on
-  request, e.g. under the GDPR): otherwise the sync puts it back from disk.
-  Delete it from disk too. Tombstones may go once the retention period plus
+- **Clean-up (phase 6):** delete a request only with
+  `verwijder_aanvraag(id)` (also for an early deletion on request, e.g.
+  under the GDPR): it writes the tombstone and deletes the request (and its
+  `bijlagen` rows and notes, by cascade) in one transaction, so the sync
+  never puts it back from disk. **Then** delete its files under
+  `<aanvraag_id>/` through the Storage API (deleting rows does not delete
+  files). A late upload of the same id (a form or sync that was still
+  running) is removed again by the `verwijderd` route in
+  `supabaseOpslag.zet`. Delete the request from disk too. Tombstones may go once the retention period plus
   a margin has passed (the request cannot be on disk anymore). Also remove
   folders in the bucket without a request (left by a write that failed
   halfway) once they are past the retention period. Call
