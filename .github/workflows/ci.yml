@@ -91,6 +91,14 @@ jobs:
       TEST_SUPABASE_URL: http://127.0.0.1:54321
       TEST_SUPABASE_LOKAAL: 1
     steps:
+      # De poorten van de lokale Supabase (54321-54329) liggen in het bereik
+      # dat Linux voor uitgaande verbindingen gebruikt. Pakt een verbinding
+      # (npm, het downloaden van de images) toevallig 54322, dan kan Docker
+      # de database niet starten ("address already in use"). Daarom die
+      # poorten vooraf reserveren.
+      - name: Poorten voor Supabase reserveren
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54321-54329
+
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
