@@ -3,8 +3,11 @@
  * en de twee e-mails. Alles wat van buiten komt (opslag, transport, limiter,
  * tijd, id) wordt meegegeven, zodat de verwerking los te testen is.
  *
- * Volgorde: eerst bewaren, dan mailen. Mislukt de mail, dan is de aanvraag
- * niet weg: die staat op de server, en het log noemt het nummer.
+ * Volgorde: eerst bewaren, dan mailen, dan antwoorden. Mislukt de mail, dan
+ * is de aanvraag niet weg: die staat op de server, en het log noemt het
+ * nummer. Pas na het antwoord gaat er een kopie naar Supabase (`kopie`, via
+ * `naAntwoord`), met de uitkomst van de mail erbij; zo wacht de bezoeker
+ * nooit op Supabase.
  */
 import { site } from "@/content/site";
 import {
@@ -19,7 +22,8 @@ import {
   type Velden,
 } from "@/lib/offerte/aanvraag";
 import { maakBevestigingsMail, maakInterneMail } from "@/lib/offerte/emails";
-import type { AanvraagOpslag } from "@/lib/offerte/opslag";
+import type { AanvraagKopie } from "@/lib/offerte/kies-opslag";
+import type { AanvraagOpslag, TeBewarenAanvraag } from "@/lib/offerte/opslag";
 import { limietSleutel } from "@/lib/offerte/ip";
 import { spamSoort } from "@/lib/offerte/spam";
 import {
@@ -51,6 +55,13 @@ const berichten = {
   bewaardZonderMail: `Bedankt, we hebben je aanvraag ontvangen en bewaard. Door een storing kregen we hem niet per e-mail binnen; we nemen zo snel mogelijk contact met je op. Je hoeft de aanvraag niet opnieuw te versturen.`,
   geenBevestiging: `Bedankt, we hebben je aanvraag ontvangen. Alleen de bevestiging per e-mail lukte niet: controleer of je e-mailadres klopt. Je hoeft de aanvraag niet opnieuw te versturen. ${site.reactiebelofte}.`,
 } as const;
+
+/**
+ * Zo lang wacht het formulier op Supabase, alleen als schijf én mail
+ * mislukten. Duurt het langer, dan krijgt de bezoeker de foutmelding (de
+ * kopie loopt door).
+ */
+export const kopieWachttijdMs = 15_000;
 
 /** Wachttijden tussen de pogingen om een mail te versturen (3 pogingen). */
 export const mailWachttijden = [500, 2000] as const;
@@ -118,8 +129,55 @@ export async function verwerkAanvraag(
     maakId: () => string;
     /** Wachten tussen mailpogingen; tests geven een directe versie mee. */
     wacht?: (ms: number) => Promise<void>;
+    /** De kopie in Supabase (als die is ingesteld). */
+    kopie?: AanvraagKopie;
+    /**
+     * Voert werk uit na het antwoord aan de bezoeker (in de Server Action:
+     * `after` van Next.js). Zonder: meteen, op de achtergrond.
+     */
+    naAntwoord?: (werk: () => Promise<void>) => void;
+    /** Hoe lang het noodgeval (schijf en mail mislukt) op de kopie wacht. */
+    kopieWachttijdMs?: number;
   },
 ): Promise<VerwerkResultaat> {
+  const naAntwoord =
+    deps.naAntwoord ??
+    ((werk: () => Promise<void>) => {
+      void werk();
+    });
+  /** Zet de aanvraag na het antwoord ook in Supabase. */
+  const kopieer = (
+    aanvraag: TeBewarenAanvraag,
+    stand: { mailMislukt: boolean; opSchijf: boolean },
+  ) => {
+    const kopie = deps.kopie;
+    if (kopie !== undefined) {
+      naAntwoord(async () => {
+        await kopie.zet(aanvraag, stand);
+      });
+    }
+  };
+  /** Zet de aanvraag nu in Supabase en wacht daar (begrensd) op; true als hij erin staat. */
+  const kopieerNu = async (aanvraag: TeBewarenAanvraag): Promise<boolean> => {
+    const kopie = deps.kopie;
+    if (kopie === undefined) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const teLaat = new Promise<false>((klaar) => {
+      timer = setTimeout(
+        () => klaar(false),
+        deps.kopieWachttijdMs ?? kopieWachttijdMs,
+      );
+    });
+    try {
+      return await Promise.race([
+        kopie.zet(aanvraag, { mailMislukt: true, opSchijf: false }),
+        teLaat,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   // 1. Honeypot: zeker een bot. Doen alsof alles goed ging, zonder iets te
   //    bewaren, te mailen of de limiet te gebruiken.
   const spam = spamSoort(invoer.velden);
@@ -158,17 +216,19 @@ export async function verwerkAanvraag(
   //     verwerking (mail): liever een spammail dan een verloren klant.
   if (spam === "te-snel") {
     const id = deps.maakId();
+    const verdacht: TeBewarenAanvraag = {
+      id,
+      ontvangen: deps.nu,
+      aanvraag: aanvraag.aanvraag,
+      bijlagen: gekozenBestanden(invoer.bestanden).map(alsBijlage),
+      verdacht: true,
+    };
     try {
-      const plek = await deps.opslag.bewaar({
-        id,
-        ontvangen: deps.nu,
-        aanvraag: aanvraag.aanvraag,
-        bijlagen: gekozenBestanden(invoer.bestanden).map(alsBijlage),
-        verdacht: true,
-      });
+      const plek = await deps.opslag.bewaar(verdacht);
       console.info(
         `Offerteaanvraag ${id}: verdacht (te snel ingevuld), niet gemaild. Bewaard in ${plek}.`,
       );
+      kopieer(verdacht, { mailMislukt: false, opSchijf: true });
       return { status: "ok", bericht: berichten.ok };
     } catch (fout) {
       console.error(
@@ -182,14 +242,15 @@ export async function verwerkAanvraag(
   //    mailen, met die waarschuwing erin: de mail is dan het enige exemplaar.
   const id = deps.maakId();
   const bijlagen = gekozenBestanden(invoer.bestanden).map(alsBijlage);
+  const teBewaren: TeBewarenAanvraag = {
+    id,
+    ontvangen: deps.nu,
+    aanvraag: aanvraag.aanvraag,
+    bijlagen,
+  };
   let plek: string | undefined;
   try {
-    plek = await deps.opslag.bewaar({
-      id,
-      ontvangen: deps.nu,
-      aanvraag: aanvraag.aanvraag,
-      bijlagen,
-    });
+    plek = await deps.opslag.bewaar(teBewaren);
   } catch (fout) {
     console.error(
       `Offerteaanvraag ${id}: NIET bewaard; de interne mail is het enige exemplaar.`,
@@ -220,15 +281,30 @@ export async function verwerkAanvraag(
       deps.wacht,
     );
   } catch (fout) {
+    if (plek === undefined) {
+      // Noodgeval: niet op schijf en niet gemaild. Alleen hier wachten we
+      // (begrensd) op de kopie in Supabase: lukt die, dan is de aanvraag
+      // toch bewaard en hoeft de bezoeker niets opnieuw te versturen (wat
+      // anders een dubbele aanvraag zou geven).
+      const inSupabase = await kopieerNu(teBewaren);
+      console.error(
+        inSupabase
+          ? `Offerteaanvraag ${id}: interne mail niet verstuurd en niet op schijf bewaard; staat alleen in Supabase.`
+          : `Offerteaanvraag ${id}: interne mail niet verstuurd en niet bewaard. De aanvraag is verloren.`,
+        fout,
+      );
+      return inSupabase
+        ? {
+            status: "ok-zonder-bevestiging",
+            bericht: berichten.bewaardZonderMail,
+          }
+        : { status: "fout", bericht: berichten.nietVerstuurd };
+    }
     console.error(
-      plek === undefined
-        ? `Offerteaanvraag ${id}: interne mail niet verstuurd en niet bewaard. De aanvraag is verloren.`
-        : `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
+      `Offerteaanvraag ${id}: interne mail niet verstuurd. De aanvraag staat in ${plek}.`,
       fout,
     );
-    if (plek === undefined) {
-      return { status: "fout", bericht: berichten.nietVerstuurd };
-    }
+    kopieer(teBewaren, { mailMislukt: true, opSchijf: true });
     // Bewaard, maar niet gemaild: zichtbaar maken voor /api/health/aanvragen,
     // zodat de monitoring alarm slaat. De klant hoeft niets opnieuw te doen.
     await deps.opslag.markeerMailMislukt(plek).catch((markeerFout: unknown) => {
@@ -242,6 +318,7 @@ export async function verwerkAanvraag(
       bericht: berichten.bewaardZonderMail,
     };
   }
+  kopieer(teBewaren, { mailMislukt: false, opSchijf: plek !== undefined });
   try {
     await verstuurMetHerhaling(
       deps.transport,

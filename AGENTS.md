@@ -44,7 +44,7 @@ Een taak is pas af als deze vijf checks slagen: `lint`, `typecheck`, `format:che
 
 - **Next.js 16:** lees de relevante gids in `node_modules/next/dist/docs/` voordat je een API gebruikt (zie het blok bovenaan). Middleware heet in deze versie `proxy.ts`.
 - **Server Components** zijn de standaard. Gebruik `"use client"` alleen voor interactie, en houd die componenten klein.
-- **Omgevingsvariabelen** alleen via `src/env.ts`. Nergens anders `process.env` lezen. Nieuwe variabelen ook toevoegen aan `.env.example`.
+- **Omgevingsvariabelen** alleen via `src/env.ts`. Nergens anders `process.env` lezen. Nieuwe variabelen ook toevoegen aan `.env.example`. Enige uitzondering: `process.env.NEXT_RUNTIME` in `src/instrumentation.ts`. Dat is een constante die Next.js bij de build invult, geen instelling; alleen letterlijk daar kan de bundler de Node-code uit de edge-bundel weglaten.
 - **Invoer valideren** met zod, zowel in het formulier als op de server (Server Actions en route handlers).
 - **TypeScript:** geen `any`, geen `@ts-ignore`.
 - **Kleuren en lettertypen** alleen via de merk-tokens uit `docs/merk.md` (Tailwind `@theme`). Geen losse hex-codes in componenten.

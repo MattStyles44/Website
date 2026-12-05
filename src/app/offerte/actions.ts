@@ -2,12 +2,13 @@
 
 import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
+import { after } from "next/server";
 
 import { env } from "@/env";
 import { standaardTransport } from "@/lib/mail";
 import type { Velden } from "@/lib/offerte/aanvraag";
 import { bezoekerIp } from "@/lib/offerte/ip";
-import { kiesOpslag } from "@/lib/offerte/opslag";
+import { kiesKopie, kiesOpslag } from "@/lib/offerte/kies-opslag";
 import { maakRateLimiter } from "@/lib/offerte/spam";
 import type { Bestand } from "@/lib/offerte/uploads";
 import { verwerkAanvraag, type VerwerkResultaat } from "@/lib/offerte/verwerk";
@@ -17,6 +18,8 @@ import { verwerkAanvraag, type VerwerkResultaat } from "@/lib/offerte/verwerk";
 // geldt voor alle bezoekers (en begint opnieuw na een herstart).
 const limiter = maakRateLimiter({ max: 5, vensterMs: 60 * 60 * 1000 });
 const opslag = kiesOpslag(env);
+// De kopie in Supabase (als die is ingesteld); gaat pas na het antwoord.
+const kopie = kiesKopie(env);
 
 /** Server Action voor het offerteformulier, met de signatuur van `useActionState`. */
 export async function verstuurOfferte(
@@ -50,6 +53,8 @@ export async function verstuurOfferte(
       limiter,
       nu: new Date(),
       maakId: randomUUID,
+      kopie,
+      naAntwoord: (werk) => after(werk),
     },
   );
 }
