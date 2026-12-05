@@ -196,6 +196,25 @@ describe("inloggen met code-app", () => {
     expect((await leesSessie(client))?.aal).toBe("aal1");
   });
 
+  it("telt mislukte codes duurzaam; leegmaken kan alleen met aal2", async () => {
+    const client = nieuweClient();
+    await inloggenMetWachtwoord(client, medewerker.email);
+    const eerste = await client.rpc("registreer_mislukte_code");
+    expect(eerste.error).toBeNull();
+    const tweede = await client.rpc("registreer_mislukte_code");
+    expect(tweede.data).toBe((eerste.data as number) + 1);
+    expect((await client.rpc("aantal_mislukte_codes")).data).toBe(tweede.data);
+    // Met alleen een wachtwoord: niet leeg te maken.
+    expect((await client.rpc("wis_mislukte_codes")).error).not.toBeNull();
+    const volledig = await inloggenVolledig(medewerker);
+    expect((await volledig.rpc("wis_mislukte_codes")).error).toBeNull();
+    expect((await volledig.rpc("aantal_mislukte_codes")).data).toBe(0);
+    // De tabel zelf is voor niemand rechtstreeks te lezen.
+    expect(
+      (await volledig.from("mislukte_codes").select("*")).error,
+    ).not.toBeNull();
+  });
+
   it("vereist aal2 om het wachtwoord te wijzigen als er een code-app is", async () => {
     const client = nieuweClient();
     await inloggenMetWachtwoord(client, eigenaar.email);
@@ -282,6 +301,64 @@ describe("beheerders beheren met de JWT van de eigenaar", () => {
     aangemaakt.unshift(id);
     const { data: account } = await service.auth.admin.getUserById(id);
     expect(account.user?.email).toBe(adres);
+  });
+
+  it("zoekt een bestaand account op zonder iets aan te maken of een link ongeldig te maken", async () => {
+    const uitnodiger = supabaseUitnodiger(service);
+    // Onbekend adres: niets gevonden, en er komt ook geen account bij.
+    const onbekend = `onbekend-${randomUUID()}@voorbeeld.test`;
+    expect(await uitnodiger.zoekOnbevestigd(onbekend)).toMatchObject({
+      fout: "mislukt",
+    });
+    const { data: lijst } = await service.auth.admin.listUsers({
+      perPage: 1000,
+    });
+    expect(lijst.users.some((u) => u.email === onbekend)).toBe(false);
+
+    // Onbevestigd account met een uitnodigingslink: de link blijft werken.
+    const adres = `nog-niet-${randomUUID()}@voorbeeld.test`;
+    const link = await service.auth.admin.generateLink({
+      type: "invite",
+      email: adres,
+    });
+    if (link.error) throw link.error;
+    aangemaakt.unshift(link.data.user.id);
+    expect(await uitnodiger.zoekOnbevestigd(adres)).toEqual({
+      id: link.data.user.id,
+    });
+    const client = nieuweClient();
+    const { error } = await client.auth.verifyOtp({
+      token_hash: link.data.properties.hashed_token,
+      type: "invite",
+    });
+    expect(error).toBeNull();
+    // Nu in gebruik.
+    expect(await uitnodiger.zoekOnbevestigd(adres)).toMatchObject({
+      fout: "bevestigd",
+    });
+  });
+
+  it("zet een plus-adres correct in de link uit de mail", async () => {
+    const client = await inloggenVolledig(eigenaar);
+    const adres = `jan+beheer-${randomUUID()}@voorbeeld.test`;
+    const vooraf = await bekendeMails(mailpit, adres);
+    const uitkomst = await nodigBeheerderUit(afhankelijkheden(client), {
+      naam: "Proef Plus",
+      email: adres,
+      rol: "medewerker",
+    });
+    expect(uitkomst).toEqual({ ok: true, waarde: "uitgenodigd" });
+    const { data } = await service
+      .from("beheerders")
+      .select("user_id")
+      .eq("naam", "Proef Plus");
+    for (const rij of data ?? [])
+      aangemaakt.unshift((rij as { user_id: string }).user_id);
+
+    const link = await linkUitMail(mailpit, adres, vooraf);
+    // Het + moet als %2B in de link staan; anders wordt het een spatie.
+    expect(link.search).toContain("%2B");
+    expect(link.searchParams.get("email")).toBe(adres);
   });
 
   it("weigert een adres waarvan het account al in gebruik is", async () => {
