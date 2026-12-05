@@ -15,7 +15,7 @@
     </p>
     <p>
       <a
-        href="{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=invite&email={{ .Email }}"
+        href="{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=invite&email={{ .Email | urlquery }}"
         style="
           display: inline-block;
           background: #006d9a;
