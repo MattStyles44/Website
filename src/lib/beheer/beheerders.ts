@@ -109,20 +109,21 @@ export function supabaseUitnodiger(service: SupabaseClient): Uitnodiger {
       return { id: data.user.id };
     },
     async zoekOnbevestigd(email) {
-      // Geeft voor een nog niet geaccepteerd account de gebruiker terug (en
-      // maakt geen nieuwe aan: het adres bestaat al). Een account dat al in
-      // gebruik is, weigert Supabase met email_exists.
-      const { data, error } = await service.auth.admin.generateLink({
-        type: "invite",
-        email,
+      // Via de databasefunctie zoek_account (alleen service_role): maakt niets
+      // aan en laat een eerdere uitnodigingslink geldig.
+      const { data, error } = await service.rpc("zoek_account", {
+        adres: email,
       });
-      if (error || data.user === null) {
-        return {
-          fout: error?.code === "email_exists" ? "bevestigd" : "mislukt",
-          melding: error?.message ?? "geen gebruiker",
-        };
+      if (error) return { fout: "mislukt", melding: error.message };
+      const rij = (Array.isArray(data) ? data[0] : undefined) as
+        { id?: unknown; bevestigd?: unknown } | undefined;
+      if (rij === undefined || typeof rij.id !== "string") {
+        return { fout: "mislukt", melding: "geen account gevonden" };
       }
-      return { id: data.user.id };
+      if (rij.bevestigd === true) {
+        return { fout: "bevestigd", melding: "account al in gebruik" };
+      }
+      return { id: rij.id };
     },
     async stuurMail(email) {
       const { error } = await service.auth.admin.inviteUserByEmail(email);
