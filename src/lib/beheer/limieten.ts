@@ -20,6 +20,8 @@
  *   inlog kost de bezoeker niets). Een poging die al door een limiet werd
  *   geweigerd, telt nergens meer mee: zo kan een geblokkeerd IP de
  *   limiet per e-mailadres niet verder opdrijven.
+ * - Per IP krap, sitebreed minstens tien keer zo ruim in hetzelfde venster:
+ *   één IP kan de sitebrede limiet niet vullen.
  */
 import { limietSleutel } from "@/lib/offerte/ip";
 
@@ -47,6 +49,14 @@ export function maakTeller(opties: { max: number; vensterMs: number }) {
     isVol(sleutel: string, nu: number): boolean {
       return recent(sleutel, nu).length >= opties.max;
     },
+    /** Haalt één eerder getelde gebeurtenis (op tijdstip `tijd`) weer weg. */
+    verwijder(sleutel: string, tijd: number): void {
+      const lijst = tijden.get(sleutel);
+      const plek = lijst?.indexOf(tijd) ?? -1;
+      if (lijst === undefined || plek < 0) return;
+      lijst.splice(plek, 1);
+      if (lijst.length === 0) tijden.delete(sleutel);
+    },
     /** Telt één gebeurtenis. */
     tel(sleutel: string, nu: number): void {
       sindsOpruimen += 1;
@@ -71,11 +81,21 @@ export interface LimietInvoer {
   sleutel: string;
 }
 
+/** Een gereserveerde poging (zie `reserveer`). */
+export interface Reservering {
+  /**
+   * De poging lukte: trek hem weer af van de limieten per bezoeker (een
+   * geslaagde inlog kost niets). De sitebrede telling blijft: de poging ging
+   * wel naar Supabase.
+   */
+  geslaagd(): void;
+}
+
 /**
- * Een limiet voor pogingen bij Supabase Auth:
- * - `weiger`: vóór de poging; telt niets.
- * - `poging`: de poging gaat naar Supabase (telt voor de sitebrede limiet).
- * - `mislukt`: de poging mislukte (telt per IP, per IP+sleutel en per sleutel).
+ * Een limiet voor pogingen bij Supabase Auth. `reserveer` controleert en telt
+ * in één synchrone stap, vóór de eerste `await`: zo kunnen gelijktijdige
+ * verzoeken (Promise.all, tientallen tegelijk) nooit samen langs de limiet
+ * glippen. Een geweigerde poging telt nergens.
  */
 export function maakPogingLimiet(opties: {
   siteBreed: Venster;
@@ -88,37 +108,36 @@ export function maakPogingLimiet(opties: {
   const perIpEnSleutel = maakTeller(opties.perIpEnSleutel);
   const perSleutel = maakTeller(opties.perSleutel);
 
-  const sleutels = (invoer: LimietInvoer) => {
-    const sleutel = invoer.sleutel.trim().toLowerCase();
-    const ip = invoer.ip === undefined ? undefined : limietSleutel(invoer.ip);
-    return {
-      sleutel,
-      ip,
-      ipEnSleutel: ip === undefined ? undefined : `${ip} ${sleutel}`,
-    };
-  };
-
   return {
-    /** Of de poging nu geweigerd moet worden (zonder iets te tellen). */
-    weiger(invoer: LimietInvoer, nu: number): boolean {
-      const { sleutel, ip, ipEnSleutel } = sleutels(invoer);
-      return (
+    /** Weigert (undefined) of telt de poging meteen overal. */
+    reserveer(invoer: LimietInvoer, nu: number): Reservering | undefined {
+      const sleutel = invoer.sleutel.trim().toLowerCase();
+      const ip = invoer.ip === undefined ? undefined : limietSleutel(invoer.ip);
+      const ipEnSleutel = ip === undefined ? undefined : `${ip} ${sleutel}`;
+      if (
         site.isVol("site", nu) ||
         (ip !== undefined && perIp.isVol(ip, nu)) ||
         (ipEnSleutel !== undefined && perIpEnSleutel.isVol(ipEnSleutel, nu)) ||
         perSleutel.isVol(sleutel, nu)
-      );
-    },
-    /** De poging gaat naar Supabase. */
-    poging(nu: number): void {
+      ) {
+        return undefined;
+      }
       site.tel("site", nu);
-    },
-    /** De poging mislukte (of kost iets, zoals een herstelmail). */
-    mislukt(invoer: LimietInvoer, nu: number): void {
-      const { sleutel, ip, ipEnSleutel } = sleutels(invoer);
       if (ip !== undefined) perIp.tel(ip, nu);
       if (ipEnSleutel !== undefined) perIpEnSleutel.tel(ipEnSleutel, nu);
       perSleutel.tel(sleutel, nu);
+      let afgerond = false;
+      return {
+        geslaagd() {
+          if (afgerond) return;
+          afgerond = true;
+          if (ip !== undefined) perIp.verwijder(ip, nu);
+          if (ipEnSleutel !== undefined) {
+            perIpEnSleutel.verwijder(ipEnSleutel, nu);
+          }
+          perSleutel.verwijder(sleutel, nu);
+        },
+      };
     },
   };
 }
@@ -126,35 +145,50 @@ export function maakPogingLimiet(opties: {
 export type PogingLimiet = ReturnType<typeof maakPogingLimiet>;
 
 /**
- * Inloggen. Sitebreed 20 per 5 minuten: onder de standaard van Supabase
- * (30 per 5 minuten per IP voor inloggen en aanmelden).
+ * De limieten die in Supabase Cloud minstens moeten staan (Authentication >
+ * Rate Limits; zie README). Ze tellen per IP, en alle verzoeken komen van de
+ * server: het zijn dus limieten voor iedereen samen. De sitebrede limieten
+ * hieronder blijven er ruim onder.
+ */
+export const supabaseMinimaleLimieten = {
+  inloggen: { max: 150, vensterMs: 5 * minuut },
+  codes: { max: 150, vensterMs: 5 * minuut },
+  mails: { max: 50, vensterMs: uur },
+} as const;
+
+/**
+ * Inloggen. Per IP krap (5 mislukte pogingen per 5 minuten), sitebreed
+ * minstens tien keer zo ruim: één IP kan de site niet buitensluiten.
  */
 export const inlogLimieten = {
-  siteBreed: { max: 20, vensterMs: 5 * minuut },
-  perIp: { max: 20, vensterMs: kwartier },
+  siteBreed: { max: 100, vensterMs: 5 * minuut },
+  perIp: { max: 5, vensterMs: 5 * minuut },
   perIpEnSleutel: { max: 5, vensterMs: kwartier },
   perSleutel: { max: 50, vensterMs: uur },
 } as const;
 
 /**
- * Codes uit de code-app (sleutel: de gebruiker). Sitebreed 20 per 5
- * minuten: onder de standaard van Supabase (30 per 5 minuten per IP).
+ * Codes uit de code-app (sleutel: de gebruiker). Per gebruiker krap: 10
+ * mislukte codes per uur (zes cijfers raden lukt zo niet). Daarnaast telt de
+ * database de mislukte codes duurzaam (registreer_mislukte_code), met een
+ * mail en afmelden na `meldNaMislukteCodes`.
  */
 export const codeLimieten = {
-  siteBreed: { max: 20, vensterMs: 5 * minuut },
-  perIp: { max: 20, vensterMs: kwartier },
+  siteBreed: { max: 100, vensterMs: 5 * minuut },
+  perIp: { max: 5, vensterMs: 5 * minuut },
   perIpEnSleutel: { max: 5, vensterMs: kwartier },
-  perSleutel: { max: 50, vensterMs: uur },
+  perSleutel: { max: 10, vensterMs: uur },
 } as const;
 
-/**
- * Herstelmails. Elke aanvraag kost een mail en telt dus altijd. Sitebreed 20
- * per uur: onder de mail-limiet die in Supabase Cloud moet staan (30 per uur
- * met eigen SMTP, zie README).
- */
+/** Zoveel mislukte codes per uur (duurzaam geteld) mag een gebruiker hooguit. */
+export const maximaleMislukteCodes = 10;
+/** Na zoveel mislukte codes: mail aan de beheerder en afmelden. */
+export const meldNaMislukteCodes = 5;
+
+/** Herstelmails. Elke aanvraag kost een mail en telt dus altijd. */
 export const herstelLimieten = {
-  siteBreed: { max: 20, vensterMs: uur },
-  perIp: { max: 5, vensterMs: uur },
+  siteBreed: { max: 30, vensterMs: uur },
+  perIp: { max: 3, vensterMs: uur },
   perIpEnSleutel: { max: 3, vensterMs: uur },
   perSleutel: { max: 10, vensterMs: uur },
 } as const;
