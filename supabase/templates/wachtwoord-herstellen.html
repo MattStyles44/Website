@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="nl">
+  <body
+    style="font-family: Arial, sans-serif; color: #172746; line-height: 1.5"
+  >
+    <h1 style="font-size: 22px">Nieuw wachtwoord instellen</h1>
+    <p>Hoi,</p>
+    <p>
+      Je hebt gevraagd om een nieuw wachtwoord voor de beheeromgeving van de
+      website van SignUp Reclame.
+    </p>
+    <p>
+      <a
+        href="{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=recovery"
+        style="
+          display: inline-block;
+          background: #006d9a;
+          color: #ffffff;
+          padding: 12px 20px;
+          border-radius: 999px;
+          text-decoration: none;
+          font-weight: bold;
+        "
+        >Nieuw wachtwoord instellen</a
+      >
+    </p>
+    <p>
+      Je hebt daarna ook de code uit je code-app nodig. De link werkt één keer
+      en is een uur geldig.
+    </p>
+    <p>
+      Heb je dit niet zelf gevraagd? Dan kun je deze mail negeren; je wachtwoord
+      blijft hetzelfde.
+    </p>
+  </body>
+</html>

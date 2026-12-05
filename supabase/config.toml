@@ -1,12 +1,67 @@
 # Instellingen voor de Supabase-CLI. De CLI herkent aan dit bestand de map
 # supabase/ als project; `supabase link` en `supabase db push` passen daarna
 # de migraties in supabase/migrations toe op het gekoppelde project (Supabase
-# Cloud, regio Frankfurt). `supabase db start` start lokaal (Docker) een
-# Supabase-database met dezelfde migraties; zo test CI de toegangsregels op
-# echt Supabase. Al het andere staat op de standaardwaarden van de CLI.
-# Zie README.md, sectie "Admin area".
+# Cloud, regio Frankfurt). `supabase start` start lokaal (Docker) Supabase met
+# dezelfde migraties; zo testen CI en de tests de toegangsregels en het
+# inloggen op echt Supabase.
+#
+# Let op: dit bestand geldt alleen voor de lokale Supabase. Supabase Cloud
+# stel je in het dashboard in, met dezelfde keuzes (README.md, sectie
+# "Admin area: login").
 project_id = "signup-reclame"
 
 [db]
 # Gelijk aan Supabase Cloud.
 major_version = 17
+
+[auth]
+enabled = true
+# Het adres van de site. De links in de auth-mails (supabase/templates)
+# beginnen hiermee; in Supabase Cloud is dit https://www.sign-up.nl.
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/beheer/bevestigen"]
+# Alleen op uitnodiging: niemand kan zelf een account aanmaken.
+enable_signup = false
+enable_anonymous_sign_ins = false
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+jwt_expiry = 3600
+# Gelijk aan wachtwoordSchema in src/lib/beheer/schemas.ts.
+minimum_password_length = 12
+password_requirements = "letters_digits"
+
+[auth.rate_limit]
+# Lokaal ruim, zodat de tests uitnodigings- en herstelmails kunnen sturen.
+# In Supabase Cloud gelden de limieten van de eigen SMTP (Resend).
+email_sent = 100
+
+[auth.email]
+# Inloggen met e-mail en wachtwoord aan. Zelf een account aanmaken staat
+# uit via enable_signup onder [auth].
+enabled = true
+enable_confirmations = false
+double_confirm_changes = true
+secure_password_change = false
+max_frequency = "1s"
+otp_expiry = 3600
+
+[auth.email.template.invite]
+subject = "Je uitnodiging voor het beheer van SignUp Reclame"
+content_path = "./supabase/templates/uitnodiging.html"
+
+[auth.email.template.recovery]
+subject = "Nieuw wachtwoord voor het beheer van SignUp Reclame"
+content_path = "./supabase/templates/wachtwoord-herstellen.html"
+
+# Tweede stap met een code-app (TOTP). Verplicht voor elke beheerder: de
+# database geeft zonder aal2 niets prijs (supabase/migrations).
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.mfa.phone]
+enroll_enabled = false
+verify_enabled = false
