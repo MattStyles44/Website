@@ -10,22 +10,32 @@ import {
   aanvraagId,
   aanvraagRij,
   als,
+  bestaat,
   gebruikers,
+  openTestbestand,
+  sluitTestbestand,
+  terug,
   tweedeAanvraagId,
-  verbind,
   voegAanvraagToe,
-  zetTestgegevensKlaar,
 } from "./hulp";
 
 let db: Client;
+/**
+ * De eerste logregel van dit testbestand (die uit de vaste testgegevens).
+ * Andere testbestanden kunnen regels hebben vastgelegd; die tellen niet mee.
+ */
+let logboekVanaf = 0;
 
 beforeAll(async () => {
-  db = await verbind();
-  await zetTestgegevensKlaar(db);
+  db = await openTestbestand();
+  const { rows } = await db.query<{ id: string }>(
+    "select min(id) as id from public.logboek where actie = 'test_regel'",
+  );
+  logboekVanaf = Number(rows[0]?.id);
 });
 
 afterAll(async () => {
-  await db.end();
+  await sluitTestbestand(db);
 });
 
 const tabellen = [
@@ -38,6 +48,35 @@ const tabellen = [
 
 const geweigerd = /permission denied/;
 const rlsGeweigerd = /row-level security/;
+const bijlagePad = `${aanvraagId}/bijlage-1.jpg`;
+
+/** Logregels van één soort voor de testaanvraag (gezien als de testverbinding). */
+async function logregels(actie: string) {
+  const { rows } = await db.query<{
+    wie: string | null;
+    details: Record<string, unknown>;
+  }>(
+    `select wie, details from public.logboek
+     where actie = $1 and id >= $3
+       and (aanvraag_id = $2 or aanvraag_id is null)
+     order by id`,
+    [actie, aanvraagId, logboekVanaf],
+  );
+  return rows;
+}
+
+describe("vaste testgegevens", () => {
+  it("staan klaar, zodat 'ziet niets' ook echt iets bewijst", async () => {
+    for (const tabel of tabellen) {
+      expect(await aantal(db, `select * from public.${tabel}`)).toBeGreaterThan(
+        0,
+      );
+    }
+    expect(await aantal(db, "select * from storage.objects")).toBeGreaterThan(
+      1,
+    );
+  });
+});
 
 describe("anon (niet ingelogd)", () => {
   it.each(tabellen)("mag %s niet lezen", async (tabel) => {
@@ -68,30 +107,51 @@ describe("anon (niet ingelogd)", () => {
     });
   });
 
-  it("mag is_beheerder() niet aanroepen", async () => {
-    await als(db, "anon", undefined, async () => {
-      await expect(db.query("select public.is_beheerder()")).rejects.toThrow(
-        geweigerd,
-      );
-    });
+  it("mag de functies niet aanroepen", async () => {
+    for (const sql of [
+      "select public.is_beheerder()",
+      "select public.markeer_mail_afgehandeld('x')",
+      "select public.ruim_logboek_op()",
+    ]) {
+      await als(db, "anon", undefined, async () => {
+        await expect(db.query(sql)).rejects.toThrow(geweigerd);
+      });
+    }
   });
 });
 
-describe("ingelogd zonder beheerder te zijn", () => {
-  const wie = gebruikers.buitenstaander;
+describe.each([
+  ["ingelogd zonder beheerder te zijn", gebruikers.buitenstaander, "aal2"],
+  ["inactieve beheerder", gebruikers.inactief, "aal2"],
+  ["inactieve eigenaar", gebruikers.inactieveEigenaar, "aal2"],
+  ["actieve beheerder zonder MFA (aal1)", gebruikers.medewerker, "aal1"],
+  ["actieve eigenaar zonder MFA (aal1)", gebruikers.eigenaar, "aal1"],
+] as const)("%s", (_, wie, aal) => {
+  const alsDeze = <T>(werk: () => Promise<T>) =>
+    als(db, "authenticated", wie, werk, { aal });
 
   it.each(tabellen)("ziet niets in %s", async (tabel) => {
-    await als(db, "authenticated", wie, async () => {
+    await alsDeze(async () => {
       expect(await aantal(db, `select * from public.${tabel}`)).toBe(0);
     });
   });
 
-  it("kan geen status wijzigen", async () => {
-    await als(db, "authenticated", wie, async () => {
+  it("ziet geen bestanden in de opslag en is geen beheerder", async () => {
+    await alsDeze(async () => {
+      expect(await aantal(db, "select * from storage.objects")).toBe(0);
+      const { rows } = await db.query<{ ok: boolean }>(
+        "select public.is_beheerder() as ok, public.is_eigenaar() as eigenaar",
+      );
+      expect(rows[0]).toEqual({ ok: false, eigenaar: false });
+    });
+  });
+
+  it("kan status en verdacht niet wijzigen", async () => {
+    await alsDeze(async () => {
       expect(
         await aantal(
           db,
-          "update public.aanvragen set status = 'gewonnen' where id = $1",
+          "update public.aanvragen set status = 'gewonnen', verdacht = true where id = $1",
           [aanvraagId],
         ),
       ).toBe(0);
@@ -99,7 +159,7 @@ describe("ingelogd zonder beheerder te zijn", () => {
   });
 
   it("kan geen notitie toevoegen", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsDeze(async () => {
       await expect(
         db.query(
           "insert into public.notities (aanvraag_id, tekst) values ($1, 'hallo')",
@@ -109,64 +169,56 @@ describe("ingelogd zonder beheerder te zijn", () => {
     });
   });
 
-  it("ziet geen bijlagen in de opslag en is geen beheerder", async () => {
-    await als(db, "authenticated", wie, async () => {
-      expect(await aantal(db, "select * from storage.objects")).toBe(0);
-      const { rows } = await db.query<{ ok: boolean }>(
-        "select public.is_beheerder() as ok",
-      );
-      expect(rows[0]?.ok).toBe(false);
-    });
-  });
-});
-
-describe("inactieve beheerder", () => {
-  const wie = gebruikers.inactief;
-
-  it.each(tabellen)("ziet niets in %s", async (tabel) => {
-    await als(db, "authenticated", wie, async () => {
-      expect(await aantal(db, `select * from public.${tabel}`)).toBe(0);
+  it("kan een mislukte mail niet afhandelen", async () => {
+    await alsDeze(async () => {
+      await expect(
+        db.query("select public.markeer_mail_afgehandeld($1)", [aanvraagId]),
+      ).rejects.toThrow(/Alleen voor beheerders/);
     });
   });
 
-  it("ziet geen bijlagen in de opslag en kan niets wijzigen", async () => {
-    await als(db, "authenticated", wie, async () => {
-      expect(await aantal(db, "select * from storage.objects")).toBe(0);
+  it("kan geen beheerders toevoegen, wijzigen of verwijderen (ook niet zichzelf heractiveren)", async () => {
+    await alsDeze(async () => {
+      await expect(
+        db.query(
+          "insert into public.beheerders (user_id, naam) values ($1, 'Nieuw')",
+          [gebruikers.buitenstaander],
+        ),
+      ).rejects.toThrow(rlsGeweigerd);
+    });
+    await alsDeze(async () => {
       expect(
         await aantal(
           db,
-          "update public.aanvragen set status = 'gewonnen' where id = $1",
-          [aanvraagId],
+          "update public.beheerders set actief = true, rol = 'eigenaar' where user_id = $1",
+          [wie],
         ),
       ).toBe(0);
-      await expect(
-        db.query(
-          "insert into public.notities (aanvraag_id, tekst) values ($1, 'hallo')",
-          [aanvraagId],
-        ),
-      ).rejects.toThrow(rlsGeweigerd);
+      expect(
+        await aantal(db, "delete from public.beheerders where user_id = $1", [
+          gebruikers.medewerker,
+        ]),
+      ).toBe(0);
     });
   });
 });
 
-describe("actieve beheerder (medewerker)", () => {
+describe("actieve beheerder (medewerker, met MFA)", () => {
   const wie = gebruikers.medewerker;
+  const alsMedewerker = <T>(werk: () => Promise<T>) =>
+    als(db, "authenticated", wie, werk);
 
-  // Het logboek is nog leeg; zie de statuswijziging hieronder.
-  it.each(tabellen.filter((tabel) => tabel !== "logboek"))(
-    "leest %s",
-    async (tabel) => {
-      await als(db, "authenticated", wie, async () => {
-        expect(
-          await aantal(db, `select * from public.${tabel}`),
-        ).toBeGreaterThan(0);
-      });
-    },
-  );
+  it.each(tabellen)("leest %s", async (tabel) => {
+    await alsMedewerker(async () => {
+      expect(await aantal(db, `select * from public.${tabel}`)).toBeGreaterThan(
+        0,
+      );
+    });
+  });
 
   it("wijzigt de status: bijgewerkt en het logboek volgen vanzelf", async () => {
-    await als(db, "authenticated", wie, async () => {
-      // Zet bijgewerkt eerst (buiten RLS om) op een oude datum.
+    await alsMedewerker(async () => {
+      // Zet bijgewerkt eerst (als eigenaar van de tabel) op een oude datum.
       await db.query("reset role");
       await db.query(
         "update public.aanvragen set bijgewerkt = '2000-01-01' where id = $1",
@@ -181,59 +233,101 @@ describe("actieve beheerder (medewerker)", () => {
           [aanvraagId],
         ),
       ).toBe(1);
-
-      const na = await db.query<{ status: string; bijgewerkt: Date }>(
+      const { rows } = await db.query<{ status: string; bijgewerkt: Date }>(
         "select status, bijgewerkt from public.aanvragen where id = $1",
         [aanvraagId],
       );
-      expect(na.rows[0]?.status).toBe("in_behandeling");
-      expect(na.rows[0]?.bijgewerkt.getUTCFullYear()).not.toBe(2000);
-
-      const log = await db.query<{
-        wie: string;
-        actie: string;
-        details: { van: string; naar: string };
-      }>(
-        "select wie, actie, details from public.logboek where aanvraag_id = $1",
-        [aanvraagId],
-      );
-      expect(log.rows).toEqual([
-        {
-          wie,
-          actie: "status_gewijzigd",
-          details: { van: "nieuw", naar: "in_behandeling" },
-        },
+      expect(rows[0]?.status).toBe("in_behandeling");
+      expect(rows[0]?.bijgewerkt.getUTCFullYear()).not.toBe(2000);
+      expect(await logregels("status_gewijzigd")).toEqual([
+        { wie, details: { van: "nieuw", naar: "in_behandeling" } },
       ]);
     });
   });
 
   it("schrijft geen logregel als de status gelijk blijft", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await db.query(
         "update public.aanvragen set status = 'nieuw' where id = $1",
         [aanvraagId],
       );
-      expect(await aantal(db, "select * from public.logboek")).toBe(0);
+      expect(await logregels("status_gewijzigd")).toEqual([]);
     });
   });
 
-  it.each(["naam", "email", "verdacht", "grote_klus", "record", "bijgewerkt"])(
-    "kan kolom %s niet wijzigen",
-    async (kolom) => {
-      await als(db, "authenticated", wie, async () => {
-        await expect(
-          db.query(
-            `update public.aanvragen set ${kolom} = ${kolom} where id = $1`,
-            [aanvraagId],
-          ),
-        ).rejects.toThrow(geweigerd);
+  it("markeert een aanvraag als verdacht en terug, met logregels", async () => {
+    await alsMedewerker(async () => {
+      await db.query(
+        "update public.aanvragen set verdacht = true where id = $1",
+        [aanvraagId],
+      );
+      await db.query(
+        "update public.aanvragen set verdacht = false where id = $1",
+        [aanvraagId],
+      );
+      expect(await logregels("verdacht_gewijzigd")).toEqual([
+        { wie, details: { van: false, naar: true } },
+        { wie, details: { van: true, naar: false } },
+      ]);
+    });
+  });
+
+  it.each([
+    "naam",
+    "email",
+    "grote_klus",
+    "mail_mislukt",
+    "record",
+    "bijgewerkt",
+  ])("kan kolom %s niet wijzigen", async (kolom) => {
+    await alsMedewerker(async () => {
+      await expect(
+        db.query(
+          `update public.aanvragen set ${kolom} = ${kolom} where id = $1`,
+          [aanvraagId],
+        ),
+      ).rejects.toThrow(geweigerd);
+    });
+  });
+
+  it("handelt een mislukte mail af (alleen opheffen), met logregels", async () => {
+    await terug(db, async () => {
+      // De server markeert de mail als mislukt.
+      await db.query("set local role service_role");
+      await db.query(
+        "update public.aanvragen set mail_mislukt = true where id = $1",
+        [aanvraagId],
+      );
+      await db.query("reset role");
+      await alsMedewerker(async () => {
+        const eerste = await db.query<{ gewijzigd: boolean }>(
+          "select public.markeer_mail_afgehandeld($1) as gewijzigd",
+          [aanvraagId],
+        );
+        expect(eerste.rows[0]?.gewijzigd).toBe(true);
+        const tweede = await db.query<{ gewijzigd: boolean }>(
+          "select public.markeer_mail_afgehandeld($1) as gewijzigd",
+          [aanvraagId],
+        );
+        expect(tweede.rows[0]?.gewijzigd).toBe(false);
+        const { rows } = await db.query<{ mail_mislukt: boolean }>(
+          "select mail_mislukt from public.aanvragen where id = $1",
+          [aanvraagId],
+        );
+        expect(rows[0]?.mail_mislukt).toBe(false);
+        expect(await logregels("mail_mislukt")).toEqual([
+          { wie: null, details: {} },
+        ]);
+        expect(await logregels("mail_afgehandeld")).toEqual([
+          { wie, details: {} },
+        ]);
       });
-    },
-  );
+    });
+  });
 
   it("kan geen aanvraag invoegen of verwijderen", async () => {
     const rij = aanvraagRij("nieuwe-aanvraag-01");
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await expect(
         db.query(
           `insert into public.aanvragen
@@ -243,7 +337,7 @@ describe("actieve beheerder (medewerker)", () => {
         ),
       ).rejects.toThrow(geweigerd);
     });
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await expect(
         db.query("delete from public.aanvragen where id = $1", [aanvraagId]),
       ).rejects.toThrow(geweigerd);
@@ -251,40 +345,36 @@ describe("actieve beheerder (medewerker)", () => {
   });
 
   it("kan geen bijlagen invoegen, wijzigen of verwijderen", async () => {
-    await als(db, "authenticated", wie, async () => {
-      await expect(
-        db.query(
-          `insert into public.bijlagen (aanvraag_id, naam, type, bytes, opslagpad)
-           values ($1, 'x.pdf', 'application/pdf', 1, 'x/x.pdf')`,
-          [aanvraagId],
-        ),
-      ).rejects.toThrow(geweigerd);
-    });
-    await als(db, "authenticated", wie, async () => {
-      await expect(
-        db.query("update public.bijlagen set naam = 'y'"),
-      ).rejects.toThrow(geweigerd);
-    });
-    await als(db, "authenticated", wie, async () => {
-      await expect(db.query("delete from public.bijlagen")).rejects.toThrow(
-        geweigerd,
-      );
-    });
+    for (const sql of [
+      `insert into public.bijlagen (aanvraag_id, naam, type, bytes, opslagpad)
+       values ('${aanvraagId}', 'x.pdf', 'application/pdf', 1, '${aanvraagId}/x.pdf')`,
+      "update public.bijlagen set naam = 'y'",
+      "delete from public.bijlagen",
+    ]) {
+      await alsMedewerker(async () => {
+        await expect(db.query(sql)).rejects.toThrow(geweigerd);
+      });
+    }
   });
 
-  it("voegt een notitie toe met zichzelf als auteur", async () => {
-    await als(db, "authenticated", wie, async () => {
-      const { rows } = await db.query<{ auteur: string }>(
+  it("voegt een notitie toe met zichzelf als auteur, met logregel", async () => {
+    await alsMedewerker(async () => {
+      const { rows } = await db.query<{ id: string; auteur: string }>(
         `insert into public.notities (aanvraag_id, tekst)
-         values ($1, 'Klant teruggebeld') returning auteur`,
+         values ($1, 'Klant teruggebeld') returning id, auteur`,
         [aanvraagId],
       );
       expect(rows[0]?.auteur).toBe(wie);
+      // De notitie uit de vaste testgegevens staat er al (zonder wie).
+      const eigen = (await logregels("notitie_toegevoegd")).filter(
+        (regel) => regel.wie === wie,
+      );
+      expect(eigen).toEqual([{ wie, details: { notitie: rows[0]?.id } }]);
     });
   });
 
   it("kan geen notitie toevoegen namens een ander", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await expect(
         db.query(
           `insert into public.notities (aanvraag_id, auteur, tekst)
@@ -296,7 +386,7 @@ describe("actieve beheerder (medewerker)", () => {
   });
 
   it("kan geen lege notitie toevoegen", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await expect(
         db.query(
           "insert into public.notities (aanvraag_id, tekst) values ($1, '   ')",
@@ -307,56 +397,73 @@ describe("actieve beheerder (medewerker)", () => {
   });
 
   it("kan notities niet wijzigen of verwijderen", async () => {
-    await als(db, "authenticated", wie, async () => {
-      await expect(
-        db.query("update public.notities set tekst = 'anders'"),
-      ).rejects.toThrow(geweigerd);
-    });
-    await als(db, "authenticated", wie, async () => {
-      await expect(db.query("delete from public.notities")).rejects.toThrow(
-        geweigerd,
-      );
-    });
+    for (const sql of [
+      "update public.notities set tekst = 'anders'",
+      "delete from public.notities",
+    ]) {
+      await alsMedewerker(async () => {
+        await expect(db.query(sql)).rejects.toThrow(geweigerd);
+      });
+    }
   });
 
-  it("kan het logboek niet aanvullen, wijzigen of verwijderen", async () => {
+  it("kan het logboek niet aanvullen, wijzigen, verwijderen of opruimen", async () => {
     for (const sql of [
       "insert into public.logboek (actie) values ('nep')",
       "update public.logboek set actie = 'nep'",
       "delete from public.logboek",
       "truncate public.logboek",
+      "select public.ruim_logboek_op()",
     ]) {
-      await als(db, "authenticated", wie, async () => {
+      await alsMedewerker(async () => {
         await expect(db.query(sql)).rejects.toThrow(geweigerd);
       });
     }
   });
 
   it("leest alleen bijlagen uit de bucket bijlagen", async () => {
-    await als(db, "authenticated", wie, async () => {
-      const { rows } = await db.query<{ bucket_id: string }>(
-        "select bucket_id from storage.objects",
+    await alsMedewerker(async () => {
+      const { rows } = await db.query<{ bucket_id: string; name: string }>(
+        "select bucket_id, name from storage.objects",
       );
-      expect(rows).toEqual([{ bucket_id: "bijlagen" }]);
+      expect(rows).toEqual([{ bucket_id: "bijlagen", name: bijlagePad }]);
     });
   });
 
   it("kan geen bestanden in de opslag zetten, wijzigen of verwijderen", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await expect(
         db.query(
-          "insert into storage.objects (bucket_id, name) values ('bijlagen', 'nieuw.pdf')",
+          "insert into storage.objects (bucket_id, name) values ('bijlagen', $1)",
+          [`${aanvraagId}/nieuw.pdf`],
         ),
       ).rejects.toThrow(rlsGeweigerd);
     });
-    await als(db, "authenticated", wie, async () => {
-      expect(await aantal(db, "update storage.objects set name = 'x'")).toBe(0);
-      expect(await aantal(db, "delete from storage.objects")).toBe(0);
-    });
+    // Supabase kan direct wijzigen in storage-tabellen ook zelf weigeren
+    // (met een fout); hier telt alleen dat het bestand blijft staan.
+    for (const sql of [
+      "update storage.objects set name = 'weg.jpg'",
+      "delete from storage.objects",
+    ]) {
+      await alsMedewerker(async () => {
+        await db.query("savepoint poging");
+        try {
+          await db.query(sql);
+        } catch {
+          // Geweigerd met een fout: ook goed.
+        }
+        await db.query("rollback to savepoint poging");
+      });
+    }
+    expect(
+      await bestaat(db, "select 1 from storage.objects where name = $1", [
+        bijlagePad,
+      ]),
+    ).toBe(true);
   });
 
   it("kan geen beheerders toevoegen, wijzigen of verwijderen", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       await expect(
         db.query(
           "insert into public.beheerders (user_id, naam) values ($1, 'Nieuw')",
@@ -364,7 +471,7 @@ describe("actieve beheerder (medewerker)", () => {
         ),
       ).rejects.toThrow(rlsGeweigerd);
     });
-    await als(db, "authenticated", wie, async () => {
+    await alsMedewerker(async () => {
       expect(
         await aantal(
           db,
@@ -381,11 +488,13 @@ describe("actieve beheerder (medewerker)", () => {
   });
 });
 
-describe("eigenaar", () => {
+describe("eigenaar (met MFA)", () => {
   const wie = gebruikers.eigenaar;
+  const alsEigenaar = <T>(werk: () => Promise<T>) =>
+    als(db, "authenticated", wie, werk);
 
-  it("voegt een beheerder toe, wijzigt en verwijdert er een", async () => {
-    await als(db, "authenticated", wie, async () => {
+  it("voegt een beheerder toe, wijzigt en verwijdert er een, met logregels", async () => {
+    await alsEigenaar(async () => {
       expect(
         await aantal(
           db,
@@ -400,16 +509,62 @@ describe("eigenaar", () => {
           [gebruikers.medewerker],
         ),
       ).toBe(1);
+      // Alleen de naam wijzigen geeft geen logregel.
+      await db.query(
+        "update public.beheerders set naam = 'Andere naam' where user_id = $1",
+        [gebruikers.eigenaar],
+      );
       expect(
         await aantal(db, "delete from public.beheerders where user_id = $1", [
           gebruikers.inactief,
         ]),
       ).toBe(1);
+
+      expect(await logregels("beheerder_toegevoegd")).toContainEqual({
+        wie,
+        details: {
+          beheerder: gebruikers.buitenstaander,
+          rol: "medewerker",
+          actief: true,
+        },
+      });
+      expect(await logregels("beheerder_gewijzigd")).toEqual([
+        {
+          wie,
+          details: {
+            beheerder: gebruikers.medewerker,
+            van: { rol: "medewerker", actief: true },
+            naar: { rol: "medewerker", actief: false },
+          },
+        },
+      ]);
+      expect(await logregels("beheerder_verwijderd")).toEqual([
+        {
+          wie,
+          details: {
+            beheerder: gebruikers.inactief,
+            rol: "medewerker",
+            actief: false,
+          },
+        },
+      ]);
+    });
+  });
+
+  it("heractiveert een inactieve eigenaar", async () => {
+    await alsEigenaar(async () => {
+      expect(
+        await aantal(
+          db,
+          "update public.beheerders set actief = true where user_id = $1",
+          [gebruikers.inactieveEigenaar],
+        ),
+      ).toBe(1);
     });
   });
 
   it("kan user_id van een beheerder niet wijzigen", async () => {
-    await als(db, "authenticated", wie, async () => {
+    await alsEigenaar(async () => {
       await expect(
         db.query(
           "update public.beheerders set user_id = $1 where user_id = $2",
@@ -425,7 +580,7 @@ describe("eigenaar", () => {
       "update public.beheerders set actief = false where user_id = $1",
       "delete from public.beheerders where user_id = $1",
     ]) {
-      await als(db, "authenticated", wie, async () => {
+      await alsEigenaar(async () => {
         await expect(db.query(sql, [wie])).rejects.toThrow(
           /minstens één actieve eigenaar/,
         );
@@ -433,8 +588,8 @@ describe("eigenaar", () => {
     }
   });
 
-  it("kan zichzelf degraderen als er een andere eigenaar is", async () => {
-    await als(db, "authenticated", wie, async () => {
+  it("kan zichzelf degraderen als er een andere actieve eigenaar is", async () => {
+    await alsEigenaar(async () => {
       await db.query(
         "update public.beheerders set rol = 'eigenaar' where user_id = $1",
         [gebruikers.medewerker],
@@ -493,29 +648,6 @@ describe("service_role (de server)", () => {
       await als(db, "service_role", undefined, async () => {
         await expect(db.query(sql)).rejects.toThrow(geweigerd);
       });
-    }
-  });
-});
-
-describe("het logboek blijft ook voor de eigenaar van de database staan", () => {
-  it("weigert wijzigen, verwijderen en leegmaken via de triggers", async () => {
-    await db.query("begin");
-    try {
-      await db.query(
-        "insert into public.logboek (actie, aanvraag_id) values ('test', $1)",
-        [aanvraagId],
-      );
-      await db.query("savepoint s");
-      for (const sql of [
-        "update public.logboek set actie = 'nep'",
-        "delete from public.logboek",
-        "truncate public.logboek",
-      ]) {
-        await expect(db.query(sql)).rejects.toThrow(/alleen worden aangevuld/);
-        await db.query("rollback to savepoint s");
-      }
-    } finally {
-      await db.query("rollback");
     }
   });
 });

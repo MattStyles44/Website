@@ -3,13 +3,19 @@
 --
 -- Toegang in het kort:
 --   anon            niets.
---   authenticated   alleen als actieve beheerder (tabel beheerders):
---                   aanvragen en bijlagen lezen, de status van een aanvraag
---                   wijzigen, notities lezen en toevoegen, het logboek lezen.
---                   Alleen een eigenaar beheert de beheerders.
+--   authenticated   alleen als actieve beheerder (tabel beheerders) die met
+--                   MFA is ingelogd (aal2 in de JWT): aanvragen en bijlagen
+--                   lezen, status en verdacht van een aanvraag wijzigen, een
+--                   mislukte mail als afgehandeld markeren, notities lezen en
+--                   toevoegen, het logboek lezen. Alleen een eigenaar beheert
+--                   de beheerders.
 --   service_role    de server (geheime sleutel): omzeilt RLS en voegt
 --                   aanvragen en bijlagen toe. Ook die kan het logboek niet
---                   wijzigen of leegmaken.
+--                   wijzigen of leegmaken; alleen regels na de bewaartermijn
+--                   opruimen (ruim_logboek_op).
+--
+-- Elke wijziging die ertoe doet (status, verdacht, mislukte mail, notities,
+-- beheerders) komt via triggers vanzelf in het logboek.
 --
 -- Supabase geeft anon en authenticated standaard alle rechten op nieuwe
 -- tabellen en functies in public. Daarom trekt deze migratie die eerst in en
@@ -48,6 +54,10 @@ create table public.aanvragen (
   status public.aanvraag_status not null default 'nieuw',
   -- Verdacht als spam (te snel ingevuld); apart van de status.
   verdacht boolean not null default false,
+  -- De interne mail van deze aanvraag is niet aangekomen (markeerMailMislukt
+  -- in opslag.ts). De server zet hem; een beheerder heft hem op met
+  -- markeer_mail_afgehandeld() nadat de aanvraag is opgepakt.
+  mail_mislukt boolean not null default false,
   grote_klus boolean not null default false,
   categorie text not null,
   dienst text,
@@ -79,17 +89,31 @@ create index aanvragen_grote_klus_idx on public.aanvragen (ontvangen desc)
   where grote_klus;
 create index aanvragen_verdacht_idx on public.aanvragen (ontvangen desc)
   where verdacht;
+-- Voor de gezondheidscontrole (telMailMislukt) en het dashboard.
+create index aanvragen_mail_mislukt_idx on public.aanvragen (ontvangen desc)
+  where mail_mislukt;
 create index aanvragen_bewaren_tot_idx on public.aanvragen (bewaren_tot);
 
 -- Bestanden bij een aanvraag. Het bestand zelf staat in de storage-bucket
--- bijlagen, op opslagpad.
+-- bijlagen, op opslagpad: altijd in de map van de aanvraag
+-- (<aanvraag_id>/<bestand>), zodat alle bestanden van een aanvraag samen op
+-- te ruimen zijn.
+--
+-- Let op bij het opruimen na de bewaartermijn: deze rij verwijderen (ook via
+-- on delete cascade) verwijdert het bestand in de opslag NIET. Verwijder dus
+-- eerst de bestanden in <aanvraag_id>/ via de Storage API en daarna de
+-- aanvraag.
 create table public.bijlagen (
   id uuid primary key default gen_random_uuid(),
   aanvraag_id text not null references public.aanvragen (id) on delete cascade,
   naam text not null,
   type text not null,
   bytes bigint not null check (bytes >= 0),
-  opslagpad text not null unique check (btrim(opslagpad) <> ''),
+  opslagpad text not null unique check (
+    starts_with(opslagpad, aanvraag_id || '/')
+    and char_length(opslagpad) > char_length(aanvraag_id) + 1
+    and opslagpad !~ '(^|/)\.{1,2}(/|$)'
+  ),
   aangemaakt timestamptz not null default now()
 );
 
@@ -107,10 +131,13 @@ create table public.notities (
 
 create index notities_aanvraag_idx on public.notities (aanvraag_id, aangemaakt);
 
--- Wie wat deed. Alleen toevoegen: wijzigen, verwijderen en leegmaken zijn
--- voor iedereen geblokkeerd (rechten en triggers). aanvraag_id is bewust geen
--- foreign key: de regels blijven staan als een aanvraag na de bewaartermijn
--- wordt verwijderd. Zet hier dus geen persoonsgegevens in details.
+-- Wie wat deed. Alleen toevoegen: wijzigen en leegmaken zijn voor iedereen
+-- geblokkeerd (rechten en triggers); verwijderen kan alleen voor regels die
+-- ouder zijn dan de bewaartermijn (logboek_bewaartermijn), en alleen via
+-- ruim_logboek_op(). wie en tijd zet de database zelf. aanvraag_id is bewust
+-- geen foreign key: de regels blijven staan als een aanvraag na zijn eigen
+-- bewaartermijn wordt verwijderd. Zet hier dus geen persoonsgegevens in
+-- details (alleen id's, statussen en rollen).
 create table public.logboek (
   id bigint generated always as identity primary key,
   wie uuid default auth.uid(),
@@ -125,8 +152,10 @@ create index logboek_tijd_idx on public.logboek (tijd desc);
 
 -- Hulpfuncties ----------------------------------------------------------------
 
--- Of de ingelogde gebruiker een actieve beheerder is. Security definer, zodat
--- de policies de tabel beheerders kunnen lezen zonder zelf op RLS te stuiten.
+-- Of de ingelogde gebruiker een actieve beheerder is, ingelogd met MFA
+-- (aal2: wachtwoord plus tweede factor). Zonder tweede factor ziet ook een
+-- beheerder niets. Security definer, zodat de policies de tabel beheerders
+-- kunnen lezen zonder zelf op RLS te stuiten.
 create function public.is_beheerder()
 returns boolean
 language sql
@@ -134,15 +163,16 @@ stable
 security definer
 set search_path = ''
 as $$
-  select exists (
-    select 1
-    from public.beheerders
-    where user_id = auth.uid()
-      and actief
-  );
+  select coalesce((select auth.jwt() ->> 'aal'), '') = 'aal2'
+    and exists (
+      select 1
+      from public.beheerders
+      where user_id = auth.uid()
+        and actief
+    );
 $$;
 
--- Of de ingelogde gebruiker een actieve eigenaar is.
+-- Of de ingelogde gebruiker een actieve eigenaar is, ingelogd met MFA.
 create function public.is_eigenaar()
 returns boolean
 language sql
@@ -150,13 +180,24 @@ stable
 security definer
 set search_path = ''
 as $$
-  select exists (
-    select 1
-    from public.beheerders
-    where user_id = auth.uid()
-      and actief
-      and rol = 'eigenaar'
-  );
+  select coalesce((select auth.jwt() ->> 'aal'), '') = 'aal2'
+    and exists (
+      select 1
+      from public.beheerders
+      where user_id = auth.uid()
+        and actief
+        and rol = 'eigenaar'
+    );
+$$;
+
+-- Hoe lang een regel in het logboek blijft staan.
+create function public.logboek_bewaartermijn()
+returns interval
+language sql
+immutable
+set search_path = ''
+as $$
+  select interval '24 months';
 $$;
 
 -- Triggers --------------------------------------------------------------------
@@ -177,38 +218,122 @@ create trigger aanvragen_bijgewerkt
   before update on public.aanvragen
   for each row execute function public.zet_bijgewerkt();
 
--- Schrijft elke statuswijziging in het logboek.
-create function public.log_statuswijziging()
+-- Schrijft wijzigingen van status, verdacht en mail_mislukt in het logboek.
+create function public.log_aanvraagwijziging()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
 begin
-  insert into public.logboek (wie, actie, aanvraag_id, details)
-  values (
-    auth.uid(),
-    'status_gewijzigd',
-    new.id,
-    jsonb_build_object('van', old.status, 'naar', new.status)
-  );
+  if old.status is distinct from new.status then
+    insert into public.logboek (actie, aanvraag_id, details)
+    values ('status_gewijzigd', new.id,
+      jsonb_build_object('van', old.status, 'naar', new.status));
+  end if;
+  if old.verdacht is distinct from new.verdacht then
+    insert into public.logboek (actie, aanvraag_id, details)
+    values ('verdacht_gewijzigd', new.id,
+      jsonb_build_object('van', old.verdacht, 'naar', new.verdacht));
+  end if;
+  if old.mail_mislukt is distinct from new.mail_mislukt then
+    insert into public.logboek (actie, aanvraag_id)
+    values (
+      case when new.mail_mislukt then 'mail_mislukt' else 'mail_afgehandeld' end,
+      new.id
+    );
+  end if;
   return null;
 end;
 $$;
 
-create trigger aanvragen_log_status
-  after update of status on public.aanvragen
-  for each row
-  when (old.status is distinct from new.status)
-  execute function public.log_statuswijziging();
+create trigger aanvragen_log_wijziging
+  after update of status, verdacht, mail_mislukt on public.aanvragen
+  for each row execute function public.log_aanvraagwijziging();
 
--- Het logboek is alleen aan te vullen.
+-- Schrijft elke nieuwe notitie in het logboek (zonder de tekst).
+create function public.log_notitie()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.logboek (actie, aanvraag_id, details)
+  values ('notitie_toegevoegd', new.aanvraag_id,
+    jsonb_build_object('notitie', new.id));
+  return null;
+end;
+$$;
+
+create trigger notities_log
+  after insert on public.notities
+  for each row execute function public.log_notitie();
+
+-- Schrijft het toevoegen, wijzigen (rol of actief) en verwijderen van
+-- beheerders in het logboek. Zonder naam: alleen id, rol en actief.
+create function public.log_beheerderwijziging()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'INSERT' then
+    insert into public.logboek (actie, details)
+    values ('beheerder_toegevoegd', jsonb_build_object(
+      'beheerder', new.user_id, 'rol', new.rol, 'actief', new.actief));
+  elsif tg_op = 'UPDATE' then
+    if (old.rol, old.actief) is distinct from (new.rol, new.actief) then
+      insert into public.logboek (actie, details)
+      values ('beheerder_gewijzigd', jsonb_build_object(
+        'beheerder', new.user_id,
+        'van', jsonb_build_object('rol', old.rol, 'actief', old.actief),
+        'naar', jsonb_build_object('rol', new.rol, 'actief', new.actief)));
+    end if;
+  else
+    insert into public.logboek (actie, details)
+    values ('beheerder_verwijderd', jsonb_build_object(
+      'beheerder', old.user_id, 'rol', old.rol, 'actief', old.actief));
+  end if;
+  return null;
+end;
+$$;
+
+create trigger beheerders_log
+  after insert or update or delete on public.beheerders
+  for each row execute function public.log_beheerderwijziging();
+
+-- wie en tijd van een logregel zet de database, niet degene die schrijft.
+-- Zo is een regel niet te antidateren (en daarna op te ruimen).
+create function public.zet_logboek_herkomst()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.wie := auth.uid();
+  new.tijd := now();
+  return new;
+end;
+$$;
+
+create trigger logboek_herkomst
+  before insert on public.logboek
+  for each row execute function public.zet_logboek_herkomst();
+
+-- Het logboek is alleen aan te vullen. Verwijderen kan alleen voor regels na
+-- de bewaartermijn (en alleen wie het recht delete heeft: niemand behalve de
+-- eigenaar van de tabel, via ruim_logboek_op).
 create function public.weiger_logboek_wijziging()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
+  if tg_op = 'DELETE' and old.tijd < now() - public.logboek_bewaartermijn() then
+    return old;
+  end if;
   raise exception 'Het logboek kan alleen worden aangevuld.'
     using errcode = 'insufficient_privilege';
 end;
@@ -222,8 +347,50 @@ create trigger logboek_niet_leegmaken
   before truncate on public.logboek
   for each statement execute function public.weiger_logboek_wijziging();
 
+-- Ruimt logregels na de bewaartermijn op; geeft het aantal. Alleen voor de
+-- server (service_role), bijv. vanuit een geplande taak.
+create function public.ruim_logboek_op()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  aantal integer;
+begin
+  delete from public.logboek
+  where tijd < now() - public.logboek_bewaartermijn();
+  get diagnostics aantal = row_count;
+  return aantal;
+end;
+$$;
+
+-- Markeert de mislukte interne mail van een aanvraag als afgehandeld (het
+-- bestand MAIL-NIET-VERSTUURD.txt verwijderen, op de schijfopslag). Een
+-- beheerder mag hem alleen opheffen, niet zetten: dat doet alleen de server.
+-- Daarom geen kolomrecht, maar deze functie. Geeft true als er iets wijzigde.
+create function public.markeer_mail_afgehandeld(aanvraag text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_beheerder() then
+    raise exception 'Alleen voor beheerders.'
+      using errcode = 'insufficient_privilege';
+  end if;
+  update public.aanvragen
+  set mail_mislukt = false
+  where id = aanvraag and mail_mislukt;
+  return found;
+end;
+$$;
+
 -- Er blijft altijd minstens één actieve eigenaar, zodat niemand zichzelf of
--- de laatste eigenaar buitensluit.
+-- de laatste eigenaar buitensluit. Het slot zorgt dat twee gelijktijdige
+-- wijzigingen na elkaar worden gecontroleerd: anders zien twee eigenaren die
+-- tegelijk degraderen elk de ander nog als eigenaar.
 create function public.bewaak_laatste_eigenaar()
 returns trigger
 language plpgsql
@@ -231,6 +398,7 @@ security definer
 set search_path = ''
 as $$
 begin
+  perform pg_advisory_xact_lock(hashtext('public.beheerders.eigenaar'));
   if not exists (
     select 1 from public.beheerders where rol = 'eigenaar' and actief
   ) then
@@ -257,24 +425,34 @@ from public, anon, authenticated;
 
 revoke all on sequence public.logboek_id_seq from public, anon, authenticated;
 
+-- Het logboek vult de server alleen aan; opruimen gaat via ruim_logboek_op.
 revoke update, delete, truncate on table public.logboek from service_role;
 
 revoke all on function
   public.is_beheerder(),
   public.is_eigenaar(),
+  public.logboek_bewaartermijn(),
   public.zet_bijgewerkt(),
-  public.log_statuswijziging(),
+  public.log_aanvraagwijziging(),
+  public.log_notitie(),
+  public.log_beheerderwijziging(),
+  public.zet_logboek_herkomst(),
   public.weiger_logboek_wijziging(),
+  public.ruim_logboek_op(),
+  public.markeer_mail_afgehandeld(text),
   public.bewaak_laatste_eigenaar()
-from public, anon, authenticated;
+from public, anon, authenticated, service_role;
 
 -- De policies roepen deze twee aan als de ingelogde gebruiker.
 grant execute on function public.is_beheerder(), public.is_eigenaar()
   to authenticated;
+grant execute on function public.markeer_mail_afgehandeld(text) to authenticated;
+grant execute on function public.ruim_logboek_op() to service_role;
 
 grant select on table public.aanvragen to authenticated;
--- Alleen de status; bijgewerkt zet de trigger zelf.
-grant update (status) on table public.aanvragen to authenticated;
+-- Alleen status en verdacht; bijgewerkt zet de trigger zelf en mail_mislukt
+-- gaat via markeer_mail_afgehandeld().
+grant update (status, verdacht) on table public.aanvragen to authenticated;
 grant select on table public.bijlagen to authenticated;
 grant select on table public.notities to authenticated;
 grant insert (aanvraag_id, tekst, auteur) on table public.notities to authenticated;
@@ -314,7 +492,7 @@ create policy "beheerders lezen aanvragen"
   on public.aanvragen for select to authenticated
   using ((select public.is_beheerder()));
 
-create policy "beheerders wijzigen de status"
+create policy "beheerders wijzigen status en verdacht"
   on public.aanvragen for update to authenticated
   using ((select public.is_beheerder()))
   with check ((select public.is_beheerder()));
@@ -339,10 +517,21 @@ create policy "beheerders lezen het logboek"
 
 -- Privé bucket: geen openbare links. Alleen de server (service_role) zet er
 -- bestanden in; actieve beheerders kunnen ze lezen (en zo een tijdelijke
--- download-URL krijgen).
-insert into storage.buckets (id, name, public)
-values ('bijlagen', 'bijlagen', false)
-on conflict (id) do update set public = false;
+-- download-URL krijgen). Grootte en typen volgen de uploadcontrole van het
+-- formulier (src/lib/offerte/uploads.ts: maxTotaleGrootte en opslagTypen);
+-- tests/supabase-migraties.test.ts bewaakt dat ze gelijk blijven.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'bijlagen',
+  'bijlagen',
+  false,
+  20971520,
+  array['application/pdf', 'application/postscript', 'image/jpeg', 'image/png']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 
 create policy "beheerders lezen bijlagen in opslag"
   on storage.objects for select to authenticated

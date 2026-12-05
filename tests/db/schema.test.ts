@@ -1,61 +1,52 @@
 /**
- * Het schema van de beheeromgeving zelf: controles op de gegevens,
- * de bewaartermijn en dat RLS en de rechten overal kloppen.
+ * Het schema van de beheeromgeving zelf: controles op de gegevens, de
+ * bewaartermijnen, het logboek en dat RLS en de rechten overal kloppen.
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { aanvraagRij, verbind } from "./hulp";
+import {
+  aanvraagId,
+  aanvraagRij,
+  als,
+  gebruikers,
+  openTestbestand,
+  sluitTestbestand,
+  terug,
+} from "./hulp";
 
 let db: Client;
 
 beforeAll(async () => {
-  db = await verbind();
+  db = await openTestbestand();
 });
 
 afterAll(async () => {
-  await db.end();
+  await sluitTestbestand(db);
 });
 
-/** Voert `werk` uit in een transactie die wordt teruggedraaid. */
-async function terug<T>(werk: () => Promise<T>): Promise<T> {
-  await db.query("begin");
-  try {
-    return await werk();
-  } finally {
-    await db.query("rollback");
-  }
-}
-
 async function voegToe(id: string, ontvangen: string, record?: string) {
-  const rij = aanvraagRij(id);
   const { rows } = await db.query<{ bewaren_tot: Date; status: string }>(
     `insert into public.aanvragen
        (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
      values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)
      returning bewaren_tot, status`,
-    [id, ontvangen, record ?? rij.record],
+    [id, ontvangen, record ?? aanvraagRij(id).record],
   );
   return rows[0];
 }
 
 describe("aanvragen", () => {
   it("bewaart 12 maanden na ontvangst (in UTC) en begint als nieuw", async () => {
-    await terug(async () => {
-      const gewoon = await voegToe(
-        "schema-test-0001",
-        "2026-03-15T23:30:00.000Z",
-        aanvraagRij("schema-test-0001").record,
-      );
+    await terug(db, async () => {
+      const gewoon = await voegToe("schema-test-0001", "2026-03-15T23:30:00Z");
       expect(gewoon?.bewaren_tot.toISOString()).toBe(
         "2027-03-15T23:30:00.000Z",
       );
       expect(gewoon?.status).toBe("nieuw");
-
       const schrikkeldag = await voegToe(
         "schema-test-0002",
-        "2028-02-29T12:00:00.000Z",
-        aanvraagRij("schema-test-0002").record,
+        "2028-02-29T12:00:00Z",
       );
       expect(schrikkeldag?.bewaren_tot.toISOString()).toBe(
         "2029-02-28T12:00:00.000Z",
@@ -64,19 +55,15 @@ describe("aanvragen", () => {
   });
 
   it("weigert een ongeldig id, zoals de opslag op schijf", async () => {
-    await terug(async () => {
-      await expect(
-        voegToe(
-          "../kort",
-          "2026-03-15T10:00:00Z",
-          aanvraagRij("../kort").record,
-        ),
-      ).rejects.toThrow(/check constraint/);
+    await terug(db, async () => {
+      await expect(voegToe("../kort", "2026-03-15T10:00:00Z")).rejects.toThrow(
+        /check constraint/,
+      );
     });
   });
 
   it("weigert een record dat niet bij het id hoort of geen versie heeft", async () => {
-    await terug(async () => {
+    await terug(db, async () => {
       await expect(
         voegToe(
           "schema-test-0003",
@@ -85,7 +72,7 @@ describe("aanvragen", () => {
         ),
       ).rejects.toThrow(/check constraint/);
     });
-    await terug(async () => {
+    await terug(db, async () => {
       await expect(
         voegToe(
           "schema-test-0004",
@@ -107,6 +94,124 @@ describe("aanvragen", () => {
       "gewonnen",
       "verloren",
     ]);
+  });
+
+  it("begint zonder mislukte mail", async () => {
+    const { rows } = await db.query<{ mail_mislukt: boolean }>(
+      "select mail_mislukt from public.aanvragen where id = $1",
+      [aanvraagId],
+    );
+    expect(rows).toEqual([{ mail_mislukt: false }]);
+  });
+});
+
+describe("bijlagen", () => {
+  it.each([
+    ["een ander aanvraag-id", "ander-id-0000/bijlage-1.pdf"],
+    ["geen bestandsnaam", `${aanvraagId}/`],
+    ["geen map", "bijlage-1.pdf"],
+    ["een stap terug", `${aanvraagId}/../ander-id-0000/x.pdf`],
+  ])("weigert een opslagpad met %s", async (_, pad) => {
+    await terug(db, async () => {
+      await expect(
+        db.query(
+          `insert into public.bijlagen (aanvraag_id, naam, type, bytes, opslagpad)
+           values ($1, 'x.pdf', 'application/pdf', 1, $2)`,
+          [aanvraagId, pad],
+        ),
+      ).rejects.toThrow(/check constraint/);
+    });
+  });
+
+  it("accepteert een bestand in de map van de aanvraag", async () => {
+    await terug(db, async () => {
+      await db.query(
+        `insert into public.bijlagen (aanvraag_id, naam, type, bytes, opslagpad)
+         values ($1, 'x.pdf', 'application/pdf', 1, $2)`,
+        [aanvraagId, `${aanvraagId}/bijlage-2.pdf`],
+      );
+    });
+  });
+});
+
+describe("logboek", () => {
+  /** Een logregel met een gekozen tijd; de trigger die de tijd vastzet staat even uit. */
+  async function regelOp(tijd: string, actie: string) {
+    await db.query(
+      "alter table public.logboek disable trigger logboek_herkomst",
+    );
+    await db.query(
+      "insert into public.logboek (actie, aanvraag_id, tijd) values ($1, $2, $3)",
+      [actie, aanvraagId, tijd],
+    );
+    await db.query(
+      "alter table public.logboek enable trigger logboek_herkomst",
+    );
+  }
+
+  it("zet wie en tijd zelf, ook als de schrijver iets anders meegeeft", async () => {
+    await als(db, "service_role", gebruikers.medewerker, async () => {
+      const { rows } = await db.query<{ wie: string | null; oud: boolean }>(
+        `insert into public.logboek (actie, wie, tijd)
+         values ('test', $1, '2000-01-01')
+         returning wie, tijd < now() - interval '1 day' as oud`,
+        [gebruikers.eigenaar],
+      );
+      expect(rows).toEqual([{ wie: gebruikers.medewerker, oud: false }]);
+    });
+  });
+
+  it("ruimt via ruim_logboek_op alleen regels na 24 maanden op", async () => {
+    await terug(db, async () => {
+      await regelOp(
+        new Date(Date.now() - 25 * 31 * 24 * 3600 * 1000).toISOString(),
+        "heel_oud",
+      );
+      await regelOp(
+        new Date(Date.now() - 23 * 30 * 24 * 3600 * 1000).toISOString(),
+        "bijna_oud",
+      );
+      // Als de server; niet via als(), want dat draait de opruiming terug.
+      await db.query("set local role service_role");
+      const { rows } = await db.query<{ aantal: number }>(
+        "select public.ruim_logboek_op() as aantal",
+      );
+      await db.query("reset role");
+      expect(rows[0]?.aantal).toBe(1);
+      const over = await db.query<{ actie: string }>(
+        "select actie from public.logboek where actie in ('heel_oud', 'bijna_oud')",
+      );
+      expect(over.rows).toEqual([{ actie: "bijna_oud" }]);
+    });
+  });
+
+  it("blijft ook voor de eigenaar van de database staan", async () => {
+    await terug(db, async () => {
+      await db.query(
+        "insert into public.logboek (actie, aanvraag_id) values ('test', $1)",
+        [aanvraagId],
+      );
+    });
+    for (const sql of [
+      "update public.logboek set actie = 'nep'",
+      "delete from public.logboek",
+      "truncate public.logboek",
+    ]) {
+      await terug(db, async () => {
+        await expect(db.query(sql)).rejects.toThrow(/alleen worden aangevuld/);
+      });
+    }
+  });
+
+  it("laat ook oude regels niet wijzigen", async () => {
+    await terug(db, async () => {
+      await regelOp("2000-01-01T00:00:00Z", "heel_oud");
+      await expect(
+        db.query(
+          "update public.logboek set actie = 'nep' where actie = 'heel_oud'",
+        ),
+      ).rejects.toThrow(/alleen worden aangevuld/);
+    });
   });
 });
 
@@ -144,6 +249,21 @@ describe("RLS en rechten", () => {
     expect(rows).toEqual([]);
   });
 
+  it("laat authenticated alleen de bedoelde functies aanroepen", async () => {
+    const { rows } = await db.query<{ naam: string }>(
+      `select p.proname as naam
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public'
+         and has_function_privilege('authenticated', p.oid, 'execute')
+       order by 1`,
+    );
+    expect(rows.map((rij) => rij.naam)).toEqual([
+      "is_beheerder",
+      "is_eigenaar",
+      "markeer_mail_afgehandeld",
+    ]);
+  });
+
   it("draait de security-definer-functies met een vaste search_path", async () => {
     const { rows } = await db.query<{ naam: string; instellingen: string[] }>(
       `select p.proname as naam, p.proconfig as instellingen
@@ -155,17 +275,33 @@ describe("RLS en rechten", () => {
       "bewaak_laatste_eigenaar",
       "is_beheerder",
       "is_eigenaar",
-      "log_statuswijziging",
+      "log_aanvraagwijziging",
+      "log_beheerderwijziging",
+      "log_notitie",
+      "markeer_mail_afgehandeld",
+      "ruim_logboek_op",
     ]);
     for (const rij of rows) {
       expect(rij.instellingen).toContain('search_path=""');
     }
   });
 
-  it("maakt een privé bucket voor bijlagen", async () => {
-    const { rows } = await db.query<{ public: boolean }>(
-      "select public from storage.buckets where id = 'bijlagen'",
+  it("maakt een privé bucket voor bijlagen, met grens en typen", async () => {
+    const { rows } = await db.query(
+      `select public, file_size_limit::bigint::text as grens, allowed_mime_types as typen
+       from storage.buckets where id = 'bijlagen'`,
     );
-    expect(rows).toEqual([{ public: false }]);
+    expect(rows).toEqual([
+      {
+        public: false,
+        grens: String(20 * 1024 * 1024),
+        typen: [
+          "application/pdf",
+          "application/postscript",
+          "image/jpeg",
+          "image/png",
+        ],
+      },
+    ]);
   });
 });

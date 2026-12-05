@@ -7,6 +7,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { maxTotaleGrootte, opslagTypen } from "@/lib/offerte/uploads";
+
 const map = path.resolve(import.meta.dirname, "../supabase/migrations");
 const bestanden = readdirSync(map)
   .filter((bestand) => bestand.endsWith(".sql"))
@@ -54,5 +56,22 @@ describe("supabase-migraties", () => {
         expect(kop).toContain("set search_path = ''");
       }
     }
+  });
+
+  it("geven de bucket bijlagen dezelfde grens en typen als het formulier", () => {
+    const bucket = /insert into storage\.buckets[^;]*'bijlagen'[^;]*;/.exec(
+      sql,
+    )?.[0];
+    expect(bucket).toBeDefined();
+    const getallen = /'bijlagen',\s*false,\s*(\d+),\s*array\[([^\]]*)\]/.exec(
+      bucket ?? "",
+    );
+    expect(Number(getallen?.[1])).toBe(maxTotaleGrootte);
+    const typen = [...(getallen?.[2] ?? "").matchAll(/'([^']+)'/g)].map(
+      (treffer) => treffer[1],
+    );
+    expect(typen.sort()).toEqual(
+      [...new Set(Object.values(opslagTypen))].sort(),
+    );
   });
 });

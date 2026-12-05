@@ -7,7 +7,8 @@
 --   - de standaardrechten die Supabase op nieuwe tabellen, sequences en
 --     functies in public geeft (alles, aan alle drie de rollen), zodat de tests
 --     laten zien dat de migratie die zelf intrekt;
---   - auth.users en auth.uid(), dat het sub-claim van de JWT leest;
+--   - auth.users, auth.uid() (het sub-claim van de JWT) en auth.jwt() (alle
+--     claims, o.a. aal voor MFA);
 --   - storage.buckets en storage.objects, met RLS aan.
 
 do $$
@@ -59,7 +60,20 @@ as $$
   )::uuid;
 $$;
 
-grant execute on function auth.uid() to anon, authenticated, service_role;
+-- Zoals in Supabase: alle claims van de JWT, als jsonb.
+create function auth.jwt()
+returns jsonb
+language sql
+stable
+as $$
+  select coalesce(
+    nullif(current_setting('request.jwt.claim', true), ''),
+    nullif(current_setting('request.jwt.claims', true), '')
+  )::jsonb;
+$$;
+
+grant execute on function auth.uid(), auth.jwt()
+  to anon, authenticated, service_role;
 
 -- storage ---------------------------------------------------------------------
 
@@ -71,6 +85,8 @@ create table storage.buckets (
   name text not null unique,
   owner uuid,
   public boolean not null default false,
+  file_size_limit bigint,
+  allowed_mime_types text[],
   created_at timestamptz not null default now()
 );
 
