@@ -182,7 +182,9 @@ $$;
 -- mail, zonder de nummers in `behalve`. De synchronisatie geeft daar de
 -- aanvragen op schijf in mee: die hebben hun eigen markering op schijf
 -- (MAIL-NIET-VERSTUURD.txt). Wat overblijft, staat alleen in Supabase (het
--- noodgeval waarin schijf en mail allebei mislukten). Alleen een aantal.
+-- noodgeval waarin schijf en mail allebei mislukten). Aanvragen na de
+-- bewaartermijn tellen niet mee: die worden opgeruimd, niet meer gemaild.
+-- Alleen een aantal.
 create function public.aantal_mail_mislukt(behalve text[])
 returns integer
 language sql
@@ -192,7 +194,10 @@ as $$
   select count(*)::integer
   from public.aanvragen as a
   where a.mail_mislukt
-    and a.id <> all (coalesce(behalve, '{}'));
+    and a.bewaren_tot > now()
+    and not exists (
+      select 1 from unnest(behalve) as b (id) where b.id = a.id
+    );
 $$;
 
 -- Wat de synchronisatie per aanvraag moet weten, in één keer voor een lijst

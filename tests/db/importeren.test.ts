@@ -354,6 +354,16 @@ describe("aantal_mail_mislukt (service_role)", () => {
       await importeer(rij({ mail_mislukt: true }));
       expect(await tel([])).toBe((voor ?? 0) + 1);
       expect(await tel([id])).toBe(voor);
+      // Na de bewaartermijn: telt niet mee.
+      await db.query(
+        `insert into public.aanvragen
+           (id, ontvangen, mail_mislukt, categorie, naam, email, telefoon, plaats, record)
+         values ('verlopen-aanvraag-01', now() - interval '13 months', true,
+           'x', 'x', 'x', 'x', 'x',
+           jsonb_build_object('versie', 1, 'id', 'verlopen-aanvraag-01'))`,
+      );
+      expect(await tel([])).toBe((voor ?? 0) + 1);
+      expect(await tel([id, "verlopen-aanvraag-01"])).toBe(voor);
       // Afgehandeld (mail_mislukt weer uit): telt niet meer.
       await db.query(
         "update public.aanvragen set mail_mislukt = false where id = $1",

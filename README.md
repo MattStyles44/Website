@@ -280,7 +280,12 @@ for the dashboard. The form never fails because of Supabase.
   and the source of the health check: if only Supabase were cleared,
   `/api/health/aanvragen` would keep alerting, and without Supabase the
   marker is the only signal. Until then, the sync does not undo a handled
-  mail (it checks the `mail_afgehandeld` log entry).
+  mail (it checks the `mail_afgehandeld` log entry). The reverse holds too: whoever
+  handles it on disk (deleting the marker) must also clear `mail_mislukt`
+  in Supabase, so the dashboard does not show it as open. Phase 4 should do
+  both in one action. Requests past the retention period are not counted
+  by `aantal_mail_mislukt()`, so a row waiting for the phase 6 clean-up
+  never keeps the health check at 503.
 - **Clean-up (phase 6):** delete a request only with
   `verwijder_aanvraag(id)` (also for an early deletion on request, e.g.
   under the GDPR): it writes the tombstone and deletes the request (and its
