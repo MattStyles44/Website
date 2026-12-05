@@ -75,7 +75,7 @@ export default async function BevestigenPagina({
       intro={
         link.data.type === "invite"
           ? "Je bent uitgenodigd voor het beheer van SignUp Reclame. Ga verder om een wachtwoord te kiezen en een code-app te koppelen."
-          : "Ga verder om een nieuw wachtwoord in te stellen. Daarvoor vraagt het beheer eerst de code uit je code-app."
+          : "Ga verder om een nieuw wachtwoord in te stellen. Heb je een code-app gekoppeld, dan vraagt het beheer eerst de code daaruit."
       }
     >
       <BeheerVlak>
