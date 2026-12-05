@@ -39,7 +39,11 @@ email_sent = 100
 # Inloggen met e-mail en wachtwoord aan. Zelf een account aanmaken staat
 # uit via enable_signup onder [auth].
 enabled = true
-enable_confirmations = false
+# Gelijk aan Supabase Cloud ("Confirm email" aan). Voor het beheer maakt het
+# weinig uit: zelf aanmelden kan niet, een uitnodiging wordt bevestigd door de
+# link in de mail te gebruiken, en de tests maken accounts via de admin-API
+# (met email_confirm) aan.
+enable_confirmations = true
 double_confirm_changes = true
 secure_password_change = false
 max_frequency = "1s"
