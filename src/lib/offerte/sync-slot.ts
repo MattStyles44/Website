@@ -15,6 +15,14 @@
  *
  * De synchronisatie is idempotent: het slot voorkomt dubbel werk, de
  * juistheid hangt er niet van af.
+ *
+ * Overgebleven randgevallen, die zichzelf herstellen:
+ * - Geeft de houder zijn slot vrij terwijl een ander het (als verlaten)
+ *   net opzij zet, dan vindt de houder het niet meer en de ander zet het
+ *   terug (de token klopt niet). Dan blijft er een wees-slot staan tot het
+ *   5 minuten niet is aangeraakt; tot dan wacht de volgende synchronisatie.
+ * - Op een bestandssysteem zonder hardlinks lukt dat terugzetten niet; dan
+ *   kunnen er hooguit twee (idempotente) synchronisaties tegelijk lopen.
  */
 import { randomUUID } from "node:crypto";
 import {
