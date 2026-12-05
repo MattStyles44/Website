@@ -325,8 +325,5 @@ export function isBuildFase(): boolean {
   return bijStart("NEXT_PHASE") === "phase-production-build";
 }
 
-/** De runtime van Next.js: "nodejs" of "edge" (bij de build ingevuld). */
-export const nextRuntime: string | undefined = process.env.NEXT_RUNTIME;
-
 /** Validated environment, parsed once at startup. */
 export const env: Env = parseEnv({ ...process.env, APP_URL: appUrlVanBuild });
