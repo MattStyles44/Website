@@ -44,32 +44,89 @@ export async function lijstBeheerders(
   return { ok: true, waarde: data };
 }
 
-/** De uitnodiging in Supabase Auth (met de geheime sleutel). */
+/** Wat de uitnodiging in Supabase Auth doet (met de geheime sleutel). */
 export interface Uitnodiger {
-  /** Stuurt de uitnodigingsmail; geeft het id van het (nieuwe) account. */
-  nodigUit(
+  /**
+   * Maakt een nieuw, onbevestigd account zonder wachtwoord. Precies één
+   * verzoek kan een adres aanmaken; de rest krijgt "bestaat".
+   */
+  maakAccount(
+    email: string,
+  ): Promise<{ id: string } | { fout: "bestaat" | "mislukt"; melding: string }>;
+  /**
+   * Het id van een bestaand account dat de uitnodiging nog niet heeft
+   * geaccepteerd; "bevestigd" als het account al in gebruik is.
+   */
+  zoekOnbevestigd(
     email: string,
   ): Promise<
-    | { id: string; nieuw: boolean }
-    | { fout: "bestaat-al" | "mislukt"; melding: string }
+    { id: string } | { fout: "bevestigd" | "mislukt"; melding: string }
   >;
-  /** Verwijdert een account dat net is aangemaakt, als de rest mislukte. */
+  /** Stuurt de uitnodigingsmail (ook opnieuw, zolang niet geaccepteerd). */
+  stuurMail(email: string): Promise<{ ok: true } | { fout: string }>;
+  /** Verwijdert een account dat dit verzoek zelf net heeft aangemaakt. */
   verwijder(id: string): Promise<void>;
+}
+
+/** Een rij toevoegen in `beheerders`, met de JWT van de eigenaar. */
+export interface BeheerdersOpslag {
+  voegToe(rij: {
+    user_id: string;
+    naam: string;
+    rol: Rol;
+  }): Promise<"toegevoegd" | "bestond" | "mislukt">;
+}
+
+/** Postgres-foutcode voor een dubbele sleutel. */
+const uniqueViolation = "23505";
+
+/** De opslag op de client van de ingelogde eigenaar (RLS en logboek gelden). */
+export function supabaseBeheerdersOpslag(
+  client: SupabaseClient,
+): BeheerdersOpslag {
+  return {
+    async voegToe(rij) {
+      const { error } = await client.from("beheerders").insert(rij);
+      if (!error) return "toegevoegd";
+      if (error.code === uniqueViolation) return "bestond";
+      console.error(`Beheer: beheerder toevoegen mislukte (${error.message}).`);
+      return "mislukt";
+    },
+  };
 }
 
 /** De uitnodiger op een echte Supabase (client met de geheime sleutel). */
 export function supabaseUitnodiger(service: SupabaseClient): Uitnodiger {
   return {
-    async nodigUit(email) {
-      const { data, error } = await service.auth.admin.inviteUserByEmail(email);
+    async maakAccount(email) {
+      const { data, error } = await service.auth.admin.createUser({ email });
       if (error || data.user === null) {
         return {
-          fout: error?.code === "email_exists" ? "bestaat-al" : "mislukt",
+          fout: error?.code === "email_exists" ? "bestaat" : "mislukt",
           melding: error?.message ?? "geen gebruiker",
         };
       }
-      // Nog nooit ingelogd: een nieuw (of nog niet geaccepteerd) account.
-      return { id: data.user.id, nieuw: data.user.last_sign_in_at == null };
+      return { id: data.user.id };
+    },
+    async zoekOnbevestigd(email) {
+      // Geeft voor een nog niet geaccepteerd account de gebruiker terug (en
+      // maakt geen nieuwe aan: het adres bestaat al). Een account dat al in
+      // gebruik is, weigert Supabase met email_exists.
+      const { data, error } = await service.auth.admin.generateLink({
+        type: "invite",
+        email,
+      });
+      if (error || data.user === null) {
+        return {
+          fout: error?.code === "email_exists" ? "bevestigd" : "mislukt",
+          melding: error?.message ?? "geen gebruiker",
+        };
+      }
+      return { id: data.user.id };
+    },
+    async stuurMail(email) {
+      const { error } = await service.auth.admin.inviteUserByEmail(email);
+      return error ? { fout: error.message } : { ok: true };
     },
     async verwijder(id) {
       const { error } = await service.auth.admin.deleteUser(id);
@@ -82,50 +139,69 @@ export function supabaseUitnodiger(service: SupabaseClient): Uitnodiger {
   };
 }
 
+export type UitnodigFout = "bestaat-al" | "mislukt" | "mail-mislukt";
+
 /**
- * Nodigt een beheerder uit: eerst de mail (Supabase Auth), dan de rij in
- * `beheerders` met de JWT van de eigenaar. Heeft het account al een rij (een
- * uitnodiging die nog niet is geaccepteerd), dan is dit een herhaling van de
- * mail en verandert er verder niets.
+ * Nodigt een beheerder uit, in deze volgorde:
+ * 1. het account (onbevestigd) aanmaken; bestaat het adres al en is de
+ *    uitnodiging nog niet geaccepteerd, dan dat account gebruiken;
+ * 2. de rij in `beheerders` met de JWT van de eigenaar; bestond die al (een
+ *    herhaalde of gelijktijdige uitnodiging), dan is dit een herhaling;
+ * 3. pas dan de mail.
+ *
+ * Alleen een account dat dit verzoek aantoonbaar zelf aanmaakte (stap 1),
+ * wordt weer verwijderd als stap 2 mislukt. Zo kan een tweede, gelijktijdige
+ * uitnodiging nooit het account (en via cascade de rij) van de eerste
+ * weghalen.
  */
 export async function nodigBeheerderUit(
-  afhankelijkheden: { client: SupabaseClient; uitnodiger: Uitnodiger },
+  afhankelijkheden: { opslag: BeheerdersOpslag; uitnodiger: Uitnodiger },
   invoer: { naam: string; email: string; rol: Rol },
-): Promise<
-  Uitkomst<"uitgenodigd" | "opnieuw-verstuurd", "bestaat-al" | "mislukt">
-> {
-  const { client, uitnodiger } = afhankelijkheden;
-  const uitnodiging = await uitnodiger.nodigUit(invoer.email);
-  if ("fout" in uitnodiging) {
-    if (uitnodiging.fout === "bestaat-al") return { fout: "bestaat-al" };
-    console.error(`Beheer: uitnodigen mislukte (${uitnodiging.melding}).`);
-    return { fout: "mislukt" };
+): Promise<Uitkomst<"uitgenodigd" | "opnieuw-verstuurd", UitnodigFout>> {
+  const { opslag, uitnodiger } = afhankelijkheden;
+
+  let id: string;
+  let zelfAangemaakt = false;
+  const nieuw = await uitnodiger.maakAccount(invoer.email);
+  if ("id" in nieuw) {
+    id = nieuw.id;
+    zelfAangemaakt = true;
+  } else {
+    // Het adres bestaat al. Ook bij "mislukt": twee gelijktijdige verzoeken
+    // kunnen hetzelfde account aanmaken, en dan geeft Supabase de tweede een
+    // databasefout in plaats van email_exists. Daarom altijd opzoeken.
+    const bestaand = await uitnodiger.zoekOnbevestigd(invoer.email);
+    if ("fout" in bestaand) {
+      if (bestaand.fout === "bevestigd") return { fout: "bestaat-al" };
+      console.error(
+        `Beheer: account aanmaken (${nieuw.melding}) en opzoeken (${bestaand.melding}) mislukten.`,
+      );
+      return { fout: "mislukt" };
+    }
+    id = bestaand.id;
   }
 
-  const { data: bestaand, error: zoekFout } = await client
-    .from("beheerders")
-    .select("user_id")
-    .eq("user_id", uitnodiging.id)
-    .maybeSingle();
-  if (zoekFout) {
-    console.error(`Beheer: beheerder opzoeken mislukte (${zoekFout.message}).`);
-    return { fout: "mislukt" };
-  }
-  if (bestaand !== null) return { ok: true, waarde: "opnieuw-verstuurd" };
-
-  const { error } = await client.from("beheerders").insert({
-    user_id: uitnodiging.id,
+  const rij = await opslag.voegToe({
+    user_id: id,
     naam: invoer.naam,
     rol: invoer.rol,
   });
-  if (error) {
-    console.error(`Beheer: beheerder toevoegen mislukte (${error.message}).`);
-    // Geen account zonder rij achterlaten: dan zou opnieuw uitnodigen
-    // "bestaat al" melden. Alleen een account dat nog nooit is gebruikt.
-    if (uitnodiging.nieuw) await uitnodiger.verwijder(uitnodiging.id);
+  if (rij === "mislukt") {
+    if (zelfAangemaakt) await uitnodiger.verwijder(id);
     return { fout: "mislukt" };
   }
-  return { ok: true, waarde: "uitgenodigd" };
+
+  const mail = await uitnodiger.stuurMail(invoer.email);
+  if ("fout" in mail) {
+    console.error(
+      `Beheer: uitnodigingsmail versturen mislukte (${mail.fout}).`,
+    );
+    return { fout: "mail-mislukt" };
+  }
+  return {
+    ok: true,
+    waarde: rij === "bestond" ? "opnieuw-verstuurd" : "uitgenodigd",
+  };
 }
 
 /** Wijzigt rol of actief van een beheerder, met de JWT van de eigenaar. */
