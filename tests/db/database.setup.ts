@@ -5,11 +5,12 @@
  *
  * - Met `TEST_DATABASE_URL` naar een kale Postgres (een superuser, zoals in
  *   CI): maakt daarin een tijdelijke database aan en ruimt die na afloop op.
- * - Met `TEST_DATABASE_URL` naar een echte Supabase-database (herkend aan de
- *   schema's auth en storage, bijv. van `supabase db start`): gebruikt die
+ * - Met `TEST_DATABASE_URL` naar een lokale Supabase-database van
+ *   `supabase db start` (schema's auth en storage), alleen met
+ *   `TEST_SUPABASE_LOKAAL=1` en op een adres op deze machine: gebruikt die
  *   zoals hij is, zonder nabootsing. De Supabase-CLI heeft de migraties dan
- *   al toegepast; de setup controleert dat ze er allemaal zijn. De tests
- *   draaien in transacties die worden teruggedraaid.
+ *   al toegepast; de setup controleert dat ze er allemaal zijn. Een echt
+ *   Supabase-project wordt altijd geweigerd: zie tests/db/doel.ts.
  * - Zonder: start een tijdelijke Postgres (initdb en pg_ctl) in een eigen map,
  *   alleen via een socket, en ruimt die na afloop op. De binaries komen uit
  *   `PG_BIN`, uit `pg_config --bindir` of uit /usr/lib/postgresql/<versie>/bin.
@@ -30,6 +31,8 @@ import path from "node:path";
 import { Client } from "pg";
 import type { TestProject } from "vitest/node";
 
+import { kiesModus, weigerVooraf } from "./doel";
+
 declare module "vitest" {
   export interface ProvidedContext {
     databaseUrl: string;
@@ -46,10 +49,22 @@ export default async function setup(project: TestProject) {
   const basisUrl = gegeven || server?.url;
   if (basisUrl === undefined) throw new Error("Geen database.");
 
-  if (gegeven && (await isSupabase(gegeven))) {
-    await controleerToegepast(gegeven);
-    project.provide("databaseUrl", gegeven);
-    return;
+  if (gegeven) {
+    const vooraf = weigerVooraf(gegeven);
+    if (vooraf !== undefined) throw new Error(`test:db geweigerd. ${vooraf}`);
+    const keuze = kiesModus({
+      url: gegeven,
+      heeftSupabaseSchemas: await heeftSupabaseSchemas(gegeven),
+      lokaalSupabaseGekozen: process.env.TEST_SUPABASE_LOKAAL?.trim() === "1",
+    });
+    if (keuze.modus === "geweigerd") {
+      throw new Error(`test:db geweigerd. ${keuze.reden}`);
+    }
+    if (keuze.modus === "supabase") {
+      await controleerToegepast(gegeven);
+      project.provide("databaseUrl", gegeven);
+      return;
+    }
   }
 
   const naam = `beheer_test_${randomBytes(6).toString("hex")}`;
@@ -80,8 +95,8 @@ export default async function setup(project: TestProject) {
   return () => ruimOp(basisUrl, naam, server);
 }
 
-/** Of de database al van Supabase is (met de schema's auth en storage). */
-async function isSupabase(url: string): Promise<boolean> {
+/** Of de database van Supabase is (met de schema's auth en storage). */
+async function heeftSupabaseSchemas(url: string): Promise<boolean> {
   return metClient(url, async (client) => {
     const { rows } = await client.query<{ supabase: boolean }>(
       `select to_regnamespace('auth') is not null
