@@ -15,12 +15,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import {
   controleerOpslagMap,
+  bewaarGrens,
   isTeOud,
+  isVerlopen,
   logOpslag,
   mailMisluktBestand,
   mapNaam,
   nietIngesteldeOpslag,
-  opruimGrens,
   schijfOpslag,
   type AanvraagRecord,
 } from "@/lib/offerte/opslag";
@@ -207,11 +208,28 @@ describe("mislukte mail markeren en tellen", () => {
 });
 
 describe("opruimen na de bewaartermijn", () => {
-  it("rekent twaalf maanden terug", () => {
-    expect(opruimGrens(new Date("2027-06-01T08:00:00Z"))).toBe("2026-06-01");
+  it("bewaart precies twaalf maanden, ook rond schrikkeldagen (zoals Postgres)", () => {
+    expect(bewaarGrens(new Date("2026-06-01T08:00:00Z")).toISOString()).toBe(
+      "2027-06-01T08:00:00.000Z",
+    );
+    expect(bewaarGrens(new Date("2028-02-29T12:00:00Z")).toISOString()).toBe(
+      "2029-02-28T12:00:00.000Z",
+    );
+    expect(bewaarGrens(new Date("2026-12-31T23:30:00Z")).toISOString()).toBe(
+      "2027-12-31T23:30:00.000Z",
+    );
+    expect(isVerlopen(NU, new Date("2027-06-01T07:59:59.999Z"))).toBe(false);
+    expect(isVerlopen(NU, new Date("2027-06-01T08:00:00Z"))).toBe(true);
   });
 
-  it("herkent alleen mappen van aanvragen ouder dan de grens", () => {
+  it("ruimt op de grensdag op het uur van ontvangst op (uit aanvraag.json)", async () => {
+    const opslag = schijfOpslag(map);
+    await opslag.bewaar({ aanvraag, bijlagen: [], id: ID, ontvangen: NU });
+    expect(await opslag.ruimOp(new Date("2027-06-01T07:00:00Z"))).toBe(0);
+    expect(await opslag.ruimOp(new Date("2027-06-01T08:00:00Z"))).toBe(1);
+  });
+
+  it("herkent tijdelijke mappen van voor een datum", () => {
     expect(isTeOud(`2026-05-31-${ID}`, "2026-06-01")).toBe(true);
     expect(isTeOud(`2026-06-01-${ID}`, "2026-06-01")).toBe(false);
     expect(isTeOud("backup", "2026-06-01")).toBe(false);

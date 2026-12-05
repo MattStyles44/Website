@@ -1,7 +1,8 @@
 /**
  * Integratietest tegen een lokale Supabase (`supabase start`): aanvragen met
  * bijlagen in de database en de bucket, idempotent, de mislukte mail, en de
- * synchronisatie vanaf schijf (ook na een onbereikbare Supabase).
+ * synchronisatie vanaf schijf (ook na een onbereikbare Supabase, tegelijk
+ * met het formulier, na een afgehandelde mail en na verwijderen).
  *
  * Elke run gebruikt eigen, willekeurige nummers en ruimt aanvragen en
  * bestanden na afloop op. Logregels blijven staan (het logboek is alleen
@@ -12,10 +13,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
 
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
-import { schijfEnSupabaseOpslag } from "@/lib/offerte/kies-opslag";
+import { supabaseKopie } from "@/lib/offerte/kies-opslag";
 import {
   mailMisluktBestand,
   maakRecord,
@@ -93,14 +94,27 @@ async function bijlagen(id: string) {
   return data;
 }
 
-let map: string;
+/** Een eigen DATA_DIR per test. */
+const mappen: string[] = [];
+async function nieuweMap(): Promise<string> {
+  const map = await mkdtemp(path.join(tmpdir(), "signup-supabase-"));
+  mappen.push(map);
+  return map;
+}
 
-beforeAll(async () => {
-  map = await mkdtemp(path.join(tmpdir(), "signup-supabase-"));
+const onbereikbaar = supabaseOpslag(
+  supabaseKoppeling({
+    SUPABASE_URL: "http://127.0.0.1:9",
+    SUPABASE_SECRET_KEY: instellingen.SUPABASE_SECRET_KEY,
+  }),
+);
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
-  await rm(map, { recursive: true, force: true });
+  for (const map of mappen) await rm(map, { recursive: true, force: true });
   for (const id of gebruikt) {
     const { data } = await client.storage.from("bijlagen").list(id);
     const paden = (data ?? []).map((bestand) => `${id}/${bestand.name}`);
@@ -108,8 +122,14 @@ afterAll(async () => {
   }
   if (gebruikt.length > 0) {
     await client.from("aanvragen").delete().in("id", gebruikt);
+    await client.from("verwijderde_aanvragen").delete().in("id", gebruikt);
   }
 });
+
+function stil() {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "info").mockImplementation(() => {});
+}
 
 describe("supabaseOpslag tegen een lokale Supabase", () => {
   it("zet de aanvraag, de bijlage-rijen en de bestanden neer", async () => {
@@ -122,7 +142,7 @@ describe("supabaseOpslag tegen een lokale Supabase", () => {
         mailMislukt: false,
         inhoud: [pdf, eps],
       }),
-    ).toEqual({ nieuw: true });
+    ).toBe("nieuw");
 
     expect(await rij(id)).toMatchObject({
       id,
@@ -180,8 +200,8 @@ describe("supabaseOpslag tegen een lokale Supabase", () => {
       mailMislukt: false,
       inhoud: [pdf, eps],
     };
-    expect(await opslag.zet(voor)).toEqual({ nieuw: true });
-    expect(await opslag.zet(voor)).toEqual({ nieuw: false });
+    expect(await opslag.zet(voor)).toBe("nieuw");
+    expect(await opslag.zet(voor)).toBe("bestond");
     expect(await bijlagen(id)).toHaveLength(2);
     const { data } = await client.storage.from("bijlagen").list(id);
     expect(data).toHaveLength(2);
@@ -198,48 +218,49 @@ describe("supabaseOpslag tegen een lokale Supabase", () => {
     });
     await opslag.markeerMailMislukt(id);
     expect(await rij(id)).toMatchObject({ mail_mislukt: true });
-    const onbekend = randomUUID();
-    const bekend = await opslag.bekend([id, onbekend]);
-    expect([...bekend]).toEqual([[id, { mailMislukt: true }]]);
+    const bekend = await opslag.bekend([id, randomUUID()]);
+    expect([...bekend]).toEqual([
+      [id, { verwijderd: false, mailMislukt: true, mailAfgehandeld: false }],
+    ]);
+  });
+
+  it("controleert de bereikbaarheid van database en opslag", async () => {
+    await expect(opslag.controleerBereikbaar()).resolves.toBeUndefined();
+    await expect(onbereikbaar.controleerBereikbaar()).rejects.toThrow(
+      /niet bereikbaar/,
+    );
   });
 });
 
-describe("schijf plus Supabase, en de synchronisatie", () => {
+describe("kopie en synchronisatie", () => {
   it("zet aanvragen op schijf (ook verdachte en met mislukte mail) alsnog in Supabase", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(console, "info").mockImplementation(() => {});
+    stil();
+    const map = await nieuweMap();
+    const schijf = schijfOpslag(map);
 
-    // Supabase onbereikbaar: de aanvraag slaagt op schijf.
-    const onbereikbaar = supabaseOpslag(
-      supabaseKoppeling({
-        SUPABASE_URL: "http://127.0.0.1:9",
-        SUPABASE_SECRET_KEY: instellingen.SUPABASE_SECRET_KEY,
-      }),
-    );
+    // Supabase onbereikbaar: op schijf staat hij, de kopie plant een sync.
     const naFout = vi.fn();
-    const samen = schijfEnSupabaseOpslag({
-      map,
-      supabase: onbereikbaar,
-      naFout,
-    });
     const gewoon = nieuwId();
     const verdacht = nieuwId();
-    const plek = await samen.bewaar(invoer(gewoon));
-    await samen.bewaar(invoer(verdacht, { verdacht: true }));
-    await samen.markeerMailMislukt(plek);
-    expect(naFout).toHaveBeenCalled();
+    const plek = await schijf.bewaar(invoer(gewoon));
+    await schijf.markeerMailMislukt(plek);
+    await supabaseKopie(onbereikbaar, naFout).zet(invoer(gewoon), {
+      mailMislukt: true,
+      opSchijf: true,
+    });
+    await schijf.bewaar(invoer(verdacht, { verdacht: true }));
+    expect(naFout).toHaveBeenCalledOnce();
     expect(await rij(gewoon)).toBeNull();
 
     // Een aanvraag van vóór fase 2: alleen op schijf, met markering.
     const oud = nieuwId();
-    const oudePlek = await schijfOpslag(map).bewaar(invoer(oud));
+    const oudePlek = await schijf.bewaar(invoer(oud));
     await writeFile(path.join(oudePlek, mailMisluktBestand), "x");
 
     // De synchronisatie haalt alles in.
-    const eerste = await synchroniseerMetStatus(map, opslag);
-    expect(eerste).toEqual({
+    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
       soort: "klaar",
-      resultaat: { aantal: 3, toegevoegd: 3, mislukt: [] },
+      resultaat: { aantal: 3, toegevoegd: 3, overgeslagen: 0, mislukt: [] },
     });
     expect(await rij(gewoon)).toMatchObject({
       verdacht: false,
@@ -259,27 +280,103 @@ describe("schijf plus Supabase, en de synchronisatie", () => {
     // Nog een keer: niets nieuws, geen fout.
     expect(await synchroniseerMetStatus(map, opslag)).toEqual({
       soort: "klaar",
-      resultaat: { aantal: 3, toegevoegd: 0, mislukt: [] },
+      resultaat: { aantal: 3, toegevoegd: 0, overgeslagen: 0, mislukt: [] },
     });
-
-    // Met een bereikbare Supabase zet het formulier hem meteen neer.
-    const direct = nieuwId();
-    await schijfEnSupabaseOpslag({ map, supabase: opslag }).bewaar(
-      invoer(direct),
-    );
-    expect(await rij(direct)).toMatchObject({ id: direct });
   });
 
-  it("meldt een onbereikbare Supabase in de status", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const onbereikbaar = supabaseOpslag(
-      supabaseKoppeling({
-        SUPABASE_URL: "http://127.0.0.1:9",
-        SUPABASE_SECRET_KEY: instellingen.SUPABASE_SECRET_KEY,
+  it("verdraagt het formulier en de synchronisatie tegelijk op dezelfde aanvraag", async () => {
+    stil();
+    const map = await nieuweMap();
+    const id = nieuwId();
+    await schijfOpslag(map).bewaar(invoer(id));
+    const naFout = vi.fn();
+    const [, sync] = await Promise.all([
+      supabaseKopie(opslag, naFout).zet(invoer(id), {
+        mailMislukt: false,
+        opSchijf: true,
       }),
-    );
+      synchroniseerMetStatus(map, opslag),
+    ]);
+    expect(sync.soort).toBe("klaar");
+    // Hoe het ook uitpakte: daarna staat alles er precies één keer.
+    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
+      soort: "klaar",
+      resultaat: { aantal: 1, toegevoegd: 0, overgeslagen: 0, mislukt: [] },
+    });
+    expect(await rij(id)).toMatchObject({ id });
+    expect(await bijlagen(id)).toHaveLength(2);
+    const { data } = await client.storage.from("bijlagen").list(id);
+    expect(data).toHaveLength(2);
+  });
+
+  it("zet een mislukte mail niet opnieuw aan nadat een beheerder hem afhandelde", async () => {
+    stil();
+    const map = await nieuweMap();
+    const id = nieuwId();
+    const schijf = schijfOpslag(map);
+    const plek = await schijf.bewaar(invoer(id));
+    await schijf.markeerMailMislukt(plek);
+    await synchroniseerMetStatus(map, opslag);
+    expect(await rij(id)).toMatchObject({ mail_mislukt: true });
+
+    // Afhandelen zoals markeer_mail_afgehandeld() doet: de trigger schrijft
+    // de logregel mail_afgehandeld. De markering op schijf blijft staan.
+    const { error } = await client
+      .from("aanvragen")
+      .update({ mail_mislukt: false })
+      .eq("id", id);
+    expect(error).toBeNull();
+
+    await synchroniseerMetStatus(map, opslag);
+    expect(await rij(id)).toMatchObject({ mail_mislukt: false });
+    const { data: regels } = await client
+      .from("logboek")
+      .select("actie")
+      .eq("aanvraag_id", id)
+      .order("id");
+    expect((regels ?? []).map((regel) => regel.actie)).toEqual([
+      "mail_mislukt",
+      "mail_afgehandeld",
+    ]);
+  });
+
+  it("zet een verwijderde aanvraag niet terug, en laat geen bestanden achter", async () => {
+    stil();
+    const map = await nieuweMap();
+    const id = nieuwId();
+    await schijfOpslag(map).bewaar(invoer(id));
+    const { error } = await client.from("verwijderde_aanvragen").insert({ id });
+    expect(error).toBeNull();
+
+    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
+      soort: "klaar",
+      resultaat: { aantal: 1, toegevoegd: 0, overgeslagen: 1, mislukt: [] },
+    });
+    // Ook rechtstreeks (zoals het formulier): niets terug, bestanden weg.
+    expect(
+      await opslag.zet({
+        record: maakRecord(invoer(id)),
+        verdacht: false,
+        mailMislukt: false,
+        inhoud: [pdf, eps],
+      }),
+    ).toBe("verwijderd");
+    expect(await rij(id)).toBeNull();
+    const { data } = await client.storage.from("bijlagen").list(id);
+    expect(data ?? []).toEqual([]);
+  });
+
+  it("meldt een onbereikbare Supabase in de status, met de laatste gelukte keer", async () => {
+    stil();
+    const map = await nieuweMap();
+    await synchroniseerMetStatus(map, opslag);
+    const gelukt = (await leesSyncStatus(map))?.laatstGelukt;
+    expect(gelukt).toBeDefined();
     const uitkomst = await synchroniseerMetStatus(map, onbereikbaar);
     expect(uitkomst.soort).toBe("mislukt");
-    expect(await leesSyncStatus(map)).toMatchObject({ gelukt: false });
+    expect(await leesSyncStatus(map)).toMatchObject({
+      gelukt: false,
+      laatstGelukt: gelukt,
+    });
   });
 });

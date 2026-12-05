@@ -1,24 +1,25 @@
 /**
  * Kiest waar offerteaanvragen worden bewaard, bij de instellingen:
  *
- * - `DATA_DIR` én Supabase (`SUPABASE_URL` en `SUPABASE_SECRET_KEY`): eerst
- *   op schijf, daarna ook in Supabase (voor de beheeromgeving);
- * - alleen `DATA_DIR`: alleen op schijf (met één logregel);
- * - geen `DATA_DIR`: zoals altijd (opslag.ts: in ontwikkeling niets, in
- *   productie een fout zodat het formulier geen succes meldt).
+ * - `kiesOpslag`: de primaire opslag. Met `DATA_DIR` op schijf; zonder zoals
+ *   altijd (opslag.ts: in ontwikkeling niets, in productie een fout zodat
+ *   het formulier geen succes meldt). Met Supabase erbij meldt hij ook de
+ *   stand van de kopie in Supabase (voor /api/health/aanvragen).
+ * - `kiesKopie`: de kopie in Supabase (voor de beheeromgeving), als
+ *   `DATA_DIR`, `SUPABASE_URL` en `SUPABASE_SECRET_KEY` alle drie zijn
+ *   ingesteld. Het formulier zet die pas na het antwoord aan de bezoeker
+ *   (verwerk.ts, `naAntwoord`), zodat niemand op Supabase wacht.
  *
  * De schijf blijft bepalend: lukt Supabase niet, dan slaagt de aanvraag toch,
  * en zet de synchronisatie (supabase-sync.ts) hem er later alsnog in.
  */
-import path from "node:path";
-
 import {
   logOpslag,
   maakRecord,
   nietIngesteldeOpslag,
-  opslagMappen,
   schijfOpslag,
   type AanvraagOpslag,
+  type TeBewarenAanvraag,
 } from "@/lib/offerte/opslag";
 import {
   supabaseOpslag,
@@ -28,6 +29,7 @@ import {
   beoordeelSyncStatus,
   leesSyncStatus,
   planSync,
+  procesGestart,
   startPeriodiekeSync,
 } from "@/lib/offerte/supabase-sync";
 import {
@@ -36,104 +38,62 @@ import {
   type SupabaseInstellingen,
 } from "@/lib/supabase/server";
 
-/** Zo lang wacht het formulier op Supabase; daarna gaat het gewoon door. */
-export const supabaseWachttijdMs = 10_000;
-
-/** Wanneer dit proces startte (voor de gezondheidscontrole). */
-const opgestart = new Date();
-
-/** Wacht hooguit `ms` op `werk`; daarna een fout (het werk loopt door). */
-async function binnen<T>(ms: number, werk: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const teLaat = new Promise<never>((_, nee) => {
-    timer = setTimeout(
-      () => nee(new Error(`Supabase antwoordde niet binnen ${ms} ms.`)),
-      ms,
-    );
-  });
-  try {
-    return await Promise.race([werk, teLaat]);
-  } finally {
-    clearTimeout(timer);
-  }
+/** De kopie van een aanvraag in Supabase. */
+export interface AanvraagKopie {
+  /**
+   * Zet de aanvraag in Supabase. Gooit nooit: een fout komt in het log, en
+   * staat de aanvraag op schijf (`opSchijf`), dan plant hij een
+   * synchronisatie die hem later alsnog neerzet.
+   */
+  zet(
+    aanvraag: TeBewarenAanvraag,
+    stand: { mailMislukt: boolean; opSchijf: boolean },
+  ): Promise<void>;
 }
 
-/** Het nummer van een aanvraag uit de map op schijf (`JJJJ-MM-DD-<id>`). */
-function idUitPlek(plek: string): string | undefined {
-  return /^\d{4}-\d{2}-\d{2}-([A-Za-z0-9-]{8,64})$/.exec(
-    path.basename(plek),
-  )?.[1];
-}
-
-/**
- * Bewaart op schijf (bepalend voor succes) en zet de aanvraag daarna ook in
- * Supabase. Een fout van Supabase komt in het log en laat de aanvraag niet
- * mislukken; `naFout` plant dan een synchronisatie.
- */
-export function schijfEnSupabaseOpslag({
-  map,
-  supabase,
-  naFout = () => {},
-  wachttijdMs = supabaseWachttijdMs,
-  start = opgestart,
-}: {
-  map: string;
-  supabase: SupabaseOpslag;
-  naFout?: () => void;
-  wachttijdMs?: number;
-  /** Wanneer het proces startte. */
-  start?: Date;
-}): AanvraagOpslag {
-  const schijf = schijfOpslag(map);
-  const aanvragenMap = path.join(map, opslagMappen.aanvragen);
-
+export function supabaseKopie(
+  supabase: SupabaseOpslag,
+  naFout: () => void = () => {},
+): AanvraagKopie {
   return {
-    async bewaar(invoer) {
-      const plek = await schijf.bewaar(invoer);
+    async zet(aanvraag, { mailMislukt, opSchijf }) {
       try {
-        await binnen(
-          wachttijdMs,
-          supabase.zet({
-            record: maakRecord(invoer),
-            verdacht: invoer.verdacht === true,
-            mailMislukt: false,
-            inhoud: invoer.bijlagen.map((bijlage) => bijlage.inhoud),
-          }),
-        );
+        await supabase.zet({
+          record: maakRecord(aanvraag),
+          verdacht: aanvraag.verdacht === true,
+          mailMislukt,
+          inhoud: aanvraag.bijlagen.map((bijlage) => bijlage.inhoud),
+        });
       } catch (fout) {
-        console.error(
-          `Offerteaanvraag ${invoer.id}: niet in Supabase gezet (wel bewaard in ${plek}). De synchronisatie zet hem er later in.`,
-          fout,
-        );
-        naFout();
-      }
-      return plek;
-    },
-
-    async markeerMailMislukt(plek) {
-      await schijf.markeerMailMislukt(plek);
-      const id = idUitPlek(plek);
-      if (path.dirname(plek) !== aanvragenMap || id === undefined) return;
-      try {
-        await binnen(wachttijdMs, supabase.markeerMailMislukt(id));
-      } catch (fout) {
-        console.error(
-          `Offerteaanvraag ${id}: mislukte mail niet in Supabase gemarkeerd. De synchronisatie doet het later.`,
-          fout,
-        );
-        naFout();
+        if (opSchijf) {
+          console.error(
+            `Offerteaanvraag ${aanvraag.id}: niet in Supabase gezet (wel op schijf). De synchronisatie zet hem er later in.`,
+            fout,
+          );
+          naFout();
+        } else {
+          console.error(
+            `Offerteaanvraag ${aanvraag.id}: niet op schijf en ook niet in Supabase gezet.`,
+            fout,
+          );
+        }
       }
     },
+  };
+}
 
-    // De schijf is de bron voor de mislukte mails en voor het opruimen.
-    // Opruimen in Supabase volgt in een latere fase.
-    telMailMislukt: () => schijf.telMailMislukt(),
-    ruimOp: (nu) => schijf.ruimOp(nu),
-
+/** De schijfopslag, plus de stand van de kopie in Supabase voor de gezondheidscontrole. */
+export function metSupabaseStatus(
+  opslag: AanvraagOpslag,
+  map: string,
+  opgestart: () => Date = procesGestart,
+): AanvraagOpslag {
+  return {
+    ...opslag,
     async supabaseProbleem(nu) {
       return beoordeelSyncStatus(await leesSyncStatus(map), {
         nu,
-        opgestart: start,
+        opgestart: opgestart(),
       });
     },
   };
@@ -144,7 +104,7 @@ type Instellingen = SupabaseInstellingen & {
   NODE_ENV?: string;
 };
 
-/** Eén keer per proces zeggen dat Supabase niet wordt gebruikt. */
+/** Eén keer per proces iets melden. */
 function meldEenKeer(bericht: string): void {
   const vlag = Symbol.for(`signup-reclame.melding.${bericht}`);
   const g = globalThis as typeof globalThis & Record<symbol, boolean>;
@@ -153,13 +113,13 @@ function meldEenKeer(bericht: string): void {
   console.info(bericht);
 }
 
-/** Kiest de opslag bij de instellingen, net als `kiesTransport` voor mail. */
+/** De primaire opslag, net als `kiesTransport` voor mail. */
 export function kiesOpslag(instellingen: Instellingen): AanvraagOpslag {
   const map = instellingen.DATA_DIR;
   if (map === undefined) {
     if (heeftSupabase(instellingen)) {
       meldEenKeer(
-        "Supabase is ingesteld, maar DATA_DIR niet: aanvragen gaan alleen naar Supabase als ze ook op schijf staan. Stel DATA_DIR in.",
+        "Supabase is ingesteld, maar DATA_DIR niet: aanvragen gaan alleen naar Supabase als ze ook op schijf kunnen. Stel DATA_DIR in.",
       );
     }
     return instellingen.NODE_ENV === "production"
@@ -172,12 +132,17 @@ export function kiesOpslag(instellingen: Instellingen): AanvraagOpslag {
     );
     return schijfOpslag(map);
   }
+  return metSupabaseStatus(schijfOpslag(map), map);
+}
+
+/** De kopie in Supabase, of `undefined` als DATA_DIR of Supabase ontbreekt. */
+export function kiesKopie(
+  instellingen: Instellingen,
+): AanvraagKopie | undefined {
+  const map = instellingen.DATA_DIR;
+  if (map === undefined || !heeftSupabase(instellingen)) return undefined;
   const supabase = supabaseOpslag(supabaseKoppeling(instellingen));
-  return schijfEnSupabaseOpslag({
-    map,
-    supabase,
-    naFout: () => planSync(map, supabase),
-  });
+  return supabaseKopie(supabase, () => planSync(map, supabase));
 }
 
 /**

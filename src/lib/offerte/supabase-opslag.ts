@@ -12,7 +12,8 @@
  * nooit zonder zijn bijlage-rijen. Misgaat het halverwege, dan zijn er
  * hooguit bestanden zonder aanvraag; de volgende poging overschrijft ze.
  * Alles is idempotent: dezelfde aanvraag opnieuw zetten geeft geen dubbele
- * rijen of bestanden, en geen fout.
+ * rijen of bestanden, en geen fout. Een verwijderde of verlopen aanvraag
+ * zet de database niet terug; de bestanden gaan dan weer weg.
  */
 import { z } from "zod";
 
@@ -28,19 +29,38 @@ export interface AanvraagVoorSupabase {
   record: AanvraagRecord;
   /** Verdacht als spam (bewaard in `verdacht/`). */
   verdacht: boolean;
-  /** De interne mail is niet aangekomen (markering op schijf). */
+  /** De interne mail is niet aangekomen. */
   mailMislukt: boolean;
   /** De inhoud van elke bijlage, in de volgorde van `record.bijlagen`. */
   inhoud: Uint8Array[];
 }
 
+/**
+ * Hoe het zetten afliep (importeer_aanvraag):
+ * - `nieuw`: toegevoegd;
+ * - `bestond`: stond er al (ongewijzigd, op een mislukte mail na);
+ * - `verwijderd`: eerder verwijderd, komt niet terug;
+ * - `verlopen`: na de bewaartermijn, niet gezet.
+ */
+export type ZetUitkomst = "nieuw" | "bestond" | "verwijderd" | "verlopen";
+
+/** Wat Supabase van een aanvraag weet (bekende_aanvragen). */
+export interface BekendeAanvraag {
+  verwijderd: boolean;
+  mailMislukt: boolean;
+  /** Een beheerder heeft de mislukte mail al eens afgehandeld. */
+  mailAfgehandeld: boolean;
+}
+
 export interface SupabaseOpslag {
-  /** Zet de aanvraag met bijlagen in Supabase; `nieuw` als hij er nog niet stond. */
-  zet(aanvraag: AanvraagVoorSupabase): Promise<{ nieuw: boolean }>;
+  /** Zet de aanvraag met bijlagen in Supabase. */
+  zet(aanvraag: AanvraagVoorSupabase): Promise<ZetUitkomst>;
   /** Zet mail_mislukt van de aanvraag aan (als hij al in Supabase staat). */
   markeerMailMislukt(id: string): Promise<void>;
-  /** Welke van deze aanvragen al in Supabase staan, met hun mail_mislukt. */
-  bekend(ids: string[]): Promise<Map<string, { mailMislukt: boolean }>>;
+  /** Wat Supabase van deze aanvragen weet; onbekende ontbreken. */
+  bekend(ids: string[]): Promise<Map<string, BekendeAanvraag>>;
+  /** Gooit als de database of de opslag van Supabase niet bereikbaar is. */
+  controleerBereikbaar(): Promise<void>;
 }
 
 /** Een fout van Supabase, met het nummer van de aanvraag erbij. */
@@ -114,11 +134,23 @@ export function bijlageRijen(record: AanvraagRecord) {
 }
 
 const bekendSchema = z.array(
-  z.object({ id: z.string(), mail_mislukt: z.boolean() }),
+  z.object({
+    id: z.string(),
+    verwijderd: z.boolean(),
+    mail_mislukt: z.boolean(),
+    mail_afgehandeld: z.boolean(),
+  }),
 );
 
-/** Zoveel id's per verzoek bij `bekend`, zodat de URL niet te lang wordt. */
-const idsPerVerzoek = 100;
+const zetUitkomstSchema = z.enum([
+  "nieuw",
+  "bestond",
+  "verwijderd",
+  "verlopen",
+]);
+
+/** Zoveel nummers per aanroep van bekende_aanvragen. */
+const idsPerVerzoek = 500;
 
 export function supabaseOpslag(koppeling: SupabaseKoppeling): SupabaseOpslag {
   return {
@@ -163,13 +195,29 @@ export function supabaseOpslag(koppeling: SupabaseKoppeling): SupabaseOpslag {
           error,
         );
       }
-      const nieuw = z.boolean().safeParse(data);
-      if (!nieuw.success) {
+      const uitkomst = zetUitkomstSchema.safeParse(data);
+      if (!uitkomst.success) {
         throw new SupabaseOpslagFout(
           `Aanvraag ${record.id}: onverwacht antwoord van importeer_aanvraag.`,
         );
       }
-      return { nieuw: nieuw.data };
+      // Verwijderd of verlopen: de net gezette bestanden horen er niet.
+      if (
+        (uitkomst.data === "verwijderd" || uitkomst.data === "verlopen") &&
+        bijlagen.length > 0
+      ) {
+        const { error: weg } = await koppeling.verwijder(
+          bijlagenBucket,
+          bijlagen.map((bijlage) => bijlage.opslagpad),
+        );
+        if (weg) {
+          throw new SupabaseOpslagFout(
+            `Aanvraag ${record.id} (${uitkomst.data}): bestanden niet verwijderd`,
+            weg,
+          );
+        }
+      }
+      return uitkomst.data;
     },
 
     async markeerMailMislukt(id) {
@@ -185,14 +233,11 @@ export function supabaseOpslag(koppeling: SupabaseKoppeling): SupabaseOpslag {
     },
 
     async bekend(ids) {
-      const uitkomst = new Map<string, { mailMislukt: boolean }>();
+      const uitkomst = new Map<string, BekendeAanvraag>();
       for (let start = 0; start < ids.length; start += idsPerVerzoek) {
-        const deel = ids.slice(start, start + idsPerVerzoek);
-        const { data, error } = await koppeling.selecteer(
-          "aanvragen",
-          "id, mail_mislukt",
-          deel,
-        );
+        const { data, error } = await koppeling.rpc("bekende_aanvragen", {
+          nummers: ids.slice(start, start + idsPerVerzoek),
+        });
         if (error) {
           throw new SupabaseOpslagFout("Aanvragen niet gelezen", error);
         }
@@ -203,10 +248,34 @@ export function supabaseOpslag(koppeling: SupabaseKoppeling): SupabaseOpslag {
           );
         }
         for (const rij of rijen.data) {
-          uitkomst.set(rij.id, { mailMislukt: rij.mail_mislukt });
+          uitkomst.set(rij.id, {
+            verwijderd: rij.verwijderd,
+            mailMislukt: rij.mail_mislukt,
+            mailAfgehandeld: rij.mail_afgehandeld,
+          });
         }
       }
       return uitkomst;
+    },
+
+    async controleerBereikbaar() {
+      // De database (via de API) en de opslag, elk met één klein verzoek.
+      const database = await koppeling.rpc("bekende_aanvragen", {
+        nummers: [],
+      });
+      if (database.error) {
+        throw new SupabaseOpslagFout(
+          "Supabase-database niet bereikbaar",
+          database.error,
+        );
+      }
+      const opslag = await koppeling.bucket(bijlagenBucket);
+      if (opslag.error) {
+        throw new SupabaseOpslagFout(
+          "Supabase-opslag niet bereikbaar",
+          opslag.error,
+        );
+      }
     },
   };
 }

@@ -37,12 +37,13 @@ export interface SupabaseKoppeling {
     inhoud: Uint8Array,
     contentType: string,
   ): Promise<{ error: SupabaseFout | null }>;
-  /** Leest kolommen van de rijen met deze id's. */
-  selecteer(
-    tabel: string,
-    kolommen: string,
-    ids: string[],
-  ): Promise<SupabaseUitkomst>;
+  /** Verwijdert bestanden uit een bucket (bestaat een pad niet, dan geen fout). */
+  verwijder(
+    bucket: string,
+    paden: string[],
+  ): Promise<{ error: SupabaseFout | null }>;
+  /** Vraagt een bucket op: een goedkope controle of de opslag bereikbaar is. */
+  bucket(naam: string): Promise<{ error: SupabaseFout | null }>;
 }
 
 export interface SupabaseInstellingen {
@@ -112,12 +113,13 @@ export function supabaseKoppeling(
         .upload(pad, inhoud, { contentType, upsert: true });
       return { error };
     },
-    async selecteer(tabel, kolommen, ids) {
-      const { data, error } = await client
-        .from(tabel)
-        .select(kolommen)
-        .in("id", ids);
-      return { data: data as unknown, error };
+    async verwijder(bucket, paden) {
+      const { error } = await client.storage.from(bucket).remove(paden);
+      return { error };
+    },
+    async bucket(naam) {
+      const { error } = await client.storage.getBucket(naam);
+      return { error };
     },
   };
 }

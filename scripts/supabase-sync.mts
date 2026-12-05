@@ -37,9 +37,9 @@ async function main(): Promise<number> {
       console.error(`Synchronisatie mislukt: ${uitkomst.fout}`);
       return 1;
     case "klaar": {
-      const { aantal, toegevoegd, mislukt } = uitkomst.resultaat;
+      const { aantal, toegevoegd, overgeslagen, mislukt } = uitkomst.resultaat;
       console.info(
-        `${aantal} aanvragen op schijf: ${toegevoegd} toegevoegd aan Supabase, ${mislukt.length} mislukt.`,
+        `${aantal} aanvragen op schijf: ${toegevoegd} toegevoegd aan Supabase, ${overgeslagen} overgeslagen (verwijderd of verlopen), ${mislukt.length} mislukt.`,
       );
       for (const item of mislukt) console.error(`  niet gelukt: ${item.id}`);
       return mislukt.length === 0 ? 0 : 1;

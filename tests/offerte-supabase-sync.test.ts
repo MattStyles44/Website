@@ -5,28 +5,35 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { gezondheid } from "@/lib/gezondheid";
-import { geheugenTransport } from "@/lib/mail";
+import { geheugenTransport, MailFout } from "@/lib/mail";
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
-import { kiesOpslag, schijfEnSupabaseOpslag } from "@/lib/offerte/kies-opslag";
+import {
+  kiesKopie,
+  kiesOpslag,
+  metSupabaseStatus,
+  supabaseKopie,
+  type AanvraagKopie,
+} from "@/lib/offerte/kies-opslag";
 import { schijfOpslag, type TeBewarenAanvraag } from "@/lib/offerte/opslag";
+import { maakRateLimiter } from "@/lib/offerte/spam";
 import type {
   AanvraagVoorSupabase,
+  BekendeAanvraag,
   SupabaseOpslag,
+  ZetUitkomst,
 } from "@/lib/offerte/supabase-opslag";
 import {
   aanvragenOpSchijf,
   beoordeelSyncStatus,
   gezondheidsGrenzen,
   leesSyncStatus,
-  metSyncSlot,
+  procesGestart,
   schrijfSyncStatus,
   synchroniseer,
   synchroniseerMetStatus,
   synchroniseerNu,
-  syncSlotBestand,
   type SyncStatus,
 } from "@/lib/offerte/supabase-sync";
-import { maakRateLimiter } from "@/lib/offerte/spam";
 import { verwerkAanvraag } from "@/lib/offerte/verwerk";
 
 const NU = new Date("2026-06-01T08:00:00Z");
@@ -64,7 +71,8 @@ function invoer(
 
 /**
  * Een nep-Supabase in het geheugen, met de regels van de database: geen
- * dubbele aanvragen, en een afgehandelde mail gaat niet opnieuw aan.
+ * dubbele aanvragen, verwijderde komen niet terug, en een afgehandelde mail
+ * gaat niet opnieuw aan.
  */
 function nepSupabase(gedrag: { zet?: () => Promise<void> } = {}) {
   const aanvragen = new Map<
@@ -72,33 +80,52 @@ function nepSupabase(gedrag: { zet?: () => Promise<void> } = {}) {
     { aanvraag: AanvraagVoorSupabase; mailMislukt: boolean }
   >();
   const afgehandeld = new Set<string>();
-  const opslag: SupabaseOpslag & { bekendFout?: Error } = {
-    async zet(invoer) {
+  const verwijderd = new Set<string>();
+  const markeringen: string[] = [];
+  let onbereikbaar: Error | undefined;
+  const opslag: SupabaseOpslag = {
+    async zet(invoer): Promise<ZetUitkomst> {
       await gedrag.zet?.();
-      const nieuw = !aanvragen.has(invoer.record.id);
-      if (nieuw) {
-        aanvragen.set(invoer.record.id, {
-          aanvraag: invoer,
-          mailMislukt: false,
-        });
-      }
-      if (invoer.mailMislukt) await this.markeerMailMislukt(invoer.record.id);
-      return { nieuw };
+      const id = invoer.record.id;
+      if (verwijderd.has(id)) return "verwijderd";
+      const nieuw = !aanvragen.has(id);
+      if (nieuw) aanvragen.set(id, { aanvraag: invoer, mailMislukt: false });
+      if (invoer.mailMislukt) await this.markeerMailMislukt(id);
+      return nieuw ? "nieuw" : "bestond";
     },
     async markeerMailMislukt(id) {
+      markeringen.push(id);
       const rij = aanvragen.get(id);
       if (rij && !afgehandeld.has(id)) rij.mailMislukt = true;
     },
     async bekend(ids) {
-      if (opslag.bekendFout) throw opslag.bekendFout;
-      return new Map(
-        ids
-          .filter((id) => aanvragen.has(id))
-          .map((id) => [id, { mailMislukt: !!aanvragen.get(id)?.mailMislukt }]),
-      );
+      const uitkomst = new Map<string, BekendeAanvraag>();
+      for (const id of ids) {
+        const rij = aanvragen.get(id);
+        if (rij || verwijderd.has(id)) {
+          uitkomst.set(id, {
+            verwijderd: !rij,
+            mailMislukt: rij?.mailMislukt ?? false,
+            mailAfgehandeld: afgehandeld.has(id),
+          });
+        }
+      }
+      return uitkomst;
+    },
+    async controleerBereikbaar() {
+      if (onbereikbaar) throw onbereikbaar;
     },
   };
-  return { opslag, aanvragen, afgehandeld };
+  return {
+    opslag,
+    aanvragen,
+    afgehandeld,
+    verwijderd,
+    markeringen,
+    zetOnbereikbaar(fout: Error | undefined) {
+      onbereikbaar = fout;
+    },
+  };
 }
 
 let map: string;
@@ -118,120 +145,169 @@ function stil() {
   vi.spyOn(console, "warn").mockImplementation(() => {});
 }
 
-describe("schijf plus Supabase", () => {
-  it("bewaart op schijf en zet de aanvraag ook in Supabase", async () => {
+const velden = {
+  naam: "Sara Mulder",
+  email: "sara@mulder.nl",
+  telefoon: "+31 6 1234 5678",
+  plaats: "Emmen",
+  categorie: "interieur",
+  dienst: "fotobehang",
+  breedteCm: "450",
+  hoogteCm: "270",
+};
+
+/** verwerkAanvraag met een kopie; `naAntwoord` verzamelt het werk voor na het antwoord. */
+async function verwerk({
+  opslag = schijfOpslag(map),
+  kopie,
+  mailFaalt = false,
+}: {
+  opslag?: ReturnType<typeof schijfOpslag>;
+  kopie: AanvraagKopie;
+  mailFaalt?: boolean;
+}) {
+  const transport = geheugenTransport();
+  if (mailFaalt) {
+    transport.verstuur = async () => {
+      throw new MailFout("geweigerd", false);
+    };
+  }
+  const naAntwoord: (() => Promise<void>)[] = [];
+  const resultaat = await verwerkAanvraag(
+    { velden, bestanden: [], ip: undefined },
+    {
+      opslag,
+      transport,
+      limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
+      nu: NU,
+      maakId: () => ID,
+      wacht: async () => {},
+      kopie,
+      naAntwoord: (werk) => {
+        naAntwoord.push(werk);
+      },
+    },
+  );
+  return { resultaat, transport, naAntwoord };
+}
+
+describe("het formulier en de kopie in Supabase", () => {
+  it("antwoordt eerst, en zet de aanvraag daarna in Supabase", async () => {
     const nep = nepSupabase();
-    const opslag = schijfEnSupabaseOpslag({ map, supabase: nep.opslag });
-    const plek = await opslag.bewaar(invoer(ID, { verdacht: true }));
-    expect(plek).toBe(path.join(map, "verdacht", `2026-06-01-${ID}`));
-    const rij = nep.aanvragen.get(ID);
-    expect(rij?.aanvraag).toMatchObject({
-      verdacht: true,
+    const { resultaat, transport, naAntwoord } = await verwerk({
+      kopie: supabaseKopie(nep.opslag),
+    });
+    expect(resultaat.status).toBe("ok");
+    expect(transport.verstuurd).toHaveLength(2);
+    // Nog niets in Supabase: dat gebeurt pas na het antwoord.
+    expect(nep.aanvragen.size).toBe(0);
+    expect(naAntwoord).toHaveLength(1);
+    await Promise.all(naAntwoord.map((werk) => werk()));
+    expect(nep.aanvragen.get(ID)).toMatchObject({
       mailMislukt: false,
-      record: { id: ID, bijlagen: [{ bestand: "bijlage-1.pdf", bytes: 3 }] },
-      inhoud: [new Uint8Array([1, 2, 3])],
+      aanvraag: { verdacht: false, record: { id: ID } },
     });
   });
 
-  it("laat de aanvraag niet mislukken als Supabase faalt, en plant een synchronisatie", async () => {
+  it("geeft een mislukte interne mail mee, zonder aparte markering", async () => {
+    stil();
+    const nep = nepSupabase();
+    const { resultaat, naAntwoord } = await verwerk({
+      kopie: supabaseKopie(nep.opslag),
+      mailFaalt: true,
+    });
+    expect(resultaat.status).toBe("ok-zonder-bevestiging");
+    await Promise.all(naAntwoord.map((werk) => werk()));
+    expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(true);
+    // Op schijf staat de markering ook.
+    expect(await schijfOpslag(map).telMailMislukt()).toBe(1);
+  });
+
+  it("laat het formulier slagen als Supabase faalt, en plant een synchronisatie", async () => {
     const fout = vi.spyOn(console, "error").mockImplementation(() => {});
     const naFout = vi.fn();
-    const opslag = schijfEnSupabaseOpslag({
-      map,
-      supabase: nepSupabase({
-        zet: async () => {
-          throw new Error("Supabase onbereikbaar");
-        },
-      }).opslag,
-      naFout,
+    const { resultaat, naAntwoord } = await verwerk({
+      kopie: supabaseKopie(
+        nepSupabase({
+          zet: async () => {
+            throw new Error("Supabase onbereikbaar");
+          },
+        }).opslag,
+        naFout,
+      ),
     });
-    const plek = await opslag.bewaar(invoer(ID));
-    expect(
-      JSON.parse(await readFile(path.join(plek, "aanvraag.json"), "utf8")),
-    ).toMatchObject({ id: ID });
+    expect(resultaat.status).toBe("ok");
+    await Promise.all(naAntwoord.map((werk) => werk()));
     expect(naFout).toHaveBeenCalledOnce();
-    expect(String(fout.mock.calls[0]?.[0])).toContain(
-      `Offerteaanvraag ${ID}: niet in Supabase gezet`,
+    expect(String(fout.mock.calls.at(-1)?.[0])).toContain(
+      `Offerteaanvraag ${ID}: niet in Supabase gezet (wel op schijf)`,
     );
+    expect(await aanvragenOpSchijf(map, NU)).toMatchObject([{ id: ID }]);
   });
 
-  it("laat het formulier slagen als Supabase faalt", async () => {
+  it("probeert Supabase met hetzelfde nummer als de schijf faalt (na de mail)", async () => {
     stil();
-    const transport = geheugenTransport();
-    const opslag = schijfEnSupabaseOpslag({
-      map,
-      supabase: nepSupabase({
-        zet: async () => {
-          throw new Error("Supabase onbereikbaar");
-        },
-      }).opslag,
+    const nep = nepSupabase();
+    const kapot = schijfOpslag(map);
+    kapot.bewaar = async () => {
+      throw new Error("schijf vol");
+    };
+    const { resultaat, transport, naAntwoord } = await verwerk({
+      opslag: kapot,
+      kopie: supabaseKopie(nep.opslag),
     });
+    expect(resultaat.status).toBe("ok");
+    expect(transport.verstuurd).toHaveLength(2);
+    await Promise.all(naAntwoord.map((werk) => werk()));
+    expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(false);
+  });
+
+  it("probeert Supabase ook als schijf en mail allebei falen; het antwoord blijft de foutmelding", async () => {
+    stil();
+    const nep = nepSupabase();
+    const naFout = vi.fn();
+    const kapot = schijfOpslag(map);
+    kapot.bewaar = async () => {
+      throw new Error("schijf vol");
+    };
+    const { resultaat, naAntwoord } = await verwerk({
+      opslag: kapot,
+      kopie: supabaseKopie(nep.opslag, naFout),
+      mailFaalt: true,
+    });
+    expect(resultaat.status).toBe("fout");
+    await Promise.all(naAntwoord.map((werk) => werk()));
+    expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(true);
+    // Niet op schijf: een synchronisatie kan niets inhalen.
+    expect(naFout).not.toHaveBeenCalled();
+  });
+
+  it("zet een verdachte aanvraag na het antwoord als verdacht in Supabase", async () => {
+    const nep = nepSupabase();
+    const naAntwoord: (() => Promise<void>)[] = [];
+    vi.spyOn(console, "info").mockImplementation(() => {});
     const resultaat = await verwerkAanvraag(
+      // In een halve seconde ingevuld: te snel, dus verdacht.
       {
-        velden: {
-          naam: "Sara Mulder",
-          email: "sara@mulder.nl",
-          telefoon: "+31 6 1234 5678",
-          plaats: "Emmen",
-          categorie: "interieur",
-          dienst: "fotobehang",
-          breedteCm: "450",
-          hoogteCm: "270",
-        },
+        velden: { ...velden, invulduur: "500" },
         bestanden: [],
         ip: undefined,
       },
       {
-        opslag,
-        transport,
+        opslag: schijfOpslag(map),
+        transport: geheugenTransport(),
         limiter: maakRateLimiter({ max: 5, vensterMs: 60_000 }),
         nu: NU,
         maakId: () => ID,
+        kopie: supabaseKopie(nep.opslag),
+        naAntwoord: (werk) => {
+          naAntwoord.push(werk);
+        },
       },
     );
     expect(resultaat.status).toBe("ok");
-    expect(transport.verstuurd).toHaveLength(2);
-    expect(await aanvragenOpSchijf(map, NU)).toMatchObject([{ id: ID }]);
-  });
-
-  it("wacht niet langer dan de wachttijd op Supabase", async () => {
-    stil();
-    const naFout = vi.fn();
-    const opslag = schijfEnSupabaseOpslag({
-      map,
-      supabase: nepSupabase({ zet: () => new Promise(() => {}) }).opslag,
-      naFout,
-      wachttijdMs: 20,
-    });
-    await expect(opslag.bewaar(invoer(ID))).resolves.toContain(ID);
-    expect(naFout).toHaveBeenCalledOnce();
-  });
-
-  it("markeert een mislukte mail op schijf én in Supabase", async () => {
-    const nep = nepSupabase();
-    const opslag = schijfEnSupabaseOpslag({ map, supabase: nep.opslag });
-    const plek = await opslag.bewaar(invoer(ID));
-    await opslag.markeerMailMislukt(plek);
-    expect(await opslag.telMailMislukt()).toBe(1);
-    expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(true);
-  });
-
-  it("markeert ook op schijf als Supabase faalt", async () => {
-    stil();
-    const nep = nepSupabase();
-    nep.opslag.markeerMailMislukt = async () => {
-      throw new Error("weg");
-    };
-    const naFout = vi.fn();
-    const opslag = schijfEnSupabaseOpslag({
-      map,
-      supabase: nep.opslag,
-      naFout,
-    });
-    const plek = await opslag.bewaar(invoer(ID));
-    await opslag.markeerMailMislukt(plek);
-    expect(await opslag.telMailMislukt()).toBe(1);
-    expect(naFout).toHaveBeenCalledOnce();
+    await Promise.all(naAntwoord.map((werk) => werk()));
+    expect(nep.aanvragen.get(ID)?.aanvraag.verdacht).toBe(true);
   });
 });
 
@@ -247,6 +323,7 @@ describe("synchroniseer", () => {
     expect(await synchroniseer(map, nep.opslag, NU)).toEqual({
       aantal: 2,
       toegevoegd: 2,
+      overgeslagen: 0,
       mislukt: [],
     });
     expect(nep.aanvragen.get(ID)).toMatchObject({
@@ -255,12 +332,15 @@ describe("synchroniseer", () => {
     });
     expect(nep.aanvragen.get(ID2)?.aanvraag.verdacht).toBe(true);
 
-    // Nog een keer: niets nieuws.
+    // Nog een keer: niets nieuws, en geen zinloze markering.
+    nep.markeringen.length = 0;
     expect(await synchroniseer(map, nep.opslag, NU)).toEqual({
       aantal: 2,
       toegevoegd: 0,
+      overgeslagen: 0,
       mislukt: [],
     });
+    expect(nep.markeringen).toEqual([]);
   });
 
   it("zet een later mislukte mail ook bij een aanvraag die er al staat", async () => {
@@ -271,6 +351,35 @@ describe("synchroniseer", () => {
     await schijf.markeerMailMislukt(plek);
     await synchroniseer(map, nep.opslag, NU);
     expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(true);
+  });
+
+  it("markeert niet opnieuw als een beheerder de mail al afhandelde", async () => {
+    const schijf = schijfOpslag(map);
+    const plek = await schijf.bewaar(invoer(ID));
+    await schijf.markeerMailMislukt(plek);
+    const nep = nepSupabase();
+    await synchroniseer(map, nep.opslag, NU);
+    // Afgehandeld in het dashboard; de markering op schijf staat er nog.
+    nep.afgehandeld.add(ID);
+    const rij = nep.aanvragen.get(ID);
+    if (rij) rij.mailMislukt = false;
+    nep.markeringen.length = 0;
+    await synchroniseer(map, nep.opslag, NU);
+    expect(nep.markeringen).toEqual([]);
+    expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(false);
+  });
+
+  it("zet een in Supabase verwijderde aanvraag niet terug", async () => {
+    await schijfOpslag(map).bewaar(invoer(ID));
+    const nep = nepSupabase();
+    nep.verwijderd.add(ID);
+    expect(await synchroniseer(map, nep.opslag, NU)).toEqual({
+      aantal: 1,
+      toegevoegd: 0,
+      overgeslagen: 1,
+      mislukt: [],
+    });
+    expect(nep.aanvragen.size).toBe(0);
   });
 
   it("laat een fout bij één aanvraag de rest niet tegenhouden", async () => {
@@ -297,17 +406,26 @@ describe("synchroniseer", () => {
     expect([...nep.aanvragen.keys()]).toEqual([ID]);
   });
 
-  it("slaat aanvragen na de bewaartermijn en tijdelijke mappen over", async () => {
+  it("slaat aanvragen na de exacte bewaartermijn en tijdelijke mappen over", async () => {
     const schijf = schijfOpslag(map);
-    await schijf.bewaar(invoer(ID, { ontvangen: new Date("2025-01-01") }));
+    // Ontvangen op 1 juni 2025 om 09:00: verlopen op 1 juni 2026 om 09:00.
+    await schijf.bewaar(
+      invoer(ID, { ontvangen: new Date("2025-06-01T09:00:00Z") }),
+    );
     await mkdir(path.join(map, "aanvragen", `.tmp-2026-06-01-${ID2}`));
-    expect(await aanvragenOpSchijf(map, NU)).toEqual([]);
+    expect(
+      (await aanvragenOpSchijf(map, new Date("2026-06-01T08:59:59Z"))).map(
+        (item) => item.id,
+      ),
+    ).toEqual([ID]);
+    expect(
+      await aanvragenOpSchijf(map, new Date("2026-06-01T09:00:00Z")),
+    ).toEqual([]);
   });
 
-  it("mislukt als geheel als Supabase onbereikbaar is", async () => {
-    await schijfOpslag(map).bewaar(invoer(ID));
+  it("controleert de bereikbaarheid, ook zonder aanvragen", async () => {
     const nep = nepSupabase();
-    nep.opslag.bekendFout = new Error("fetch failed");
+    nep.zetOnbereikbaar(new Error("fetch failed"));
     await expect(synchroniseer(map, nep.opslag, NU)).rejects.toThrow(
       /fetch failed/,
     );
@@ -315,65 +433,53 @@ describe("synchroniseer", () => {
 });
 
 describe("synchroniseerMetStatus", () => {
-  it("laat een status achter, ook als het mislukt", async () => {
+  it("laat een status achter, en bewaart bij een fout wanneer het laatst lukte", async () => {
     stil();
     await schijfOpslag(map).bewaar(invoer(ID));
     const nep = nepSupabase();
-    expect(await synchroniseerMetStatus(map, nep.opslag, () => NU)).toEqual({
+    expect(
+      await synchroniseerMetStatus(map, nep.opslag, { nu: () => NU }),
+    ).toEqual({
       soort: "klaar",
-      resultaat: { aantal: 1, toegevoegd: 1, mislukt: [] },
+      resultaat: { aantal: 1, toegevoegd: 1, overgeslagen: 0, mislukt: [] },
     });
     expect(await leesSyncStatus(map)).toEqual({
       versie: 1,
       tijd: NU.toISOString(),
       gelukt: true,
+      laatstGelukt: NU.toISOString(),
       aantal: 1,
       toegevoegd: 1,
+      overgeslagen: 0,
       mislukt: [],
     });
 
-    nep.opslag.bekendFout = new Error("fetch failed");
-    expect(await synchroniseerMetStatus(map, nep.opslag, () => NU)).toEqual({
-      soort: "mislukt",
-      fout: "fetch failed",
-    });
+    const later = new Date(NU.getTime() + 10 * 60 * 1000);
+    nep.zetOnbereikbaar(new Error("fetch failed"));
+    expect(
+      await synchroniseerMetStatus(map, nep.opslag, { nu: () => later }),
+    ).toEqual({ soort: "mislukt", fout: "fetch failed" });
     expect(await leesSyncStatus(map)).toMatchObject({
+      tijd: later.toISOString(),
       gelukt: false,
       fout: "fetch failed",
+      laatstGelukt: NU.toISOString(),
     });
   });
 
-  it("loopt niet als een ander proces bezig is, wel na een verlaten slot", async () => {
+  it("loopt niet als een ander bezig is", async () => {
     stil();
-    const nep = nepSupabase();
-    const slot = path.join(map, syncSlotBestand);
-    // Een levend proces (dit proces zelf) heeft het slot.
     await writeFile(
-      slot,
-      JSON.stringify({ pid: process.pid, sinds: new Date().toISOString() }),
-    );
-    expect(await synchroniseerMetStatus(map, nep.opslag)).toEqual({
-      soort: "bezet",
-    });
-    // Een proces dat niet meer draait: het slot is verlaten.
-    await writeFile(
-      slot,
-      JSON.stringify({ pid: 2 ** 22 + 12345, sinds: new Date().toISOString() }),
-    );
-    expect((await synchroniseerMetStatus(map, nep.opslag)).soort).toBe("klaar");
-    // Na afloop is het slot weer weg.
-    await expect(readFile(slot)).rejects.toThrow(/ENOENT/);
-  });
-
-  it("geeft het slot ook vrij als het werk faalt", async () => {
-    await expect(
-      metSyncSlot(map, async () => {
-        throw new Error("mis");
+      path.join(map, ".supabase-sync.lock"),
+      JSON.stringify({
+        token: "ander",
+        host: "andere-host",
+        pid: 1,
+        sinds: new Date().toISOString(),
       }),
-    ).rejects.toThrow("mis");
-    expect(await metSyncSlot(map, async () => 1)).toEqual({
-      uitgevoerd: true,
-      uitkomst: 1,
+    );
+    expect(await synchroniseerMetStatus(map, nepSupabase().opslag)).toEqual({
+      soort: "bezet",
     });
   });
 
@@ -389,16 +495,26 @@ describe("synchroniseerMetStatus", () => {
     await een;
     expect(bekend).toHaveBeenCalledOnce();
   });
+
+  it("houdt de starttijd van het proces op één plek bij", () => {
+    expect(procesGestart()).toBe(procesGestart());
+    expect(procesGestart().getTime()).toBeLessThanOrEqual(Date.now());
+  });
 });
 
 describe("beoordeelSyncStatus", () => {
   const opgestart = new Date(NU.getTime() - 60 * 60 * 1000);
+  const vijfMinutenGeleden = new Date(
+    NU.getTime() - 5 * 60 * 1000,
+  ).toISOString();
   const goed: SyncStatus = {
     versie: 1,
-    tijd: new Date(NU.getTime() - 5 * 60 * 1000).toISOString(),
+    tijd: vijfMinutenGeleden,
     gelukt: true,
+    laatstGelukt: vijfMinutenGeleden,
     aantal: 3,
     toegevoegd: 0,
+    overgeslagen: 0,
     mislukt: [],
   };
 
@@ -406,13 +522,18 @@ describe("beoordeelSyncStatus", () => {
     expect(beoordeelSyncStatus(goed, { nu: NU, opgestart })).toBeUndefined();
   });
 
-  it("vraagt aandacht als Supabase onbereikbaar was", () => {
-    expect(
-      beoordeelSyncStatus(
-        { ...goed, gelukt: false, fout: "fetch failed" },
-        { nu: NU, opgestart },
-      ),
-    ).toMatch(/mislukt \(fetch failed\)/);
+  it("geeft geen alarm bij één mislukte run, wel als het al 30 minuten niet lukt", () => {
+    const mislukt = { ...goed, gelukt: false, fout: "fetch failed" };
+    expect(beoordeelSyncStatus(mislukt, { nu: NU, opgestart })).toBeUndefined();
+    const lang = {
+      ...mislukt,
+      laatstGelukt: new Date(
+        NU.getTime() - gezondheidsGrenzen.geenSuccesMs - 1000,
+      ).toISOString(),
+    };
+    expect(beoordeelSyncStatus(lang, { nu: NU, opgestart })).toMatch(
+      /laatste gelukte synchronisatie.*fetch failed/,
+    );
   });
 
   it("vraagt aandacht als een aanvraag na een tijd nog niet in Supabase staat", () => {
@@ -434,16 +555,16 @@ describe("beoordeelSyncStatus", () => {
     ).toContain(ID);
   });
 
-  it("vraagt aandacht als de synchronisatie niet meer loopt, maar niet net na het starten", () => {
+  it("geeft net na het starten nog geen alarm", () => {
     const oud = {
       ...goed,
-      tijd: new Date(NU.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+      laatstGelukt: new Date(NU.getTime() - 2 * 60 * 60 * 1000).toISOString(),
     };
     expect(beoordeelSyncStatus(oud, { nu: NU, opgestart })).toMatch(
-      /laatste synchronisatie/,
+      /laatste gelukte/,
     );
     expect(beoordeelSyncStatus(undefined, { nu: NU, opgestart })).toMatch(
-      /nog geen synchronisatie/,
+      /nog geen synchronisatie gelukt/,
     );
     expect(beoordeelSyncStatus(oud, { nu: NU, opgestart: NU })).toBeUndefined();
     expect(
@@ -486,19 +607,21 @@ describe("gezondheid met Supabase", () => {
 
   it("leest de status uit DATA_DIR", async () => {
     stil();
-    const opslag = schijfEnSupabaseOpslag({
+    const opslag = metSupabaseStatus(
+      schijfOpslag(map),
       map,
-      supabase: nepSupabase().opslag,
-      start: new Date(NU.getTime() - 60 * 60 * 1000),
-    });
+      () => new Date(NU.getTime() - 60 * 60 * 1000),
+    );
     // Nog geen status, lang na het starten: aandacht.
     expect((await gezondheid(opslag, NU)).http).toBe(503);
     await schrijfSyncStatus(map, {
       versie: 1,
       tijd: NU.toISOString(),
       gelukt: true,
+      laatstGelukt: NU.toISOString(),
       aantal: 0,
       toegevoegd: 0,
+      overgeslagen: 0,
       mislukt: [],
     });
     expect((await gezondheid(opslag, NU)).http).toBe(200);
@@ -507,16 +630,18 @@ describe("gezondheid met Supabase", () => {
   });
 });
 
-describe("kiesOpslag", () => {
+describe("kiesOpslag en kiesKopie", () => {
   const supabase = {
     SUPABASE_URL: "http://127.0.0.1:54321",
     // Geen echte sleutel: de client maakt pas bij een verzoek verbinding.
     SUPABASE_SECRET_KEY: "nep-geheime-sleutel",
   };
 
-  it("kiest schijf plus Supabase als beide zijn ingesteld", () => {
-    const opslag = kiesOpslag({ DATA_DIR: map, ...supabase });
-    expect(opslag.supabaseProbleem).toBeTypeOf("function");
+  it("kiest schijf met Supabase-status, en een kopie, als beide zijn ingesteld", () => {
+    expect(
+      kiesOpslag({ DATA_DIR: map, ...supabase }).supabaseProbleem,
+    ).toBeTypeOf("function");
+    expect(kiesKopie({ DATA_DIR: map, ...supabase })).toBeDefined();
   });
 
   it("kiest alleen de schijf zonder Supabase, en zegt dat één keer", async () => {
@@ -524,6 +649,7 @@ describe("kiesOpslag", () => {
     const opslag = kiesOpslag({ DATA_DIR: map });
     kiesOpslag({ DATA_DIR: map });
     expect(opslag.supabaseProbleem).toBeUndefined();
+    expect(kiesKopie({ DATA_DIR: map })).toBeUndefined();
     expect(
       info.mock.calls.filter(([bericht]) =>
         String(bericht).includes("Supabase is niet ingesteld"),
@@ -537,7 +663,7 @@ describe("kiesOpslag", () => {
     });
   });
 
-  it("houdt het gedrag zonder DATA_DIR, ook met Supabase", async () => {
+  it("houdt het gedrag zonder DATA_DIR, ook met Supabase (en dan geen kopie)", async () => {
     stil();
     await expect(
       kiesOpslag({ NODE_ENV: "production", ...supabase }).bewaar(invoer(ID)),
@@ -545,5 +671,6 @@ describe("kiesOpslag", () => {
     expect(await kiesOpslag({ NODE_ENV: "test" }).bewaar(invoer(ID))).toBe(
       "niet bewaard",
     );
+    expect(kiesKopie({ ...supabase })).toBeUndefined();
   });
 });
