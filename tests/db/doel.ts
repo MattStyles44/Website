@@ -157,3 +157,70 @@ export function weigerSupabaseApi(invoer: {
   }
   return undefined;
 }
+
+/** De uitvoer van `supabase status -o env`: regels als NAAM="waarde". */
+export function leesCliStatus(uitvoer: string): Record<string, string> {
+  const waarden: Record<string, string> = {};
+  for (const regel of uitvoer.split("\n")) {
+    const delen = /^([A-Z0-9_]+)="?(.*?)"?$/.exec(regel.trim());
+    if (delen?.[1] !== undefined) waarden[delen[1]] = delen[2] ?? "";
+  }
+  return waarden;
+}
+
+/**
+ * Welke Supabase `npm run test:supabase` gebruikt: alleen de lokale stack die
+ * de Supabase-CLI zelf beheert. Adres en geheime sleutel komen uit
+ * `supabase status` (API_URL en SECRET_KEY). Zijn TEST_SUPABASE_URL of
+ * TEST_SUPABASE_SECRET_KEY gezet, dan moeten ze daar precies mee
+ * overeenkomen. Zo wordt een port-forward naar een gehost project op
+ * 127.0.0.1 geweigerd: de sleutel daarvan is niet die van de lokale stack.
+ * Er staat geen sleutel in de repo; de CLI levert hem.
+ */
+export function kiesLokaleSupabase(invoer: {
+  status: Record<string, string> | undefined;
+  url: string | undefined;
+  sleutel: string | undefined;
+  lokaalSupabaseGekozen: boolean;
+}): { url: string; sleutel: string } | { reden: string } {
+  if (!invoer.lokaalSupabaseGekozen) {
+    return {
+      reden:
+        "Kies expliciet voor een lokale Supabase met TEST_SUPABASE_LOKAAL=1.",
+    };
+  }
+  const cliUrl = invoer.status?.API_URL;
+  const cliSleutel = invoer.status?.SECRET_KEY;
+  if (!cliUrl || !cliSleutel) {
+    return {
+      reden:
+        "supabase status gaf geen API_URL en SECRET_KEY. Draait de lokale " +
+        "stack (supabase start)? Zet zo nodig SUPABASE_CLI (pad naar de CLI).",
+    };
+  }
+  const reden = weigerSupabaseApi({
+    url: cliUrl,
+    sleutel: cliSleutel,
+    lokaalSupabaseGekozen: true,
+  });
+  if (reden !== undefined) return { reden };
+  if (invoer.url !== undefined && invoer.url !== cliUrl) {
+    try {
+      if (new URL(invoer.url).origin !== new URL(cliUrl).origin) {
+        throw new Error();
+      }
+    } catch {
+      return {
+        reden: `TEST_SUPABASE_URL (${invoer.url}) is niet de lokale stack van de CLI (${cliUrl}).`,
+      };
+    }
+  }
+  if (invoer.sleutel !== undefined && invoer.sleutel !== cliSleutel) {
+    return {
+      reden:
+        "TEST_SUPABASE_SECRET_KEY is niet de sleutel van de lokale stack " +
+        "(supabase status). Een ander project wordt nooit getest.",
+    };
+  }
+  return { url: cliUrl, sleutel: cliSleutel };
+}

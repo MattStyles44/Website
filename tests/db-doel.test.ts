@@ -4,7 +4,9 @@ import {
   hostVan,
   isGehosteSupabase,
   isLokaal,
+  kiesLokaleSupabase,
   kiesModus,
+  leesCliStatus,
   weigerSupabaseApi,
   weigerVooraf,
 } from "./db/doel";
@@ -172,5 +174,89 @@ describe("welke Supabase test:supabase gebruikt", () => {
         lokaalSupabaseGekozen: true,
       }),
     ).toMatch(/gehost Supabase/);
+  });
+});
+
+describe("test:supabase gebruikt alleen de lokale stack van de CLI", () => {
+  // Geen echte sleutels: alleen de vorm doet ertoe.
+  const status = leesCliStatus(
+    [
+      'API_URL="http://127.0.0.1:54321"',
+      'SECRET_KEY="lokale-sleutel-van-de-cli"',
+      'DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"',
+    ].join("\n"),
+  );
+
+  it("leest de uitvoer van supabase status", () => {
+    expect(status.API_URL).toBe("http://127.0.0.1:54321");
+    expect(status.SECRET_KEY).toBe("lokale-sleutel-van-de-cli");
+  });
+
+  it("neemt adres en sleutel van de CLI over", () => {
+    expect(
+      kiesLokaleSupabase({
+        status,
+        url: undefined,
+        sleutel: undefined,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toEqual({
+      url: "http://127.0.0.1:54321",
+      sleutel: "lokale-sleutel-van-de-cli",
+    });
+    expect(
+      kiesLokaleSupabase({
+        status,
+        url: "http://127.0.0.1:54321/",
+        sleutel: "lokale-sleutel-van-de-cli",
+        lokaalSupabaseGekozen: true,
+      }),
+    ).not.toHaveProperty("reden");
+  });
+
+  it("weigert een andere sleutel (bijv. een port-forward naar een gehost project)", () => {
+    expect(
+      kiesLokaleSupabase({
+        status,
+        url: "http://127.0.0.1:54321",
+        sleutel: "sleutel-van-een-ander-project",
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toEqual({ reden: expect.stringMatching(/niet de sleutel/) });
+  });
+
+  it("weigert een ander adres, zonder CLI-status, of zonder keuze", () => {
+    expect(
+      kiesLokaleSupabase({
+        status,
+        url: "http://127.0.0.1:9999",
+        sleutel: undefined,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toEqual({ reden: expect.stringMatching(/niet de lokale stack/) });
+    expect(
+      kiesLokaleSupabase({
+        status: undefined,
+        url: undefined,
+        sleutel: undefined,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toEqual({ reden: expect.stringMatching(/supabase status/) });
+    expect(
+      kiesLokaleSupabase({
+        status,
+        url: undefined,
+        sleutel: undefined,
+        lokaalSupabaseGekozen: false,
+      }),
+    ).toEqual({ reden: expect.stringMatching(/TEST_SUPABASE_LOKAAL=1/) });
+    expect(
+      kiesLokaleSupabase({
+        status: { ...status, API_URL: "https://abcdefgh.supabase.co" },
+        url: undefined,
+        sleutel: undefined,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toEqual({ reden: expect.stringMatching(/gehost Supabase/) });
   });
 });
