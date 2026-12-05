@@ -16,7 +16,6 @@ import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import {
   controleerOpslagMap,
   isTeOud,
-  kiesOpslag,
   logOpslag,
   mailMisluktBestand,
   mapNaam,
@@ -25,6 +24,7 @@ import {
   schijfOpslag,
   type AanvraagRecord,
 } from "@/lib/offerte/opslag";
+import { kiesOpslag } from "@/lib/offerte/kies-opslag";
 
 const NU = new Date("2026-06-01T08:00:00Z");
 const ID = "0b7c6f2e-5d0a-4c1e-9a43-2f3b8e1d9c11";

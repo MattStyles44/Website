@@ -7,7 +7,7 @@ import { env } from "@/env";
 import { standaardTransport } from "@/lib/mail";
 import type { Velden } from "@/lib/offerte/aanvraag";
 import { bezoekerIp } from "@/lib/offerte/ip";
-import { kiesOpslag } from "@/lib/offerte/opslag";
+import { kiesOpslag } from "@/lib/offerte/kies-opslag";
 import { maakRateLimiter } from "@/lib/offerte/spam";
 import type { Bestand } from "@/lib/offerte/uploads";
 import { verwerkAanvraag, type VerwerkResultaat } from "@/lib/offerte/verwerk";

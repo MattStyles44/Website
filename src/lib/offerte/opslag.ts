@@ -60,6 +60,12 @@ export interface AanvraagOpslag {
   telMailMislukt(): Promise<number>;
   /** Verwijdert aanvragen die langer dan de bewaartermijn bewaard zijn; geeft het aantal. */
   ruimOp(nu: Date): Promise<number>;
+  /**
+   * Alleen als er ook naar Supabase wordt geschreven: wat er mis is met die
+   * kopie (onbereikbaar, aanvragen die er na een tijd nog niet in staan), of
+   * `undefined` als alles goed is. Voor /api/health/aanvragen.
+   */
+  supabaseProbleem?(nu: Date): Promise<string | undefined>;
 }
 
 /** Zo lang blijft een aanvraag bewaard (vermelden in de privacyverklaring). */
@@ -221,7 +227,7 @@ async function mappen(basis: string): Promise<string[]> {
 }
 
 /** De mappen van bewaarde aanvragen, zonder tijdelijke mappen. */
-async function aanvraagMappen(basis: string): Promise<string[]> {
+export async function aanvraagMappen(basis: string): Promise<string[]> {
   return (await mappen(basis)).filter((map) => !map.startsWith("."));
 }
 
@@ -330,17 +336,4 @@ export function nietIngesteldeOpslag(): AanvraagOpslag {
       throw new Error("Opslag niet ingesteld: DATA_DIR ontbreekt.");
     },
   };
-}
-
-/** Kiest de opslag bij de instellingen, net als `kiesTransport` voor mail. */
-export function kiesOpslag(instellingen: {
-  DATA_DIR?: string;
-  NODE_ENV?: string;
-}): AanvraagOpslag {
-  if (instellingen.DATA_DIR !== undefined) {
-    return schijfOpslag(instellingen.DATA_DIR);
-  }
-  return instellingen.NODE_ENV === "production"
-    ? nietIngesteldeOpslag()
-    : logOpslag();
 }
