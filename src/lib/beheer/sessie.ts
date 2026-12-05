@@ -14,6 +14,7 @@ import {
   beoordeelBeheerder,
   besluitVoorPad,
   type BeheerderRij,
+  sessieUitClaims,
   type Rol,
   type Sessie,
 } from "@/lib/beheer/toegang";
@@ -26,8 +27,12 @@ import {
 /**
  * De sessie, gecontroleerd door Supabase: `getUser()` vraagt de gebruiker op
  * bij Supabase Auth (dus ook een afgemelde sessie valt af) en `getClaims()`
- * controleert de handtekening van de JWT, waar het niveau (aal) in staat.
- * Nooit alleen `getSession()`: die leest de cookie zonder controle.
+ * controleert de handtekening van de JWT, waar het niveau (aal) en de
+ * inlogmomenten (amr) in staan. Nooit alleen `getSession()`: die leest de
+ * cookie zonder controle.
+ *
+ * Een sessie die langer dan 12 uur geleden begon, wordt hier afgemeld (ook
+ * bij Supabase), los van hoe lang de cookie nog geldig zou zijn.
  */
 export async function leesSessie(
   client: SupabaseClient,
@@ -39,14 +44,23 @@ export async function leesSessie(
   if (claimsFout || claims === null) return null;
   if (claims.claims.sub !== gebruiker.user.id) return null;
 
-  return {
-    gebruikerId: gebruiker.user.id,
-    email: gebruiker.user.email,
-    aal: claims.claims.aal === "aal2" ? "aal2" : "aal1",
-    heeftCodeApp: (gebruiker.user.factors ?? []).some(
-      (factor) => factor.factor_type === "totp" && factor.status === "verified",
-    ),
-  };
+  const uitkomst = sessieUitClaims(
+    {
+      gebruikerId: gebruiker.user.id,
+      email: gebruiker.user.email,
+      aal: claims.claims.aal,
+      amr: claims.claims.amr,
+      factoren: gebruiker.user.factors ?? [],
+    },
+    Math.floor(Date.now() / 1000),
+  );
+  if ("verlopen" in uitkomst) {
+    // Ook bij Supabase afmelden; in een Server Component kan de cookie niet
+    // weg, maar de sessie is dan toch ongeldig.
+    await client.auth.signOut({ scope: "local" });
+    return null;
+  }
+  return uitkomst.sessie;
 }
 
 /** De eigen rij in `beheerders`, met de JWT van de gebruiker (RLS geldt). */

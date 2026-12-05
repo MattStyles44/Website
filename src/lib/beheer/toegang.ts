@@ -29,6 +29,84 @@ export interface Sessie {
   aal: Aal;
   /** Of er een bevestigde code-app (TOTP) is gekoppeld. */
   heeftCodeApp: boolean;
+  /**
+   * Of de sessie begon met een link uit een mail (uitnodiging of
+   * wachtwoord herstellen), niet met alleen een wachtwoord. Alleen dan mag
+   * een eerste code-app worden gekoppeld: wie alleen een (uitgelekt)
+   * wachtwoord heeft, kan zo geen eigen code-app aan het account hangen.
+   */
+  viaMailLink: boolean;
+}
+
+/** Na zoveel seconden sinds het inloggen is een sessie verlopen (12 uur). */
+export const maximaleSessieDuurSeconden = 12 * 60 * 60;
+
+/**
+ * De methoden in de claim `amr` van Supabase voor een sessie uit een
+ * mail-link. Supabase zet bij verifyOtp (uitnodiging, herstel) "otp"; de
+ * andere namen staan erbij voor oudere of andere linksoorten.
+ */
+const mailLinkMethoden = new Set([
+  "otp",
+  "invite",
+  "recovery",
+  "magiclink",
+  "email/signup",
+]);
+
+interface AmrRegel {
+  method: string;
+  timestamp: number;
+}
+
+function leesAmr(amr: unknown): AmrRegel[] {
+  if (!Array.isArray(amr)) return [];
+  return amr.filter(
+    (regel): regel is AmrRegel =>
+      typeof regel === "object" &&
+      regel !== null &&
+      typeof (regel as AmrRegel).method === "string" &&
+      typeof (regel as AmrRegel).timestamp === "number",
+  );
+}
+
+/**
+ * De sessie uit de gecontroleerde gebruiker en claims van Supabase, of
+ * `verlopen` als het inloggen (de eerste stap in `amr`) langer dan 12 uur
+ * geleden is. Zonder bruikbare `amr` telt de sessie als verlopen.
+ */
+export function sessieUitClaims(
+  invoer: {
+    gebruikerId: string;
+    email: string | undefined;
+    aal: unknown;
+    amr: unknown;
+    factoren: ReadonlyArray<{ factor_type: string; status: string }>;
+  },
+  nuSeconden: number,
+): { sessie: Sessie } | { verlopen: true } {
+  const amr = leesAmr(invoer.amr);
+  if (amr.length === 0) return { verlopen: true };
+  const begin = Math.min(...amr.map((regel) => regel.timestamp));
+  if (nuSeconden - begin > maximaleSessieDuurSeconden)
+    return { verlopen: true };
+  return {
+    sessie: {
+      gebruikerId: invoer.gebruikerId,
+      email: invoer.email,
+      aal: invoer.aal === "aal2" ? "aal2" : "aal1",
+      heeftCodeApp: invoer.factoren.some(
+        (factor) =>
+          factor.factor_type === "totp" && factor.status === "verified",
+      ),
+      viaMailLink: amr.some((regel) => mailLinkMethoden.has(regel.method)),
+    },
+  };
+}
+
+/** Of deze sessie een eerste code-app mag koppelen (zie `viaMailLink`). */
+export function magCodeAppKoppelen(sessie: Sessie): boolean {
+  return !sessie.heeftCodeApp && sessie.viaMailLink;
 }
 
 export type Besluit = { soort: "door" } | { soort: "naar"; pad: string };

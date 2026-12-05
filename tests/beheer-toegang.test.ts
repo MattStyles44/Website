@@ -4,6 +4,9 @@ import {
   beoordeelBeheerder,
   besluitVoorPad,
   magBeheerdersBeheren,
+  magCodeAppKoppelen,
+  maximaleSessieDuurSeconden,
+  sessieUitClaims,
   type BeheerderRij,
   type Sessie,
 } from "@/lib/beheer/toegang";
@@ -16,6 +19,7 @@ function sessie(deel: Partial<Sessie> = {}): Sessie {
     email: "jan@voorbeeld.nl",
     aal: "aal2",
     heeftCodeApp: true,
+    viaMailLink: false,
     ...deel,
   };
 }
@@ -169,5 +173,108 @@ describe("rollen", () => {
   it("laat alleen een eigenaar de beheerders beheren", () => {
     expect(magBeheerdersBeheren("eigenaar")).toBe(true);
     expect(magBeheerdersBeheren("medewerker")).toBe(false);
+  });
+});
+
+describe("sessieUitClaims", () => {
+  const nu = 1_800_000_000;
+  const basis = {
+    gebruikerId: id,
+    email: "jan@voorbeeld.nl",
+    aal: "aal1",
+    factoren: [] as { factor_type: string; status: string }[],
+  };
+
+  it("herkent een sessie uit een mail-link (amr otp) en een met wachtwoord", () => {
+    expect(
+      sessieUitClaims(
+        { ...basis, amr: [{ method: "otp", timestamp: nu - 60 }] },
+        nu,
+      ),
+    ).toEqual({
+      sessie: {
+        gebruikerId: id,
+        email: "jan@voorbeeld.nl",
+        aal: "aal1",
+        heeftCodeApp: false,
+        viaMailLink: true,
+      },
+    });
+    const metWachtwoord = sessieUitClaims(
+      { ...basis, amr: [{ method: "password", timestamp: nu - 60 }] },
+      nu,
+    );
+    expect("sessie" in metWachtwoord && metWachtwoord.sessie.viaMailLink).toBe(
+      false,
+    );
+  });
+
+  it("leest aal2 en een bevestigde code-app", () => {
+    const uitkomst = sessieUitClaims(
+      {
+        ...basis,
+        aal: "aal2",
+        amr: [
+          { method: "password", timestamp: nu - 100 },
+          { method: "totp", timestamp: nu - 50 },
+        ],
+        factoren: [
+          { factor_type: "totp", status: "unverified" },
+          { factor_type: "totp", status: "verified" },
+        ],
+      },
+      nu,
+    );
+    expect(uitkomst).toMatchObject({
+      sessie: { aal: "aal2", heeftCodeApp: true, viaMailLink: false },
+    });
+  });
+
+  it("laat een sessie na 12 uur verlopen, gerekend vanaf het inloggen", () => {
+    const amr = [
+      { method: "password", timestamp: nu - maximaleSessieDuurSeconden - 1 },
+      // Een latere code verlengt de sessie niet.
+      { method: "totp", timestamp: nu - 10 },
+    ];
+    expect(sessieUitClaims({ ...basis, amr }, nu)).toEqual({ verlopen: true });
+    expect(
+      sessieUitClaims(
+        {
+          ...basis,
+          amr: [
+            { method: "password", timestamp: nu - maximaleSessieDuurSeconden },
+          ],
+        },
+        nu,
+      ),
+    ).toHaveProperty("sessie");
+  });
+
+  it("telt een sessie zonder bruikbare amr als verlopen", () => {
+    for (const amr of [undefined, [], "otp", [{ method: "otp" }], [null]]) {
+      expect(sessieUitClaims({ ...basis, amr }, nu)).toEqual({
+        verlopen: true,
+      });
+    }
+  });
+});
+
+describe("eerste code-app koppelen", () => {
+  it("mag alleen na een mail-link en zonder code-app", () => {
+    expect(
+      magCodeAppKoppelen(
+        sessie({ aal: "aal1", heeftCodeApp: false, viaMailLink: true }),
+      ),
+    ).toBe(true);
+    expect(
+      magCodeAppKoppelen(
+        sessie({ aal: "aal1", heeftCodeApp: false, viaMailLink: false }),
+      ),
+    ).toBe(false);
+    expect(
+      magCodeAppKoppelen(
+        sessie({ aal: "aal1", heeftCodeApp: true, viaMailLink: true }),
+      ),
+    ).toBe(false);
   });
 });
