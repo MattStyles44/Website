@@ -271,7 +271,11 @@ for the dashboard. The form never fails because of Supabase.
   session is sent straight to setting up or confirming the code app, without
   querying `beheerders` first. New pages under `/beheer` must call
   `paginaToegang()` (or `actieBeheerder()` in a Server Action) and read data
-  with the client it returns.
+  with the client it returns. Functions that check `is_beheerder()` (such
+  as `markeer_mail_afgehandeld()`) must always be called with the admin's
+  JWT, never with the secret key: as `service_role` there is no `auth.uid()`
+  or `aal`, so the check fails (or, for functions without such a check,
+  `wie` stays empty and RLS is bypassed).
 - **Act as the admin, not as the server.** Changes made by an admin (the
   `beheerders` rows, status, `verdacht`, notes, clearing a failed mail) must
   go through Supabase with that user's own JWT, so RLS applies and `wie` in
@@ -486,7 +490,16 @@ is checked with zod on the server (`src/lib/beheer/schemas.ts`).
   needs `aal2`). From 5 failed codes within an hour the admin is signed out
   on all devices; at the fifth they get a mail (via Resend, like the quote
   mails: `src/lib/beheer/waarschuwing.ts`) that someone may know their
-  password.
+  password. That mail needs `RESEND_API_KEY` and `MAIL_FROM` (required at
+  go-live; without them it is only logged). The counter fails closed: if
+  the database cannot read or record it, the code is refused ("te vaak")
+  and the reason is logged. Above 50 rows in the hour nothing more is
+  recorded, so the table cannot grow without limit. At start-up the server
+  checks once (in the background) that the functions of this migration
+  exist in Supabase (`src/lib/beheer/migratie.ts`) and logs a
+  `LET OP:` line if not; chosen over `/api/health` because a missing
+  migration does not change while the server runs, and the admin area
+  itself already shows it by refusing codes.
 - **Mail links** go to `/beheer/bevestigen`, a page with a button. Only that
   POST (to the route handler `/beheer/bevestigen/controle`, Origin checked)
   uses the one-time token with `verifyOtp`, so a mail scanner that opens the
