@@ -17,6 +17,7 @@ import {
   mkdir,
   open,
   readdir,
+  readFile,
   rename,
   rm,
   writeFile,
@@ -60,6 +61,12 @@ export interface AanvraagOpslag {
   telMailMislukt(): Promise<number>;
   /** Verwijdert aanvragen die langer dan de bewaartermijn bewaard zijn; geeft het aantal. */
   ruimOp(nu: Date): Promise<number>;
+  /**
+   * Alleen als er ook naar Supabase wordt geschreven: wat er mis is met die
+   * kopie (onbereikbaar, aanvragen die er na een tijd nog niet in staan), of
+   * `undefined` als alles goed is. Voor /api/health/aanvragen.
+   */
+  supabaseProbleem?(nu: Date): Promise<string | undefined>;
 }
 
 /** Zo lang blijft een aanvraag bewaard (vermelden in de privacyverklaring). */
@@ -68,14 +75,77 @@ export const bewaarMaanden = 12;
 /** Naam van het bestand dat een mislukte interne mail markeert. */
 export const mailMisluktBestand = "MAIL-NIET-VERSTUURD.txt";
 
-/** De datum (JJJJ-MM-DD) waarvoor een aanvraag te oud is. */
-export function opruimGrens(nu: Date): string {
-  const grens = new Date(nu);
-  grens.setUTCMonth(grens.getUTCMonth() - bewaarMaanden);
-  return grens.toISOString().slice(0, 10);
+/**
+ * Tot wanneer een aanvraag bewaard blijft: ontvangen plus 12 maanden, in UTC.
+ * Dezelfde rekenregel als Postgres (kolom bewaren_tot en importeer_aanvraag
+ * in supabase/migrations): bestaat de dag niet in die maand (29 februari),
+ * dan wordt het de laatste dag van de maand. Schijf, synchronisatie en
+ * database gebruiken zo precies dezelfde grens.
+ */
+export function bewaarGrens(ontvangen: Date): Date {
+  const maand = ontvangen.getUTCMonth() + bewaarMaanden;
+  const jaar = ontvangen.getUTCFullYear() + Math.floor(maand / 12);
+  const doelMaand = maand % 12;
+  const laatsteDag = new Date(Date.UTC(jaar, doelMaand + 1, 0)).getUTCDate();
+  return new Date(
+    Date.UTC(
+      jaar,
+      doelMaand,
+      Math.min(ontvangen.getUTCDate(), laatsteDag),
+      ontvangen.getUTCHours(),
+      ontvangen.getUTCMinutes(),
+      ontvangen.getUTCSeconds(),
+      ontvangen.getUTCMilliseconds(),
+    ),
+  );
 }
 
-/** Of een map van een aanvraag (`JJJJ-MM-DD-<id>`) ouder is dan de grens. */
+/** Of de bewaartermijn van een aanvraag die op `ontvangen` binnenkwam voorbij is. */
+export function isVerlopen(ontvangen: Date, nu: Date): boolean {
+  return bewaarGrens(ontvangen).getTime() <= nu.getTime();
+}
+
+/** Wanneer de aanvraag in `map` binnenkwam, uit aanvraag.json; `undefined` als dat niet te lezen is. */
+async function leesOntvangen(map: string): Promise<Date | undefined> {
+  try {
+    const json: unknown = JSON.parse(
+      await readFile(path.join(map, "aanvraag.json"), "utf8"),
+    );
+    const tekst =
+      typeof json === "object" && json !== null && "ontvangen" in json
+        ? json.ontvangen
+        : undefined;
+    const tijd = typeof tekst === "string" ? new Date(tekst) : undefined;
+    return tijd !== undefined && !Number.isNaN(tijd.getTime())
+      ? tijd
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Of de aanvraag in `<basis>/<naam>` (`JJJJ-MM-DD-<id>`) na de bewaartermijn
+ * is (isVerlopen). De datum in de mapnaam is de UTC-dag van ontvangst, dus
+ * meestal beslist die al; alleen op de grensdag wordt aanvraag.json gelezen.
+ * Een map zonder datum in de naam is geen aanvraag: niet verlopen.
+ */
+export async function isMapVerlopen(
+  basis: string,
+  naam: string,
+  nu: Date,
+): Promise<boolean> {
+  const datum = /^(\d{4}-\d{2}-\d{2})-/.exec(naam)?.[1];
+  const begin = new Date(`${datum ?? ""}T00:00:00.000Z`);
+  if (datum === undefined || Number.isNaN(begin.getTime())) return false;
+  if (!isVerlopen(begin, nu)) return false;
+  const eind = new Date(begin.getTime() + 24 * 60 * 60 * 1000);
+  if (isVerlopen(eind, nu)) return true;
+  // Niet te lezen: dan geldt het begin van de dag (het vroegst mogelijke).
+  return isVerlopen((await leesOntvangen(path.join(basis, naam))) ?? begin, nu);
+}
+
+/** Of een map (`JJJJ-MM-DD-…`) van vóór de datum `grens` (JJJJ-MM-DD) is. */
 export function isTeOud(map: string, grens: string): boolean {
   const datum = /^(\d{4}-\d{2}-\d{2})-/.exec(map)?.[1];
   return datum !== undefined && datum < grens;
@@ -185,7 +255,6 @@ export function schijfOpslag(map: string): AanvraagOpslag {
     },
 
     async ruimOp(nu) {
-      const grens = opruimGrens(nu);
       // Een tijdelijke map blijft alleen na een crash achter; een van voor
       // vandaag is zeker verlaten en bevat persoonsgegevens.
       const vandaag = nu.toISOString().slice(0, 10);
@@ -193,9 +262,10 @@ export function schijfOpslag(map: string): AanvraagOpslag {
       // Echte en verdachte aanvragen vallen onder dezelfde bewaartermijn.
       for (const soort of Object.values(opslagMappen)) {
         const basis = path.join(map, soort);
-        const oud = (await aanvraagMappen(basis)).filter((item) =>
-          isTeOud(item, grens),
-        );
+        const oud: string[] = [];
+        for (const item of await aanvraagMappen(basis)) {
+          if (await isMapVerlopen(basis, item, nu)) oud.push(item);
+        }
         const verlaten = (await tijdelijkeMappen(basis)).filter((item) =>
           isTeOud(item.slice(".tmp-".length), vandaag),
         );
@@ -221,7 +291,7 @@ async function mappen(basis: string): Promise<string[]> {
 }
 
 /** De mappen van bewaarde aanvragen, zonder tijdelijke mappen. */
-async function aanvraagMappen(basis: string): Promise<string[]> {
+export async function aanvraagMappen(basis: string): Promise<string[]> {
   return (await mappen(basis)).filter((map) => !map.startsWith("."));
 }
 
@@ -330,17 +400,4 @@ export function nietIngesteldeOpslag(): AanvraagOpslag {
       throw new Error("Opslag niet ingesteld: DATA_DIR ontbreekt.");
     },
   };
-}
-
-/** Kiest de opslag bij de instellingen, net als `kiesTransport` voor mail. */
-export function kiesOpslag(instellingen: {
-  DATA_DIR?: string;
-  NODE_ENV?: string;
-}): AanvraagOpslag {
-  if (instellingen.DATA_DIR !== undefined) {
-    return schijfOpslag(instellingen.DATA_DIR);
-  }
-  return instellingen.NODE_ENV === "production"
-    ? nietIngesteldeOpslag()
-    : logOpslag();
 }

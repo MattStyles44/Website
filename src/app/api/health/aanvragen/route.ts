@@ -2,7 +2,7 @@ import { connection } from "next/server";
 
 import { env } from "@/env";
 import { gezondheid } from "@/lib/gezondheid";
-import { kiesOpslag } from "@/lib/offerte/opslag";
+import { kiesOpslag } from "@/lib/offerte/kies-opslag";
 
 const opslag = kiesOpslag(env);
 

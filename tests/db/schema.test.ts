@@ -229,6 +229,7 @@ describe("RLS en rechten", () => {
       "bijlagen",
       "logboek",
       "notities",
+      "verwijderde_aanvragen",
     ]);
     expect(rows.every((rij) => rij.rls)).toBe(true);
   });

@@ -58,8 +58,9 @@ export const envSchema = z
       .trim()
       .refine((map) => map.startsWith("/"), "Gebruik een absoluut pad.")
       .optional(),
-    // Supabase (beheeromgeving). In deze fase nog niet gebruikt door de site.
-    // Adres van het project: https://<ref>.supabase.co (lokaal ook
+    // Supabase (beheeromgeving). Met SUPABASE_URL en SUPABASE_SECRET_KEY (en
+    // DATA_DIR) zet de server elke aanvraag ook in Supabase; zie
+    // src/lib/offerte/kies-opslag.ts. Adres van het project: https://<ref>.supabase.co (lokaal ook
     // http://127.0.0.1:54321 van `supabase start`).
     SUPABASE_URL: z
       .string()
@@ -314,6 +315,14 @@ function bijStart(naam: string): string | undefined {
 /** APP_URL bij het starten, om afwijkingen van de build te melden. */
 export function appUrlBijStart(): string | undefined {
   return bijStart("APP_URL");
+}
+
+/**
+ * Of dit proces `next build` is (Next.js zet dan NEXT_PHASE). Ook tijdens de
+ * build kan Next.js instrumentation laden; achtergrondwerk hoort daar niet.
+ */
+export function isBuildFase(): boolean {
+  return bijStart("NEXT_PHASE") === "phase-production-build";
 }
 
 /** De runtime van Next.js: "nodejs" of "edge" (bij de build ingevuld). */
