@@ -78,9 +78,9 @@ jobs:
         run: npm run test:db
 
   supabase:
-    name: Supabase (toegangsregels en formulier, echte Supabase via de CLI)
+    name: Supabase (toegangsregels, formulier en inloggen, echte Supabase via de CLI)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       # De lokale Supabase van `supabase start` (vaste standaardwaarden).
       # TEST_SUPABASE_LOKAAL=1: expliciete keuze voor een lokale Supabase;
@@ -105,19 +105,35 @@ jobs:
         with:
           version: 3.2.0
 
-      # Start database, API (Kong, PostgREST), Auth en Storage (Postgres 17,
-      # zie supabase/config.toml) en past de migraties uit
-      # supabase/migrations toe. Wat de tests niet nodig hebben, blijft uit.
+      # Start database, API (Kong, PostgREST), Auth, Storage en Mailpit (voor
+      # de uitnodigingsmails; Postgres 17, zie supabase/config.toml) en past
+      # de migraties uit supabase/migrations toe. Wat de tests niet nodig
+      # hebben, blijft uit.
       - name: Supabase starten
         run: >-
           supabase start -x
-          realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          realtime,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - name: Toegangsregels
         run: npm run test:db
 
-      - name: Formulier en synchronisatie
+      - name: Formulier, synchronisatie en inloggen
         run: npm run test:supabase
+
+      # End-to-end: een browser tegen de productiebuild (next start) en deze
+      # lokale Supabase. Sleutels komen uit `supabase status` (e2e/doel.ts).
+      - name: Build voor end-to-end
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+      - name: Chromium voor Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end (inloggen op /beheer)
+        run: npm run test:e2e
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
 
       - name: Supabase stoppen
         if: always()
