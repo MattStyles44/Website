@@ -81,7 +81,10 @@ pull requests (`vercel.json` pins them to Frankfurt).
      `verdacht/`) and removed after 12 months;
    - `IP_HEADER`: the header your proxy sets and always overwrites, e.g.
      `x-real-ip`. Without a proxy, leave it empty;
-   - `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`.
+   - `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`;
+   - optional for now: `SUPABASE_URL` and `SUPABASE_SECRET_KEY`, so every
+     request is also written to Supabase for the admin area (see "Form to
+     Supabase" below). The secret key stays on the server only.
 3. **Reverse proxy**: pass the visitor IP and allow uploads up to 21 MB.
    - nginx: `proxy_set_header X-Real-IP $remote_addr;` and
      `client_max_body_size 21m;`
@@ -91,7 +94,10 @@ pull requests (`vercel.json` pins them to Frankfurt).
      (always `200` while the app runs);
    - `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
      when the internal mail of a stored quote request failed (marker
-     `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling).
+     `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling),
+     and, only when Supabase is configured, when Supabase was unreachable at
+     the last sync or requests are still missing there after 30 minutes. The
+     reason is in the server log (`Gezondheid: …`), never in the response.
 5. **DNS**: change only the A and `www` records; leave the MX records of
    MXroute as they are. In Sanity, point the webhook to
    `https://www.sign-up.nl/api/revalidate` with the same secret.
@@ -109,10 +115,11 @@ Limits of the quote form:
 
 ## Admin area: database (Supabase)
 
-Foundation for the admin dashboard for quote requests. In this phase it is
-only the database: tables, access rules (RLS) and a private storage bucket in
-`supabase/migrations/`. The site does not use Supabase yet: the form still
-stores requests in `DATA_DIR` and the `SUPABASE_*` variables are optional.
+Foundation for the admin dashboard for quote requests: tables, access rules
+(RLS) and a private storage bucket in `supabase/migrations/` (phase 1), and
+the form writing every request to Supabase as well (phase 2, see "Form to
+Supabase"). Login and the dashboard pages follow later. The `SUPABASE_*`
+variables are still optional.
 
 **Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`), Postgres 17.
 No self-hosted Supabase.
@@ -162,6 +169,48 @@ No self-hosted Supabase.
 After that, the owner can add other admins (`medewerker` or `eigenaar`),
 once logged in with MFA.
 
+### Form to Supabase (phase 2)
+
+`DATA_DIR` stays the primary, reliable store and backup; Supabase is a copy
+for the dashboard. The form never fails because of Supabase.
+
+| `DATA_DIR` | `SUPABASE_URL` + `SUPABASE_SECRET_KEY` | What happens                                                     |
+| ---------- | -------------------------------------- | ---------------------------------------------------------------- |
+| set        | set                                    | Disk first (decides success), then Supabase, plus a sync         |
+| set        | missing                                | Disk only; one log line at start                                 |
+| missing    | any                                    | As before: nothing stored in development, an error in production |
+
+- **Per request** (`src/lib/offerte/supabase-opslag.ts`): first the files go
+  into the bucket `bijlagen` under `<id>/<bestand>` (content type from
+  `opslagTypen`, not the browser's type), then one call to
+  `importeer_aanvraag()` writes the request and its `bijlagen` rows in one
+  transaction. A request in the table therefore always has its files and
+  rows; a failure halfway leaves at most files without a request, which the
+  next attempt overwrites. Everything is idempotent and leaves changes made
+  by admins (status, `verdacht`, a handled mail) alone.
+- **When Supabase fails** (down, slow for more than 10 seconds), the request
+  is still stored and mailed; the log names its id, and a sync is planned a
+  minute later.
+- **Sync** (`src/lib/offerte/supabase-sync.ts`): puts every request on disk
+  (`aanvragen/` and `verdacht/`, within the 12-month retention period) that
+  is not in Supabase yet into Supabase, and sets `mail_mislukt` where the
+  disk has `MAIL-NIET-VERSTUURD.txt` (not again once an admin handled it).
+  It runs at server start and every 10 minutes (`src/instrumentation.ts`, in
+  the background), after a failed write, and by hand:
+
+  ```bash
+  npm run supabase:sync   # on the server, with DATA_DIR and SUPABASE_* set
+  ```
+
+  Use the same command once for the requests stored before phase 2. It is
+  safe to run any time. Only one sync runs at a time: one per process, and a
+  lock file `DATA_DIR/.supabase-sync.lock` between the server and the
+  script. Each sync writes `DATA_DIR/supabase-sync.json` (ids only, no
+  personal data), which `/api/health/aanvragen` reads.
+
+- **The secret key** is read only by `src/lib/supabase/server.ts`, which
+  imports `server-only`: the build fails if it ends up in browser code.
+
 ### Notes for later phases
 
 - **Login (phase 3) must make MFA mandatory** (TOTP enrolment and a step-up
@@ -178,7 +227,11 @@ once logged in with MFA.
 - **Clean-up (phase 6):** an attachment's file lives in the bucket under
   `<aanvraag_id>/`. Deleting a request (and its `bijlagen` rows, by cascade)
   does not delete those files. First delete the files under `<aanvraag_id>/`
-  through the Storage API, then delete the request. Call
+  through the Storage API, then delete the request. Also remove folders in
+  the bucket without a request (left by a write that failed halfway) once
+  they are past the retention period. The sync never re-adds a request past
+  the retention period, so deleting in Supabase and on disk on the same
+  schedule is safe. Call
   `ruim_logboek_op()` from the same scheduled job. The retention period of
   the log is 24 months (`logboek_bewaartermijn()`, see `docs/processen.md`).
 - The bucket `bijlagen` accepts at most 20 MiB per file and only the types in
@@ -227,10 +280,27 @@ If none of these works, the run fails with an explanation; the tests are
 never skipped silently. CI runs both: a `postgres:17` service with the
 imitation, and a real local Supabase started with the Supabase CLI.
 
+### Test the form against Supabase
+
+`npm run test:supabase` (`tests/supabase/`) writes requests with files to a
+real local Supabase (database, API and Storage) and runs the sync. Same
+safety rules as `test:db`: only with `TEST_SUPABASE_LOKAAL=1`, only on a
+loopback address, never hosted Supabase. It removes its requests and files
+afterwards; log entries stay (the log is append-only).
+
+```bash
+supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+TEST_SUPABASE_LOKAAL=1 TEST_SUPABASE_URL=http://127.0.0.1:54321 \
+TEST_SUPABASE_SECRET_KEY=<SECRET_KEY from supabase status> \
+  npm run test:supabase
+supabase stop --no-backup
+```
+
 ### Open points
 
 - A data processing agreement (verwerkersovereenkomst) with Supabase is
   needed before real requests are stored there.
 - The privacy statement must name Supabase as a processor.
-- Linking the form (writing requests and attachments), login with MFA and
-  the dashboard pages follow in later phases.
+- Login with MFA and the dashboard pages follow in later phases.
+- `SUPABASE_URL` and `SUPABASE_SECRET_KEY` become required for production at
+  go-live (phase 7).
