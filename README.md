@@ -416,7 +416,12 @@ is checked with zod on the server (`src/lib/beheer/schemas.ts`).
 - **Sessions end after 12 hours on the server as well:** counted from the
   log-in (the first timestamp in the `amr` claim), whatever the cookie says.
   An older session is signed out at Supabase too (`sessieUitClaims` in
-  `src/lib/beheer/toegang.ts`). In Supabase Cloud (Pro plan) also set
+  `src/lib/beheer/toegang.ts`). The database enforces the same: since
+  migration `20261207090000_beheer_inloggen.sql`, `is_beheerder()` and
+  `is_eigenaar()` also require that the earliest `amr` timestamp in the JWT
+  is at most `sessie_maximale_duur()` (12 hours, checked by `test:db` against
+  the site's constant) old, so an old token gets nothing directly from the
+  database either. In Supabase Cloud (Pro plan) also set
   Authentication > Sessions: "Time-box user sessions" to 12 hours and an
   "Inactivity timeout" of for example 8 hours, so refresh tokens stop working
   too.
@@ -442,7 +447,9 @@ is checked with zod on the server (`src/lib/beheer/schemas.ts`).
   the account in Supabase Auth uses the secret key, after the action has
   checked that the caller is an active owner. An invitation goes in this
   order (`nodigBeheerderUit` in `src/lib/beheer/beheerders.ts`): create the
-  (unconfirmed) account, or find the existing one that has not accepted yet;
+  (unconfirmed) account, or find the existing one that has not accepted yet
+  (database function `zoek_account()`, server only: it creates nothing and
+  does not invalidate an earlier invitation link);
   add the row with the owner's JWT (an existing row means a repeated or
   simultaneous invitation); only then send the mail. Only an account this
   request created itself is deleted again if the row fails, so a second
@@ -454,19 +461,32 @@ is checked with zod on the server (`src/lib/beheer/schemas.ts`).
   memory). Supabase sees only the server's IP for all visitors, so its own
   per-IP limits act as one limit for everybody together. Therefore:
   - a **site-wide** limit below Supabase's, counting every attempt that goes
-    to Supabase: log-in 20 and codes 20 per 5 minutes, recovery mails 20 per
-    hour. Supabase itself then never refuses (and never locks everybody
-    out at once). An attack can still use up the site-wide limit for a few
-    minutes; the limits per visitor keep that to a single source as long as
-    it comes from few IPs;
-  - per visitor: per IP (IPv6 per /64) and per **IP + e-mail address** (or
-    user), so whoever knows an admin's address cannot lock that admin out:
-    the admin logs in from another IP. Plus a generous limit per address
-    alone (50 failures per hour) against many IPs at once;
+    to Supabase: log-in 100 and codes 100 per 5 minutes, recovery mails 30
+    per hour. Supabase itself then never refuses (and never locks everybody
+    out at once);
+  - per visitor, tight: per IP (IPv6 per /64) 5 failed attempts per 5
+    minutes (recovery: 3 per hour), at least ten times below the site-wide
+    limit in the same window, so one IP cannot fill the site-wide limit;
+    per **IP + e-mail address** (or user), so whoever knows an admin's
+    address cannot lock that admin out (the admin logs in from another IP);
+    and a generous limit per address alone (50 failures per hour) against
+    many IPs at once;
   - for log-in and codes only **failed** attempts count, and an attempt that
     is already refused counts nowhere (a blocked IP cannot push up the limit
-    of an address). Recovery mails count always (each costs a mail): 5 per
-    hour per IP, 3 per IP + address, 10 per address.
+    of an address). Recovery mails count always (each costs a mail): 3 per
+    hour per IP and per IP + address, 10 per address;
+  - checking and counting is one synchronous step before the first `await`
+    (`reserveer`); a successful attempt is subtracted again afterwards. So
+    many simultaneous requests cannot slip past the limit together (tested
+    with `Promise.all` and a slow Supabase).
+- **Guessing codes:** per user at most 10 failed codes per hour, counted in
+  memory and **durably in the database** (`registreer_mislukte_code()`,
+  table `mislukte_codes`, only through security-definer functions for the
+  logged-in user; a restart of the site does not reset it, and clearing it
+  needs `aal2`). From 5 failed codes within an hour the admin is signed out
+  on all devices; at the fifth they get a mail (via Resend, like the quote
+  mails: `src/lib/beheer/waarschuwing.ts`) that someone may know their
+  password.
 - **Mail links** go to `/beheer/bevestigen`, a page with a button. Only that
   POST (to the route handler `/beheer/bevestigen/controle`, Origin checked)
   uses the one-time token with `verifyOtp`, so a mail scanner that opens the
@@ -510,11 +530,13 @@ cloud set them in the dashboard of the project:
    `{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=...&email={{ .Email }}`.
    A link works once and for one hour (email OTP expiry 3600 s).
 6. **Authentication > Rate Limits:** these limits count per IP, and all
-   requests come from the server's IP. Set them at least to: sign-ins and
-   sign-ups 30 per 5 minutes, token verifications 30 per 5 minutes, token
-   refreshes 150 per 5 minutes, e-mails sent 30 per hour (needs custom SMTP).
-   The site's own site-wide limits (`src/lib/beheer/limieten.ts`, tested to
-   stay below these) must stay below them; raise both together if needed.
+   requests come from the server's IP, so they act as limits for everybody
+   together. Raise them to at least: sign-ins and sign-ups 150 per 5
+   minutes, token verifications 150 per 5 minutes, token refreshes 150 per 5
+   minutes, e-mails sent 50 per hour (needs custom SMTP). The site's own
+   site-wide limits (`src/lib/beheer/limieten.ts`, `supabaseMinimaleLimieten`;
+   a test keeps the code, the README and these values together) stay well
+   below them; raise both together if needed.
 7. **Authentication > Sessions** (Pro plan): time-box user sessions 12 hours,
    inactivity timeout for example 8 hours (see above).
 8. **Authentication > Emails > SMTP Settings:** custom SMTP via Resend
