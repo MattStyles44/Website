@@ -9,13 +9,20 @@
  * meldingscode (src/lib/beheer/meldingen.ts). Zo werkt alles ook zonder
  * JavaScript. Meldingen verraden nooit of een e-mailadres bestaat.
  */
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 
 import { env } from "@/env";
 import { koppelCookie } from "@/lib/beheer/beveiliging";
-import { codeLimiet, herstelLimiet, inlogLimiet } from "@/lib/beheer/limieten";
+import {
+  codeLimiet,
+  herstelLimiet,
+  inlogLimiet,
+  maximaleMislukteCodes,
+  meldNaMislukteCodes,
+} from "@/lib/beheer/limieten";
 import { metMelding, type MeldingCode } from "@/lib/beheer/meldingen";
 import { beheerPaden, metVolgende, veiligVolgende } from "@/lib/beheer/paden";
 import { codeAppNaam } from "@/lib/beheer/qr";
@@ -33,7 +40,12 @@ import {
   maakLosseAuthClient,
   maakSessieClient,
 } from "@/lib/beheer/supabase";
-import { besluitVoorPad, magCodeAppKoppelen } from "@/lib/beheer/toegang";
+import {
+  besluitVoorPad,
+  magCodeAppKoppelen,
+  type Sessie,
+} from "@/lib/beheer/toegang";
+import { stuurCodeWaarschuwing } from "@/lib/beheer/waarschuwing";
 import { bezoekerIp } from "@/lib/offerte/ip";
 
 const productie = env.NODE_ENV === "production";
@@ -65,19 +77,18 @@ export async function inloggen(formData: FormData): Promise<void> {
   );
   if (!invoer.success) terug("inloggen-mislukt");
   const limiet = { ip: await ip(), sleutel: invoer.data.email };
-  if (inlogLimiet.weiger(limiet, Date.now())) terug("te-vaak");
+  // Reserveren vóór de volgende await: gelijktijdige verzoeken tellen mee.
+  const reservering = inlogLimiet.reserveer(limiet, Date.now());
+  if (reservering === undefined) terug("te-vaak");
 
   const client = await maakSessieClient(instellingen);
-  inlogLimiet.poging(Date.now());
   const { error } = await client.auth.signInWithPassword({
     email: invoer.data.email,
     password: invoer.data.wachtwoord,
   });
-  if (error) {
-    inlogLimiet.mislukt(limiet, Date.now());
-    // Ook bij een onbekend adres of een uitgeschakeld account: dezelfde melding.
-    terug(error.status === 429 ? "te-vaak" : "inloggen-mislukt");
-  }
+  // Ook bij een onbekend adres of een uitgeschakeld account: dezelfde melding.
+  if (error) terug(error.status === 429 ? "te-vaak" : "inloggen-mislukt");
+  reservering.geslaagd();
 
   // Bewust niet in `beheerders` kijken: met alleen een wachtwoord (aal1)
   // geeft de database daar niets prijs. Eerst de code-app.
@@ -96,23 +107,61 @@ export async function controleerCode(formData: FormData): Promise<void> {
   const code = codeSchema.safeParse(formData.get("code") ?? undefined);
   if (!code.success) terugNaarMfa("code-vorm", formData);
   const limiet = { ip: await ip(), sleutel: sessie.gebruikerId };
-  if (codeLimiet.weiger(limiet, Date.now())) terugNaarMfa("te-vaak", formData);
+  // Reserveren vóór de volgende await: gelijktijdige verzoeken tellen mee.
+  const reservering = codeLimiet.reserveer(limiet, Date.now());
+  if (reservering === undefined) terugNaarMfa("te-vaak", formData);
+
+  // De duurzame teller in de database (overleeft een herstart van de site).
+  const { data: eerder } = await client.rpc("aantal_mislukte_codes");
+  if (typeof eerder === "number" && eerder >= maximaleMislukteCodes) {
+    terugNaarMfa("te-vaak", formData);
+  }
 
   // Nooit een factor-id uit het formulier: alleen de eigen, bevestigde code-app.
   const { data: factoren } = await client.auth.mfa.listFactors();
   const factor = factoren?.totp.find((f) => f.status === "verified");
   if (factor === undefined) redirect(beheerPaden.mfa);
 
-  codeLimiet.poging(Date.now());
   const { error } = await client.auth.mfa.challengeAndVerify({
     factorId: factor.id,
     code: code.data,
   });
   if (error) {
-    codeLimiet.mislukt(limiet, Date.now());
+    await naMislukteCode(client, sessie, error.status === 429);
     terugNaarMfa(error.status === 429 ? "te-vaak" : "code-onjuist", formData);
   }
+  reservering.geslaagd();
+  // Nu aal2: de teller mag leeg.
+  await client.rpc("wis_mislukte_codes");
   redirect(volgendeUit(formData) ?? beheerPaden.start);
+}
+
+/**
+ * Na een mislukte code: duurzaam tellen (registreer_mislukte_code). Vanaf
+ * `meldNaMislukteCodes` binnen een uur wordt de sessie (op alle apparaten)
+ * afgemeld; precies bij die grens krijgt de beheerder ook een mail, zodat hij
+ * weet dat iemand met zijn wachtwoord codes probeert.
+ */
+async function naMislukteCode(
+  client: SupabaseClient,
+  sessie: Sessie,
+  limietVanSupabase: boolean,
+): Promise<void> {
+  if (limietVanSupabase) return;
+  const { data: aantal, error } = await client.rpc("registreer_mislukte_code");
+  if (error) {
+    console.error(
+      `Beheer: mislukte code vastleggen mislukte (${error.message}).`,
+    );
+    return;
+  }
+  if (typeof aantal !== "number" || aantal < meldNaMislukteCodes) return;
+  const email = sessie.email;
+  if (aantal === meldNaMislukteCodes && email !== undefined) {
+    after(() => stuurCodeWaarschuwing(email));
+  }
+  await client.auth.signOut({ scope: "global" });
+  redirect(metMelding(beheerPaden.inloggen, "code-geblokkeerd"));
 }
 
 /**
@@ -172,7 +221,8 @@ export async function bevestigKoppeling(formData: FormData): Promise<void> {
   const code = codeSchema.safeParse(formData.get("code") ?? undefined);
   if (!code.success) terugNaarMfa("code-vorm", formData);
   const limiet = { ip: await ip(), sleutel: sessie.gebruikerId };
-  if (codeLimiet.weiger(limiet, Date.now())) terugNaarMfa("te-vaak", formData);
+  const reservering = codeLimiet.reserveer(limiet, Date.now());
+  if (reservering === undefined) terugNaarMfa("te-vaak", formData);
 
   // Alleen een eigen, nog niet bevestigde code-app.
   const { data: factoren } = await client.auth.mfa.listFactors();
@@ -184,15 +234,14 @@ export async function bevestigKoppeling(formData: FormData): Promise<void> {
   );
   if (eigen === undefined) terugNaarMfa("koppelen-mislukt", formData);
 
-  codeLimiet.poging(Date.now());
   const { error } = await client.auth.mfa.challengeAndVerify({
     factorId: koppeling.factor,
     code: code.data,
   });
   if (error) {
-    codeLimiet.mislukt(limiet, Date.now());
     terugNaarMfa(error.status === 429 ? "te-vaak" : "code-onjuist", formData);
   }
+  reservering.geslaagd();
 
   opslag.delete({ name, path });
   redirect(volgendeUit(formData) ?? beheerPaden.start);
@@ -250,10 +299,10 @@ export async function vraagHerstelAan(formData: FormData): Promise<void> {
   const invoer = herstelSchema.safeParse(leesVelden(formData, ["email"]));
   if (!invoer.success) terug("email-ongeldig");
   const limiet = { ip: await ip(), sleutel: invoer.data.email };
-  if (herstelLimiet.weiger(limiet, Date.now())) terug("herstel-te-vaak");
-  // Elke aanvraag kost een mail: altijd tellen.
-  herstelLimiet.poging(Date.now());
-  herstelLimiet.mislukt(limiet, Date.now());
+  // Elke aanvraag kost een mail: altijd tellen (nooit geslaagd()).
+  if (herstelLimiet.reserveer(limiet, Date.now()) === undefined) {
+    terug("herstel-te-vaak");
+  }
   const { email } = invoer.data;
   after(async () => {
     const { error } =

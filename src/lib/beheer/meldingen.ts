@@ -38,6 +38,9 @@ export const meldingen = {
     "De code bestaat uit zes cijfers. Kijk in je code-app.",
     "code",
   ),
+  "code-geblokkeerd": fout(
+    "Te veel verkeerde codes. Je bent op al je apparaten uitgelogd en krijgt een mail. Probeer het later opnieuw.",
+  ),
   "koppelen-mislukt": fout(
     "Het koppelen lukte niet of duurde te lang. Begin opnieuw.",
   ),

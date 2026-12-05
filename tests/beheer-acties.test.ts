@@ -16,6 +16,8 @@ class Doorsturen extends Error {
 
 const staat = vi.hoisted(() => ({
   cookies: new Map<string, string>(),
+  ip: "192.0.2.1",
+  naAntwoord: [] as (() => unknown)[],
 }));
 
 vi.mock("next/navigation", () => ({
@@ -24,7 +26,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers(),
+  headers: async () => new Headers({ "x-real-ip": staat.ip }),
   cookies: async () => ({
     get: (naam: string) =>
       staat.cookies.has(naam) ? { value: staat.cookies.get(naam) } : undefined,
@@ -35,7 +37,17 @@ vi.mock("next/headers", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/server", async (origineel) => ({
   ...(await origineel<typeof import("next/server")>()),
-  after: vi.fn(),
+  after: (werk: () => unknown) => {
+    staat.naAntwoord.push(werk);
+  },
+}));
+// De proxy zet X-Real-IP (IP_HEADER); zo telt ook de limiet per IP.
+vi.mock("@/env", async (origineel) => {
+  const echt = await origineel<typeof import("@/env")>();
+  return { ...echt, env: { ...echt.env, IP_HEADER: "x-real-ip" } };
+});
+vi.mock("@/lib/beheer/waarschuwing", () => ({
+  stuurCodeWaarschuwing: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/beheer/sessie", () => ({
   actieSessie: vi.fn(),
@@ -47,13 +59,14 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 vi.mock("@/lib/beheer/supabase", () => ({
   authInstellingen: () => ({ url: "http://127.0.0.1:1", publishableKey: "x" }),
-  maakSessieClient: vi.fn(),
+  maakSessieClient: vi.fn(async () => client),
   maakLosseAuthClient: vi.fn(),
 }));
 
 import {
   bevestigKoppeling,
   controleerCode,
+  inloggen,
   startKoppeling,
   stelWachtwoordIn,
 } from "@/app/beheer/acties";
@@ -62,7 +75,9 @@ import {
   wijzigBeheerderActief,
   wijzigBeheerderRol,
 } from "@/app/beheer/beheerders/acties";
+import { inlogLimieten } from "@/lib/beheer/limieten";
 import { actieBeheerder, actieSessie } from "@/lib/beheer/sessie";
+import { stuurCodeWaarschuwing } from "@/lib/beheer/waarschuwing";
 import { maakServiceClient } from "@/lib/supabase/server";
 
 const ik = "6f1c1d4e-0000-4000-8000-000000000001";
@@ -77,7 +92,16 @@ function nepClient() {
   };
   return {
     from: vi.fn(() => ({ update: vi.fn(() => bijwerken) })),
+    rpc: vi.fn<(naam: string) => Promise<{ data: unknown; error: null }>>(
+      async () => ({ data: 0, error: null }),
+    ),
     auth: {
+      signInWithPassword: vi.fn(async () => {
+        // Een trage Supabase: alle gelijktijdige verzoeken wachten hier.
+        await new Promise((klaar) => setTimeout(klaar, 20));
+        return { error: { status: 400, message: "Invalid login credentials" } };
+      }),
+      signOut: vi.fn(async () => ({ error: null })),
       updateUser: vi.fn(),
       mfa: {
         listFactors: vi.fn(async () => ({
@@ -91,17 +115,23 @@ function nepClient() {
         })),
         enroll: vi.fn(),
         unenroll: vi.fn(),
-        challengeAndVerify: vi.fn(),
+        challengeAndVerify: vi.fn(
+          async (): Promise<{ error: { status: number } | null }> => ({
+            error: { status: 422 },
+          }),
+        ),
       },
     },
   };
 }
 
 let client: ReturnType<typeof nepClient>;
+let volgendIp = 10;
 
 function sessie(deel: Partial<Sessie>): Sessie {
   return {
-    gebruikerId: ik,
+    // Per test een eigen gebruiker: de limieten in het geheugen blijven bestaan.
+    gebruikerId: `6f1c1d4e-0000-4000-8000-${String(volgendIp).padStart(12, "0")}`,
     email: "ik@voorbeeld.nl",
     aal: "aal1",
     heeftCodeApp: false,
@@ -137,6 +167,9 @@ async function doorgestuurdNaar(belofte: Promise<unknown>): Promise<string> {
 beforeEach(() => {
   vi.clearAllMocks();
   staat.cookies.clear();
+  staat.naAntwoord = [];
+  // Elke test een eigen IP: de limieten in het geheugen blijven bestaan.
+  staat.ip = `192.0.2.${volgendIp++}`;
   client = nepClient();
 });
 
@@ -298,5 +331,114 @@ describe("inlog-acties", () => {
       "/beheer/mfa",
     );
     expect(client.auth.mfa.enroll).not.toHaveBeenCalled();
+  });
+});
+
+describe("limieten bij gelijktijdige verzoeken", () => {
+  it("laat van 30 gelijktijdige inlogpogingen hooguit het maximum per IP door naar Supabase", async () => {
+    const pogingen = Array.from({ length: 30 }, (_, i) =>
+      doorgestuurdNaar(
+        inloggen(
+          formulier({ email: `aanval${i}@voorbeeld.nl`, wachtwoord: "fout" }),
+        ),
+      ),
+    );
+    const uitkomsten = await Promise.all(pogingen);
+    expect(client.auth.signInWithPassword).toHaveBeenCalledTimes(
+      inlogLimieten.perIp.max,
+    );
+    expect(uitkomsten.filter((pad) => pad.includes("te-vaak"))).toHaveLength(
+      30 - inlogLimieten.perIp.max,
+    );
+  });
+
+  it("laat van 30 gelijktijdige codes voor één gebruiker hooguit het maximum door", async () => {
+    metSessie(sessie({ heeftCodeApp: true }));
+    client.auth.mfa.listFactors.mockResolvedValue({
+      data: {
+        all: [],
+        totp: [{ id: factorAnder, factor_type: "totp", status: "verified" }],
+      },
+      error: null,
+    } as never);
+    client.auth.mfa.challengeAndVerify.mockImplementation(async () => {
+      await new Promise((klaar) => setTimeout(klaar, 20));
+      return { error: { status: 422 } };
+    });
+    await Promise.all(
+      Array.from({ length: 30 }, () =>
+        doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+      ),
+    );
+    expect(
+      client.auth.mfa.challengeAndVerify.mock.calls.length,
+    ).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("mislukte codes, duurzaam geteld", () => {
+  beforeEach(() => {
+    metSessie(sessie({ heeftCodeApp: true, viaMailLink: false }));
+    client.auth.mfa.listFactors.mockResolvedValue({
+      data: {
+        all: [],
+        totp: [{ id: factorAnder, factor_type: "totp", status: "verified" }],
+      },
+      error: null,
+    } as never);
+  });
+
+  function rpcGeeft(antwoorden: Record<string, unknown>) {
+    client.rpc.mockImplementation(async (naam: string) => ({
+      data: antwoorden[naam] ?? null,
+      error: null,
+    }));
+  }
+
+  it("weigert zonder Supabase-aanroep als de database al 10 mislukte codes telt", async () => {
+    rpcGeeft({ aantal_mislukte_codes: 10 });
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer/mfa?melding=te-vaak");
+    expect(client.auth.mfa.challengeAndVerify).not.toHaveBeenCalled();
+  });
+
+  it("legt een foute code vast en meldt hem gewoon onder de grens", async () => {
+    rpcGeeft({ aantal_mislukte_codes: 1, registreer_mislukte_code: 2 });
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer/mfa?melding=code-onjuist");
+    expect(client.rpc).toHaveBeenCalledWith("registreer_mislukte_code");
+    expect(client.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("meldt af op alle apparaten en mailt bij de vijfde foute code", async () => {
+    rpcGeeft({ aantal_mislukte_codes: 4, registreer_mislukte_code: 5 });
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer/inloggen?melding=code-geblokkeerd");
+    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: "global" });
+    expect(staat.naAntwoord).toHaveLength(1);
+    await staat.naAntwoord[0]?.();
+    expect(stuurCodeWaarschuwing).toHaveBeenCalledWith("ik@voorbeeld.nl");
+  });
+
+  it("meldt daarna steeds af, maar mailt niet opnieuw", async () => {
+    rpcGeeft({ aantal_mislukte_codes: 6, registreer_mislukte_code: 7 });
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer/inloggen?melding=code-geblokkeerd");
+    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: "global" });
+    expect(staat.naAntwoord).toHaveLength(0);
+  });
+
+  it("wist de teller na een goede code", async () => {
+    rpcGeeft({ aantal_mislukte_codes: 3 });
+    client.auth.mfa.challengeAndVerify.mockResolvedValue({ error: null });
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer");
+    expect(client.rpc).toHaveBeenCalledWith("wis_mislukte_codes");
+    expect(client.rpc).not.toHaveBeenCalledWith("registreer_mislukte_code");
   });
 });
