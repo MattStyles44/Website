@@ -8,6 +8,10 @@
  * Met DATA_DIR en Supabase start hier ook de synchronisatie naar Supabase
  * (src/lib/offerte/supabase-sync.ts): meteen en daarna elke 10 minuten, op
  * de achtergrond, zodat het opstarten er niet op wacht.
+ *
+ * Met Supabase (adres en geheime sleutel) controleert het ook, op de
+ * achtergrond, of de databasefuncties van het beheer er zijn
+ * (src/lib/beheer/migratie.ts).
  */
 import {
   appUrlAfwijking,
@@ -16,8 +20,10 @@ import {
   isBuildFase,
   productieProbleem,
 } from "@/env";
+import { controleerBeheerMigratie } from "@/lib/beheer/migratie";
 import { controleerOpslagMap } from "@/lib/offerte/opslag";
 import { startSupabaseSync } from "@/lib/offerte/kies-opslag";
+import { heeftSupabase, supabaseKoppeling } from "@/lib/supabase/server";
 
 export async function registreerNode(): Promise<void> {
   const problemen = [
@@ -30,5 +36,11 @@ export async function registreerNode(): Promise<void> {
   }
   for (const probleem of problemen) {
     if (probleem !== undefined) console.error(`LET OP: ${probleem}`);
+  }
+  if (heeftSupabase(env) && !isBuildFase()) {
+    // Niet wachten: het opstarten mag niet afhangen van Supabase.
+    void controleerBeheerMigratie(supabaseKoppeling(env)).then((probleem) => {
+      if (probleem !== undefined) console.error(`LET OP: ${probleem}`);
+    });
   }
 }
