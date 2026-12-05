@@ -37,16 +37,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return naar(`${beheerPaden.inloggen}?melding=link-ongeldig`);
   }
   const link = bevestigSchema.safeParse(
-    leesVelden(formulier, ["token_hash", "type"]),
+    leesVelden(formulier, ["token_hash", "type", "email"]),
   );
   if (!link.success)
     return naar(`${beheerPaden.inloggen}?melding=link-ongeldig`);
 
   const client = await maakSessieClient(instellingen);
-  const { error } = await client.auth.verifyOtp({
+  const { data, error } = await client.auth.verifyOtp({
     token_hash: link.data.token_hash,
     type: link.data.type,
   });
   if (error) return naar(`${beheerPaden.inloggen}?melding=link-ongeldig`);
+  // De pagina toonde dit adres; de sessie moet er ook bij horen.
+  if (data.user?.email?.toLowerCase() !== link.data.email) {
+    await client.auth.signOut({ scope: "local" });
+    return naar(`${beheerPaden.inloggen}?melding=link-ongeldig`);
+  }
   return naar(beheerPaden.wachtwoord);
 }

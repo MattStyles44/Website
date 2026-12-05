@@ -10,7 +10,8 @@ import {
 import { Knop } from "@/components/ui";
 import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
 import { bevestigSchema } from "@/lib/beheer/schemas";
-import { authInstellingen } from "@/lib/beheer/supabase";
+import { leesSessie } from "@/lib/beheer/sessie";
+import { authInstellingen, maakSessieClient } from "@/lib/beheer/supabase";
 
 export const metadata: Metadata = {
   title: "Link uit je mail",
@@ -35,7 +36,8 @@ export default async function BevestigenPagina({
   searchParams,
 }: MetZoekParams) {
   await connection();
-  if (authInstellingen() === undefined) return <NietIngesteld />;
+  const instellingen = authInstellingen();
+  if (instellingen === undefined) return <NietIngesteld />;
 
   const link = bevestigSchema.safeParse(await searchParams);
   if (!link.success) {
@@ -59,6 +61,14 @@ export default async function BevestigenPagina({
     );
   }
 
+  // Tegen login-CSRF: laat zien voor wie de link is, en waarschuw als er al
+  // iemand anders is ingelogd in deze browser.
+  const huidige = await leesSessie(await maakSessieClient(instellingen));
+  const ander =
+    huidige?.email !== undefined && huidige.email !== link.data.email
+      ? huidige.email
+      : undefined;
+
   return (
     <BeheerPagina
       titel={titels[link.data.type]}
@@ -69,6 +79,17 @@ export default async function BevestigenPagina({
       }
     >
       <BeheerVlak>
+        <p>
+          Deze link is voor{" "}
+          <strong className="break-all">{link.data.email}</strong>. Is dat niet
+          jouw e-mailadres? Klik dan niet op Verder en sluit deze pagina.
+        </p>
+        {ander ? (
+          <Mislukt>
+            Je bent in deze browser nu ingelogd als {ander}. Met Verder log je
+            daar uit en ga je verder als {link.data.email}.
+          </Mislukt>
+        ) : null}
         <form
           method="post"
           action={beheerPaden.bevestigenControle}
@@ -76,6 +97,7 @@ export default async function BevestigenPagina({
         >
           <input type="hidden" name="token_hash" value={link.data.token_hash} />
           <input type="hidden" name="type" value={link.data.type} />
+          <input type="hidden" name="email" value={link.data.email} />
           <div>
             <Knop type="submit">Verder</Knop>
           </div>
