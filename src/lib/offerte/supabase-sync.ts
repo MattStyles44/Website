@@ -183,6 +183,13 @@ export interface SyncResultaat {
   overgeslagen: number;
   /** Niet gelukt; de volgende synchronisatie probeert ze opnieuw. */
   mislukt: { id: string; ontvangen: string }[];
+  /**
+   * Aanvragen met een mislukte, niet afgehandelde interne mail die alleen in
+   * Supabase staan (niet op schijf): het noodgeval waarin schijf en mail
+   * allebei mislukten. Die heeft geen markering op schijf; dit aantal is
+   * dan het signaal voor de gezondheidscontrole.
+   */
+  mailMisluktAlleenInSupabase: number;
 }
 
 /**
@@ -205,6 +212,7 @@ export async function synchroniseer(
     toegevoegd: 0,
     overgeslagen: 0,
     mislukt: [],
+    mailMisluktAlleenInSupabase: 0,
   };
 
   for (const item of lijst) {
@@ -236,6 +244,10 @@ export async function synchroniseer(
       resultaat.mislukt.push({ id: item.id, ontvangen });
     }
   }
+  // Aanvragen op schijf tellen niet mee: die hebben hun eigen markering.
+  resultaat.mailMisluktAlleenInSupabase = await opslag.telMailMislukt(
+    lijst.map((item) => item.id),
+  );
   return resultaat;
 }
 
@@ -253,6 +265,8 @@ const statusSchema = z.object({
   overgeslagen: z.number().int().nonnegative(),
   /** Uit de laatste gelukte synchronisatie. */
   mislukt: z.array(z.object({ id: z.string(), ontvangen: z.iso.datetime() })),
+  /** Uit de laatste gelukte synchronisatie (zie SyncResultaat). */
+  mailMisluktAlleenInSupabase: z.number().int().nonnegative().default(0),
 });
 
 export type SyncStatus = z.infer<typeof statusSchema>;
@@ -310,6 +324,9 @@ export function beoordeelSyncStatus(
     return netGestart
       ? undefined
       : `Supabase: er is nog geen synchronisatie gelukt.${laatsteFout}`;
+  }
+  if (status.mailMisluktAlleenInSupabase > 0) {
+    return `Supabase: ${status.mailMisluktAlleenInSupabase} aanvraag/aanvragen alleen in Supabase met een mislukte interne mail. Zoek ze in de tabel aanvragen (mail_mislukt) en handel ze af met markeer_mail_afgehandeld.`;
   }
   const sindsSucces = nu.getTime() - Date.parse(status.laatstGelukt);
   if (sindsSucces > gezondheidsGrenzen.geenSuccesMs && !netGestart) {
@@ -381,6 +398,8 @@ export async function synchroniseerMetStatus(
             toegevoegd: 0,
             overgeslagen: 0,
             mislukt: vorige?.mislukt ?? [],
+            mailMisluktAlleenInSupabase:
+              vorige?.mailMisluktAlleenInSupabase ?? 0,
           });
           return { soort: "mislukt", fout: foutTekst(fout) };
         }

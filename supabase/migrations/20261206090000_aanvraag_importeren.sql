@@ -178,6 +178,23 @@ begin
 end;
 $$;
 
+-- Het aantal aanvragen met een mislukte (nog niet afgehandelde) interne
+-- mail, zonder de nummers in `behalve`. De synchronisatie geeft daar de
+-- aanvragen op schijf in mee: die hebben hun eigen markering op schijf
+-- (MAIL-NIET-VERSTUURD.txt). Wat overblijft, staat alleen in Supabase (het
+-- noodgeval waarin schijf en mail allebei mislukten). Alleen een aantal.
+create function public.aantal_mail_mislukt(behalve text[])
+returns integer
+language sql
+stable
+set search_path = ''
+as $$
+  select count(*)::integer
+  from public.aanvragen as a
+  where a.mail_mislukt
+    and a.id <> all (coalesce(behalve, '{}'));
+$$;
+
 -- Wat de synchronisatie per aanvraag moet weten, in één keer voor een lijst
 -- nummers: staat hij erin, is hij verwijderd, en hoe staat het met de
 -- mislukte mail (al gemarkeerd, of al eens afgehandeld). Nummers die nergens
@@ -217,7 +234,8 @@ revoke all on function
   public.markeer_mail_mislukt(text),
   public.importeer_aanvraag(jsonb, jsonb),
   public.verwijder_aanvraag(text),
-  public.bekende_aanvragen(text[])
+  public.bekende_aanvragen(text[]),
+  public.aantal_mail_mislukt(text[])
 from public, anon, authenticated, service_role;
 
 grant execute on function
@@ -225,5 +243,6 @@ grant execute on function
   public.markeer_mail_mislukt(text),
   public.importeer_aanvraag(jsonb, jsonb),
   public.verwijder_aanvraag(text),
-  public.bekende_aanvragen(text[])
+  public.bekende_aanvragen(text[]),
+  public.aantal_mail_mislukt(text[])
 to service_role;

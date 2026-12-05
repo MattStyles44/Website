@@ -31,6 +31,7 @@ import {
   planSync,
   procesGestart,
   startPeriodiekeSync,
+  synchroniseerNu,
 } from "@/lib/offerte/supabase-sync";
 import {
   heeftSupabase,
@@ -51,9 +52,17 @@ export interface AanvraagKopie {
   ): Promise<boolean>;
 }
 
+/**
+ * `naFout`: na een mislukte kopie van een aanvraag die op schijf staat (de
+ * synchronisatie haalt hem later in). `naAlleenInSupabase`: na een gelukte
+ * kopie van een aanvraag die niet op schijf staat en waarvan de mail
+ * mislukte (het noodgeval): meteen synchroniseren, zodat de
+ * gezondheidscontrole het aantal ziet en alarm slaat.
+ */
 export function supabaseKopie(
   supabase: SupabaseOpslag,
   naFout: () => void = () => {},
+  naAlleenInSupabase: () => void = () => {},
 ): AanvraagKopie {
   return {
     async zet(aanvraag, { mailMislukt, opSchijf }) {
@@ -64,7 +73,9 @@ export function supabaseKopie(
           mailMislukt,
           inhoud: aanvraag.bijlagen.map((bijlage) => bijlage.inhoud),
         });
-        return uitkomst === "nieuw" || uitkomst === "bestond";
+        const staatErIn = uitkomst === "nieuw" || uitkomst === "bestond";
+        if (staatErIn && !opSchijf && mailMislukt) naAlleenInSupabase();
+        return staatErIn;
       } catch (fout) {
         if (opSchijf) {
           console.error(
@@ -144,7 +155,11 @@ export function kiesKopie(
   const map = instellingen.DATA_DIR;
   if (map === undefined || !heeftSupabase(instellingen)) return undefined;
   const supabase = supabaseOpslag(supabaseKoppeling(instellingen));
-  return supabaseKopie(supabase, () => planSync(map, supabase));
+  return supabaseKopie(
+    supabase,
+    () => planSync(map, supabase),
+    () => void synchroniseerNu(map, supabase),
+  );
 }
 
 /**

@@ -96,8 +96,8 @@ pull requests (`vercel.json` pins them to Frankfurt).
      when the internal mail of a stored quote request failed (marker
      `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling),
      and, only when Supabase is configured, when the last successful sync
-     is more than 30 minutes ago or requests are still missing there after
-     30 minutes. The
+     is more than 30 minutes ago, requests are still missing there after 30
+     minutes, or a request with a failed mail exists only in Supabase. The
      reason is in the server log (`Gezondheid: …`), never in the response.
 5. **DNS**: change only the A and `www` records; leave the MX records of
    MXroute as they are. In Sanity, point the webhook to
@@ -189,7 +189,15 @@ for the dashboard. The form never fails because of Supabase.
   Only in the emergency where both the disk and the internal mail failed
   does the form wait for the copy (at most 15 seconds): if it succeeds, the
   request counts as stored and the visitor is told not to send it again
-  (no duplicate request); otherwise they get the error message.
+  (no duplicate request); otherwise they get the error message. Such a
+  request is only in Supabase and nobody got a mail, so a sync runs right
+  away and `/api/health/aanvragen` alerts (see Health). **Until the
+  dashboard exists (phase 4), the admin finds it in the Supabase dashboard
+  (Table Editor, table `aanvragen`, `mail_mislukt = true`), follows it up,
+  and then clears it with `select markeer_mail_afgehandeld('<id>')`** (as an
+  admin with MFA; in the SQL editor, which runs as `postgres`, use
+  `update public.aanvragen set mail_mislukt = false where id = '<id>'`; the
+  trigger logs it either way).
 - **Per request** (`src/lib/offerte/supabase-opslag.ts`): first the files go
   into the bucket `bijlagen` under `<id>/<bestand>` (content type from
   `opslagTypen`, not the browser's type), then one call to
@@ -241,7 +249,14 @@ for the dashboard. The form never fails because of Supabase.
 - **Health:** each sync writes `DATA_DIR/supabase-sync.json` (ids only, no
   personal data), which `/api/health/aanvragen` reads. It alerts only when
   the last _successful_ sync is more than 30 minutes ago (one failed run is
-  no alarm) or a request is still missing 30 minutes after it arrived.
+  no alarm), a request is still missing 30 minutes after it arrived, or
+  there are requests with a failed, unhandled internal mail that exist
+  **only** in Supabase (`aantal_mail_mislukt()`, a count only). Requests on
+  disk are left out of that count on purpose: they already have their
+  marker `MAIL-NIET-VERSTUURD.txt`, which stays the one signal for them (so
+  handling one does not need two different actions to silence the alarm
+  before phase 4). The Supabase count only covers the emergency case
+  without a disk copy.
 - **The secret key** is read only by `src/lib/supabase/server.ts`, which
   imports `server-only`: the build fails if it ends up in browser code.
 

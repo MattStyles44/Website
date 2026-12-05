@@ -112,6 +112,11 @@ function nepSupabase(gedrag: { zet?: () => Promise<void> } = {}) {
       }
       return uitkomst;
     },
+    async telMailMislukt(behalve) {
+      return [...aanvragen].filter(
+        ([id, rij]) => rij.mailMislukt && !behalve.includes(id),
+      ).length;
+    },
     async controleerBereikbaar() {
       if (onbereikbaar) throw onbereikbaar;
     },
@@ -278,9 +283,10 @@ describe("het formulier en de kopie in Supabase", () => {
       const fout = vi.spyOn(console, "error").mockImplementation(() => {});
       const nep = nepSupabase();
       const naFout = vi.fn();
+      const naAlleenInSupabase = vi.fn();
       const { resultaat, naAntwoord } = await verwerk({
         opslag: kapotteSchijf(),
-        kopie: supabaseKopie(nep.opslag, naFout),
+        kopie: supabaseKopie(nep.opslag, naFout, naAlleenInSupabase),
         mailFaalt: true,
       });
       // Al vóór het antwoord in Supabase, niet pas erna.
@@ -293,8 +299,34 @@ describe("het formulier en de kopie in Supabase", () => {
           String(bericht).includes("staat alleen in Supabase"),
         ),
       ).toBe(true);
-      // Niet op schijf: een synchronisatie kan niets inhalen.
+      // Niet op schijf: een synchronisatie kan niets inhalen, maar moet
+      // wel meteen het alarm zetten.
       expect(naFout).not.toHaveBeenCalled();
+      expect(naAlleenInSupabase).toHaveBeenCalledOnce();
+    });
+
+    it("telt een aanvraag alleen in Supabase met mislukte mail, niet die op schijf", async () => {
+      stil();
+      const nep = nepSupabase();
+      // Op schijf, met markering: heeft zijn eigen signaal.
+      const schijf = schijfOpslag(map);
+      const plek = await schijf.bewaar(invoer(ID2));
+      await schijf.markeerMailMislukt(plek);
+      // Alleen in Supabase, mail mislukt (het noodgeval).
+      await supabaseKopie(nep.opslag).zet(invoer(ID), {
+        mailMislukt: true,
+        opSchijf: false,
+      });
+      const resultaat = await synchroniseer(map, nep.opslag, NU);
+      expect(resultaat.mailMisluktAlleenInSupabase).toBe(1);
+      expect(nep.aanvragen.get(ID2)?.mailMislukt).toBe(true);
+      await synchroniseerMetStatus(map, nep.opslag, { nu: () => NU });
+      const opslag = metSupabaseStatus(schijf, map, () => NU);
+      // Afgehandeld (mail_mislukt uit): geen aantal meer.
+      const rij = nep.aanvragen.get(ID);
+      if (rij) rij.mailMislukt = false;
+      await synchroniseerMetStatus(map, nep.opslag, { nu: () => NU });
+      expect(await opslag.supabaseProbleem?.(NU)).toBeUndefined();
     });
 
     it("geeft de foutmelding als ook Supabase faalt", async () => {
@@ -370,6 +402,7 @@ describe("synchroniseer", () => {
       toegevoegd: 2,
       overgeslagen: 0,
       mislukt: [],
+      mailMisluktAlleenInSupabase: 0,
     });
     expect(nep.aanvragen.get(ID)).toMatchObject({
       mailMislukt: true,
@@ -384,6 +417,7 @@ describe("synchroniseer", () => {
       toegevoegd: 0,
       overgeslagen: 0,
       mislukt: [],
+      mailMisluktAlleenInSupabase: 0,
     });
     expect(nep.markeringen).toEqual([]);
   });
@@ -423,6 +457,7 @@ describe("synchroniseer", () => {
       toegevoegd: 0,
       overgeslagen: 1,
       mislukt: [],
+      mailMisluktAlleenInSupabase: 0,
     });
     expect(nep.aanvragen.size).toBe(0);
   });
@@ -486,7 +521,13 @@ describe("synchroniseerMetStatus", () => {
       await synchroniseerMetStatus(map, nep.opslag, { nu: () => NU }),
     ).toEqual({
       soort: "klaar",
-      resultaat: { aantal: 1, toegevoegd: 1, overgeslagen: 0, mislukt: [] },
+      resultaat: {
+        aantal: 1,
+        toegevoegd: 1,
+        overgeslagen: 0,
+        mislukt: [],
+        mailMisluktAlleenInSupabase: 0,
+      },
     });
     expect(await leesSyncStatus(map)).toEqual({
       versie: 1,
@@ -497,6 +538,7 @@ describe("synchroniseerMetStatus", () => {
       toegevoegd: 1,
       overgeslagen: 0,
       mislukt: [],
+      mailMisluktAlleenInSupabase: 0,
     });
 
     const later = new Date(NU.getTime() + 10 * 60 * 1000);
@@ -561,10 +603,20 @@ describe("beoordeelSyncStatus", () => {
     toegevoegd: 0,
     overgeslagen: 0,
     mislukt: [],
+    mailMisluktAlleenInSupabase: 0,
   };
 
   it("is tevreden met een verse, gelukte synchronisatie", () => {
     expect(beoordeelSyncStatus(goed, { nu: NU, opgestart })).toBeUndefined();
+  });
+
+  it("vraagt aandacht voor een mislukte mail die alleen in Supabase staat, ook net na het starten", () => {
+    expect(
+      beoordeelSyncStatus(
+        { ...goed, mailMisluktAlleenInSupabase: 1 },
+        { nu: NU, opgestart: NU },
+      ),
+    ).toMatch(/alleen in Supabase.*markeer_mail_afgehandeld/);
   });
 
   it("geeft geen alarm bij één mislukte run, wel als het al 30 minuten niet lukt", () => {
@@ -668,6 +720,7 @@ describe("gezondheid met Supabase", () => {
       toegevoegd: 0,
       overgeslagen: 0,
       mislukt: [],
+      mailMisluktAlleenInSupabase: 0,
     });
     expect((await gezondheid(opslag, NU)).http).toBe(200);
     await writeFile(path.join(map, "supabase-sync.json"), "{ kapot");

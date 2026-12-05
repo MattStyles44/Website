@@ -25,6 +25,7 @@ import {
 } from "@/lib/offerte/opslag";
 import { supabaseOpslag } from "@/lib/offerte/supabase-opslag";
 import {
+  beoordeelSyncStatus,
   leesSyncStatus,
   synchroniseerMetStatus,
 } from "@/lib/offerte/supabase-sync";
@@ -258,7 +259,7 @@ describe("kopie en synchronisatie", () => {
     await writeFile(path.join(oudePlek, mailMisluktBestand), "x");
 
     // De synchronisatie haalt alles in.
-    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
+    expect(await synchroniseerMetStatus(map, opslag)).toMatchObject({
       soort: "klaar",
       resultaat: { aantal: 3, toegevoegd: 3, overgeslagen: 0, mislukt: [] },
     });
@@ -278,7 +279,7 @@ describe("kopie en synchronisatie", () => {
     });
 
     // Nog een keer: niets nieuws, geen fout.
-    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
+    expect(await synchroniseerMetStatus(map, opslag)).toMatchObject({
       soort: "klaar",
       resultaat: { aantal: 3, toegevoegd: 0, overgeslagen: 0, mislukt: [] },
     });
@@ -299,7 +300,7 @@ describe("kopie en synchronisatie", () => {
     ]);
     expect(sync.soort).toBe("klaar");
     // Hoe het ook uitpakte: daarna staat alles er precies één keer.
-    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
+    expect(await synchroniseerMetStatus(map, opslag)).toMatchObject({
       soort: "klaar",
       resultaat: { aantal: 1, toegevoegd: 0, overgeslagen: 0, mislukt: [] },
     });
@@ -359,7 +360,7 @@ describe("kopie en synchronisatie", () => {
       .from("bijlagen")
       .remove([`${id}/bijlage-1.pdf`, `${id}/bijlage-2.eps`]);
 
-    expect(await synchroniseerMetStatus(map, opslag)).toEqual({
+    expect(await synchroniseerMetStatus(map, opslag)).toMatchObject({
       soort: "klaar",
       resultaat: { aantal: 1, toegevoegd: 0, overgeslagen: 1, mislukt: [] },
     });
@@ -375,6 +376,38 @@ describe("kopie en synchronisatie", () => {
     expect(await rij(id)).toBeNull();
     const { data } = await client.storage.from("bijlagen").list(id);
     expect(data ?? []).toEqual([]);
+  });
+
+  it("geeft alarm voor een mislukte mail die alleen in Supabase staat, tot hij is afgehandeld", async () => {
+    stil();
+    const map = await nieuweMap();
+    const id = nieuwId();
+    const naAlleenInSupabase = vi.fn();
+    // Het noodgeval: niet op schijf, mail mislukt, kopie gelukt.
+    expect(
+      await supabaseKopie(opslag, undefined, naAlleenInSupabase).zet(
+        invoer(id),
+        { mailMislukt: true, opSchijf: false },
+      ),
+    ).toBe(true);
+    expect(naAlleenInSupabase).toHaveBeenCalledOnce();
+
+    await synchroniseerMetStatus(map, opslag);
+    const voor = (await leesSyncStatus(map))?.mailMisluktAlleenInSupabase ?? 0;
+    expect(voor).toBeGreaterThanOrEqual(1);
+    expect(
+      beoordeelSyncStatus(await leesSyncStatus(map), {
+        nu: new Date(),
+        opgestart: new Date(),
+      }),
+    ).toMatch(/alleen in Supabase/);
+
+    // Afhandelen zoals markeer_mail_afgehandeld() doet.
+    await client.from("aanvragen").update({ mail_mislukt: false }).eq("id", id);
+    await synchroniseerMetStatus(map, opslag);
+    expect((await leesSyncStatus(map))?.mailMisluktAlleenInSupabase).toBe(
+      voor - 1,
+    );
   });
 
   it("meldt een onbereikbare Supabase in de status, met de laatste gelukte keer", async () => {

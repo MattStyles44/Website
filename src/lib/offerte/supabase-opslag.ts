@@ -59,6 +59,11 @@ export interface SupabaseOpslag {
   markeerMailMislukt(id: string): Promise<void>;
   /** Wat Supabase van deze aanvragen weet; onbekende ontbreken. */
   bekend(ids: string[]): Promise<Map<string, BekendeAanvraag>>;
+  /**
+   * Het aantal aanvragen in Supabase met een mislukte, nog niet afgehandelde
+   * interne mail, zonder de nummers in `behalve` (de aanvragen op schijf).
+   */
+  telMailMislukt(behalve: string[]): Promise<number>;
   /** Gooit als de database of de opslag van Supabase niet bereikbaar is. */
   controleerBereikbaar(): Promise<void>;
 }
@@ -256,6 +261,22 @@ export function supabaseOpslag(koppeling: SupabaseKoppeling): SupabaseOpslag {
         }
       }
       return uitkomst;
+    },
+
+    async telMailMislukt(behalve) {
+      const { data, error } = await koppeling.rpc("aantal_mail_mislukt", {
+        behalve,
+      });
+      if (error) {
+        throw new SupabaseOpslagFout("Mislukte mails niet geteld", error);
+      }
+      const aantal = z.number().int().nonnegative().safeParse(data);
+      if (!aantal.success) {
+        throw new SupabaseOpslagFout(
+          "Mislukte mails: onverwacht antwoord van Supabase.",
+        );
+      }
+      return aantal.data;
     },
 
     async controleerBereikbaar() {

@@ -104,6 +104,15 @@ function nepKoppeling(
         if (bestaand) aanvragen.set(id, { ...bestaand, mail_mislukt: true });
         return { data: bestaand !== undefined, error: null };
       }
+      if (functie === "aantal_mail_mislukt") {
+        const behalve = argumenten.behalve as string[];
+        return {
+          data: [...aanvragen].filter(
+            ([id, rij]) => rij.mail_mislukt === true && !behalve.includes(id),
+          ).length,
+          error: null,
+        };
+      }
       if (functie === "bekende_aanvragen") {
         const nummers = argumenten.nummers as string[];
         return {
@@ -352,6 +361,22 @@ describe("supabaseOpslag", () => {
       bucket: bijlagenBucket,
       paden: [`${ID}/bijlage-1.pdf`, `${ID}/bijlage-2.eps`],
     });
+  });
+
+  it("telt mislukte mails in Supabase, zonder de opgegeven nummers", async () => {
+    const nep = nepKoppeling();
+    const opslag = supabaseOpslag(nep.koppeling);
+    await opslag.zet({
+      record: maakRecord(invoer({ bijlagen: [] })),
+      verdacht: false,
+      mailMislukt: true,
+      inhoud: [],
+    });
+    expect(await opslag.telMailMislukt([])).toBe(1);
+    expect(await opslag.telMailMislukt([ID])).toBe(0);
+    await expect(
+      supabaseOpslag(nepKoppeling({ rpc: "weg" }).koppeling).telMailMislukt([]),
+    ).rejects.toThrow(/niet geteld: weg/);
   });
 
   it("controleert of database en opslag bereikbaar zijn", async () => {

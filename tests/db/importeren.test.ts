@@ -340,6 +340,30 @@ describe("verwijder_aanvraag (service_role)", () => {
   });
 });
 
+describe("aantal_mail_mislukt (service_role)", () => {
+  it("telt mislukte mails, zonder de opgegeven nummers en zonder afgehandelde", async () => {
+    await als(db, "service_role", undefined, async () => {
+      const tel = async (behalve: string[]) => {
+        const { rows } = await db.query<{ aantal: number }>(
+          "select public.aantal_mail_mislukt($1) as aantal",
+          [behalve],
+        );
+        return rows[0]?.aantal;
+      };
+      const voor = await tel([]);
+      await importeer(rij({ mail_mislukt: true }));
+      expect(await tel([])).toBe((voor ?? 0) + 1);
+      expect(await tel([id])).toBe(voor);
+      // Afgehandeld (mail_mislukt weer uit): telt niet meer.
+      await db.query(
+        "update public.aanvragen set mail_mislukt = false where id = $1",
+        [id],
+      );
+      expect(await tel([])).toBe(voor);
+    });
+  });
+});
+
 describe("bekende_aanvragen (service_role)", () => {
   it("geeft per nummer: bestaat, verwijderd, mislukte mail en afhandeling", async () => {
     await als(db, "service_role", undefined, async () => {
@@ -444,6 +468,7 @@ describe("rechten", () => {
       "select public.markeer_mail_mislukt('x')",
       "select public.verwijder_aanvraag('x-00000000')",
       "select public.aanvraag_slot('x')",
+      "select public.aantal_mail_mislukt(array[]::text[])",
       "select * from public.bekende_aanvragen(array['x'])",
       "select * from public.verwijderde_aanvragen",
       "insert into public.verwijderde_aanvragen (id) values ('x-00000000')",
