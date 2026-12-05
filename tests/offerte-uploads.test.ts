@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   gekozenBestanden,
   maxTotaleGrootte,
+  opslagTypen,
+  toegestaneExtensies,
   valideerUploads,
   type Bestand,
 } from "@/lib/offerte/uploads";
@@ -81,5 +83,13 @@ describe("gekozenBestanden", () => {
     expect(valideerUploads([vanServer])).toEqual({ ok: true });
     // Met inhoud is het wel een echt bestand.
     expect(gekozenBestanden([bestand("undefined", 1)])).toHaveLength(1);
+  });
+});
+
+describe("opslagTypen", () => {
+  it("geeft elke toegestane extensie een type, en niets anders", () => {
+    expect(Object.keys(opslagTypen).sort()).toEqual(
+      [...toegestaneExtensies].sort(),
+    );
   });
 });

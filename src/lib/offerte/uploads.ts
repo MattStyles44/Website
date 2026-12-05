@@ -20,6 +20,22 @@ export const toegestaneExtensies = [
   "png",
 ] as const;
 
+/**
+ * Het type waarmee de server een bestand bewaart (o.a. in de storage-bucket
+ * bijlagen), per extensie. De server bepaalt het zelf uit de gecontroleerde
+ * extensie: het type dat de browser meestuurt verschilt per systeem (EPS en
+ * AI komen vaak als application/octet-stream). Verkleinde foto's zijn JPG.
+ * De bucket in supabase/migrations staat precies deze typen toe.
+ */
+export const opslagTypen = {
+  eps: "application/postscript",
+  ai: "application/postscript",
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+} as const satisfies Record<(typeof toegestaneExtensies)[number], string>;
+
 export const maxBestanden = 10;
 
 /**

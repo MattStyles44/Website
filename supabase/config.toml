@@ -1,0 +1,12 @@
+# Instellingen voor de Supabase-CLI. De CLI herkent aan dit bestand de map
+# supabase/ als project; `supabase link` en `supabase db push` passen daarna
+# de migraties in supabase/migrations toe op het gekoppelde project (Supabase
+# Cloud, regio Frankfurt). `supabase db start` start lokaal (Docker) een
+# Supabase-database met dezelfde migraties; zo test CI de toegangsregels op
+# echt Supabase. Al het andere staat op de standaardwaarden van de CLI.
+# Zie README.md, sectie "Admin area".
+project_id = "signup-reclame"
+
+[db]
+# Gelijk aan Supabase Cloud.
+major_version = 17

@@ -34,6 +34,7 @@ npm run lint          # ESLint
 npm run typecheck     # tsc --noEmit
 npm run format:check  # Prettier (npm run format to fix)
 npm test              # Vitest
+npm run test:db       # database access rules (needs Postgres, see below)
 ```
 
 ## Build
@@ -105,3 +106,131 @@ Limits of the quote form:
 - At most 5 valid requests per hour per IP address (IPv6 per /64) and per
   e-mail address, kept in memory of the single server process (reset on
   restart). The honeypot and the fill-in time stop simple bots.
+
+## Admin area: database (Supabase)
+
+Foundation for the admin dashboard for quote requests. In this phase it is
+only the database: tables, access rules (RLS) and a private storage bucket in
+`supabase/migrations/`. The site does not use Supabase yet: the form still
+stores requests in `DATA_DIR` and the `SUPABASE_*` variables are optional.
+
+**Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`), Postgres 17.
+No self-hosted Supabase.
+
+**Who can do what** (details in the migration):
+
+- `anon` (not logged in): nothing.
+- Logged in, but not in `beheerders`, `actief = false`, or **without MFA**
+  (the JWT must have `aal = aal2`): nothing.
+- Active admin with MFA: read requests, attachments, notes and the log;
+  change only `status` and `verdacht` of a request; clear a failed internal
+  mail with `markeer_mail_afgehandeld(id)` (only the server sets
+  `mail_mislukt`); add notes as themselves. Only an `eigenaar` manages
+  admins, and there is always at least one active `eigenaar` (also when two
+  owners change at the same time).
+- The server (secret key, `service_role`): adds and deletes requests and
+  attachments, sets `mail_mislukt`, and removes log entries older than 24
+  months with `ruim_logboek_op()`.
+- `logboek` is append-only for everyone: changes of status, `verdacht`,
+  `mail_mislukt`, new notes and changes to admins are logged automatically
+  by triggers, with who and when set by the database.
+
+### Apply the migration
+
+1. Create a project on supabase.com in region **Frankfurt (eu-central-1)**.
+2. Apply `supabase/migrations/*.sql`, either:
+   - with the [Supabase CLI](https://supabase.com/docs/guides/cli):
+     `supabase link --project-ref <ref>` and then `supabase db push`; or
+   - by pasting each migration, in order, into the SQL editor of the
+     dashboard.
+3. Under Authentication, turn off "Allow new users to sign up". Admins are
+   invited by an owner; a sign-up without a `beheerders` row sees nothing
+   anyway.
+
+### First owner
+
+1. Authentication > Users > Add user (or invite) with the owner's e-mail.
+2. In the SQL editor (runs as `postgres`, outside RLS):
+
+   ```sql
+   insert into public.beheerders (user_id, naam, rol)
+   select id, 'Name of the owner', 'eigenaar'
+   from auth.users
+   where email = 'owner@example.com';
+   ```
+
+After that, the owner can add other admins (`medewerker` or `eigenaar`),
+once logged in with MFA.
+
+### Notes for later phases
+
+- **Login (phase 3) must make MFA mandatory** (TOTP enrolment and a step-up
+  to `aal2`). The database already refuses everything to a session without
+  `aal2`, so without MFA in the login flow an admin sees nothing. An `aal1`
+  session cannot even read its own `beheerders` row: send every `aal1`
+  session straight to setting up or confirming MFA, without querying
+  `beheerders` first.
+- **Act as the admin, not as the server.** Changes made by an admin (the
+  `beheerders` rows, status, `verdacht`, notes, clearing a failed mail) must
+  go through Supabase with that user's own JWT, so RLS applies and `wie` in
+  `logboek` is filled. Only the invitation itself in Supabase Auth uses the
+  secret key.
+- **Clean-up (phase 6):** an attachment's file lives in the bucket under
+  `<aanvraag_id>/`. Deleting a request (and its `bijlagen` rows, by cascade)
+  does not delete those files. First delete the files under `<aanvraag_id>/`
+  through the Storage API, then delete the request. Call
+  `ruim_logboek_op()` from the same scheduled job. The retention period of
+  the log is 24 months (`logboek_bewaartermijn()`, see `docs/processen.md`).
+- The bucket `bijlagen` accepts at most 20 MiB per file and only the types in
+  `opslagTypen` (`src/lib/offerte/uploads.ts`); the server sets the content
+  type from the checked extension. A test keeps the migration and
+  `uploads.ts` in sync.
+
+### Test the access rules
+
+`npm run test:db` tests every role against a real Postgres (`tests/db/`).
+It is separate from `npm test`, which needs no database.
+
+> **Never run `test:db` against a real Supabase project.** Most test files
+> run in a transaction that is rolled back, but `gelijktijdig.test.ts` needs
+> two connections and therefore commits: it creates owners, briefly disables
+> the trigger `beheerders_laatste_eigenaar`, and leaves log entries that
+> cannot be removed. Other tests take table locks. `test:db` therefore always
+> refuses hosted Supabase addresses (`*.supabase.co`, `*.supabase.com`), and
+> any other database with the `auth` and `storage` schemas unless you opt in
+> and it runs on this machine (rules in `tests/db/doel.ts`, tested by
+> `npm test`).
+
+- **Local Supabase** (needs Docker): only with `TEST_SUPABASE_LOKAAL=1` and
+  a loopback address (`127.0.0.1`, `localhost`, `::1` or a unix socket).
+  Uses the database as it is, after checking that all migrations are
+  applied:
+
+  ```bash
+  supabase db start   # Postgres 17 with the migrations
+  TEST_SUPABASE_LOKAAL=1 \
+  TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+    npm run test:db
+  supabase stop --no-backup
+  ```
+
+- With `TEST_DATABASE_URL` pointing to a **plain Postgres** (a superuser,
+  without Supabase schemas): creates a temporary database, applies a small imitation of Supabase
+  (`supabase/tests/supabase-stub.sql`: roles, `auth.uid()`, `auth.jwt()`,
+  storage tables) plus all migrations, and drops it afterwards.
+- Without it: starts a temporary Postgres from `initdb`/`pg_ctl` (found via
+  `PG_BIN`, `pg_config --bindir` or `/usr/lib/postgresql/<version>/bin`) and
+  removes it afterwards. When run as root, it runs Postgres as the user
+  `postgres`.
+
+If none of these works, the run fails with an explanation; the tests are
+never skipped silently. CI runs both: a `postgres:17` service with the
+imitation, and a real local Supabase started with the Supabase CLI.
+
+### Open points
+
+- A data processing agreement (verwerkersovereenkomst) with Supabase is
+  needed before real requests are stored there.
+- The privacy statement must name Supabase as a processor.
+- Linking the form (writing requests and attachments), login with MFA and
+  the dashboard pages follow in later phases.

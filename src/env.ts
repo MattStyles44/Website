@@ -4,60 +4,104 @@ import { z } from "zod";
  * Schema for every environment variable the app reads.
  * Keep this in sync with `.env.example`.
  */
-export const envSchema = z.object({
-  NODE_ENV: z
-    .enum(["development", "test", "production"])
-    .default("development"),
-  APP_NAME: z.string().trim().min(1).default("SignUp Reclame"),
-  APP_URL: z.url().default("http://localhost:3000"),
-  // Zet Vercel zelf ("1"). Vercel is alleen voor previews: een build daar is
-  // nooit de productiesite, ook niet met de productie-URL als APP_URL.
-  VERCEL: z.string().optional(),
-  // Sanity (fase 4). Zonder project-ID toont de site de vaste teksten uit de code.
-  SANITY_PROJECT_ID: z
-    .string()
-    .regex(/^[a-z0-9]+$/, "Alleen kleine letters en cijfers.")
-    .optional(),
-  SANITY_DATASET: z
-    .string()
-    .regex(/^[a-z0-9_-]+$/, "Alleen kleine letters, cijfers, - en _.")
-    .default("production"),
-  // Geheim waarmee Sanity de webhook naar /api/revalidate ondertekent.
-  SANITY_WEBHOOK_SECRET: z.string().min(16).optional(),
-  // Mail via Resend. Zonder deze twee waarden logt de site de mails alleen.
-  RESEND_API_KEY: z
-    .string()
-    .trim()
-    .regex(
-      /^re_[A-Za-z0-9_]+$/,
-      "Begint met re_, gevolgd door letters, cijfers of _.",
-    )
-    .optional(),
-  MAIL_FROM: z
-    .string()
-    .trim()
-    .refine(
-      isAfzender,
-      "Vul een e-mailadres in, of een naam met adres: Naam <adres@domein.nl>.",
-    )
-    .optional(),
-  // Map op de server waarin elke offerteaanvraag wordt bewaard (absoluut pad,
-  // buiten de app, met backup). Verplicht op de productiesite.
-  // De header met het IP van de bezoeker die de eigen reverse proxy zet en
-  // overschrijft (bijv. x-real-ip). Verplicht op de productiesite; zonder
-  // telt alleen de limiet per e-mailadres.
-  IP_HEADER: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9-]+$/, "Alleen de naam van een header, bijv. x-real-ip.")
-    .optional(),
-  DATA_DIR: z
-    .string()
-    .trim()
-    .refine((map) => map.startsWith("/"), "Gebruik een absoluut pad.")
-    .optional(),
-});
+export const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    APP_NAME: z.string().trim().min(1).default("SignUp Reclame"),
+    APP_URL: z.url().default("http://localhost:3000"),
+    // Zet Vercel zelf ("1"). Vercel is alleen voor previews: een build daar is
+    // nooit de productiesite, ook niet met de productie-URL als APP_URL.
+    VERCEL: z.string().optional(),
+    // Sanity (fase 4). Zonder project-ID toont de site de vaste teksten uit de code.
+    SANITY_PROJECT_ID: z
+      .string()
+      .regex(/^[a-z0-9]+$/, "Alleen kleine letters en cijfers.")
+      .optional(),
+    SANITY_DATASET: z
+      .string()
+      .regex(/^[a-z0-9_-]+$/, "Alleen kleine letters, cijfers, - en _.")
+      .default("production"),
+    // Geheim waarmee Sanity de webhook naar /api/revalidate ondertekent.
+    SANITY_WEBHOOK_SECRET: z.string().min(16).optional(),
+    // Mail via Resend. Zonder deze twee waarden logt de site de mails alleen.
+    RESEND_API_KEY: z
+      .string()
+      .trim()
+      .regex(
+        /^re_[A-Za-z0-9_]+$/,
+        "Begint met re_, gevolgd door letters, cijfers of _.",
+      )
+      .optional(),
+    MAIL_FROM: z
+      .string()
+      .trim()
+      .refine(
+        isAfzender,
+        "Vul een e-mailadres in, of een naam met adres: Naam <adres@domein.nl>.",
+      )
+      .optional(),
+    // Map op de server waarin elke offerteaanvraag wordt bewaard (absoluut pad,
+    // buiten de app, met backup). Verplicht op de productiesite.
+    // De header met het IP van de bezoeker die de eigen reverse proxy zet en
+    // overschrijft (bijv. x-real-ip). Verplicht op de productiesite; zonder
+    // telt alleen de limiet per e-mailadres.
+    IP_HEADER: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9-]+$/, "Alleen de naam van een header, bijv. x-real-ip.")
+      .optional(),
+    DATA_DIR: z
+      .string()
+      .trim()
+      .refine((map) => map.startsWith("/"), "Gebruik een absoluut pad.")
+      .optional(),
+    // Supabase (beheeromgeving). In deze fase nog niet gebruikt door de site.
+    // Adres van het project: https://<ref>.supabase.co (lokaal ook
+    // http://127.0.0.1:54321 van `supabase start`).
+    SUPABASE_URL: z
+      .string()
+      .trim()
+      .refine(
+        isSupabaseUrl,
+        "Gebruik het adres van het project, bijv. https://abcd.supabase.co.",
+      )
+      .transform((adres) => new URL(adres).origin)
+      .optional(),
+    // Openbare sleutel (sb_publishable_…, of de oude anon-JWT): mag naar de browser.
+    SUPABASE_PUBLISHABLE_KEY: z
+      .string()
+      .trim()
+      .refine(
+        (sleutel) => isSupabaseSleutel(sleutel, "publishable"),
+        "Gebruik de publishable key (sb_publishable_…) of de oude anon-key.",
+      )
+      .optional(),
+    // Geheime sleutel (sb_secret_…, of de oude service_role-JWT): omzeilt alle
+    // toegangsregels. Alleen op de server, nooit in de browser of in git.
+    SUPABASE_SECRET_KEY: z
+      .string()
+      .trim()
+      .refine(
+        (sleutel) => isSupabaseSleutel(sleutel, "secret"),
+        "Gebruik de secret key (sb_secret_…) of de oude service_role-key.",
+      )
+      .optional(),
+  })
+  .superRefine((waarden, ctx) => {
+    const heeftSleutel =
+      waarden.SUPABASE_PUBLISHABLE_KEY !== undefined ||
+      waarden.SUPABASE_SECRET_KEY !== undefined;
+    if (heeftSleutel && waarden.SUPABASE_URL === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SUPABASE_URL"],
+        message: "Vul SUPABASE_URL in als er een Supabase-sleutel is ingevuld.",
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
@@ -78,6 +122,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     MAIL_FROM: emptyToUndefined(source.MAIL_FROM),
     DATA_DIR: emptyToUndefined(source.DATA_DIR),
     IP_HEADER: emptyToUndefined(source.IP_HEADER),
+    SUPABASE_URL: emptyToUndefined(source.SUPABASE_URL),
+    SUPABASE_PUBLISHABLE_KEY: emptyToUndefined(source.SUPABASE_PUBLISHABLE_KEY),
+    SUPABASE_SECRET_KEY: emptyToUndefined(source.SUPABASE_SECRET_KEY),
   });
 
   if (!result.success) {
@@ -100,6 +147,68 @@ function isAfzender(waarde: string): boolean {
   if (metNaam && /\p{Cc}/u.test(metNaam[1] ?? "")) return false;
   const adres = metNaam ? metNaam[2] : waarde;
   return z.email().safeParse(adres).success;
+}
+
+/**
+ * Het adres van een Supabase-project: https, zonder pad of query. Alleen voor
+ * een lokaal project (`supabase start`) mag het http op localhost zijn.
+ */
+function isSupabaseUrl(waarde: string): boolean {
+  let adres: URL;
+  try {
+    adres = new URL(waarde);
+  } catch {
+    return false;
+  }
+  const lokaal = ["localhost", "127.0.0.1"].includes(adres.hostname);
+  const protocolOk =
+    adres.protocol === "https:" || (lokaal && adres.protocol === "http:");
+  return (
+    protocolOk &&
+    adres.username === "" &&
+    adres.password === "" &&
+    adres.pathname === "/" &&
+    adres.search === "" &&
+    adres.hash === ""
+  );
+}
+
+/**
+ * Een API-sleutel van Supabase van de gevraagde soort. Supabase geeft nu
+ * sleutels als `sb_publishable_…` en `sb_secret_…`; oudere projecten hebben
+ * nog JWT's (anon en service_role). Bij een JWT telt de rol erin, zodat een
+ * geheime sleutel nooit als openbare sleutel wordt aangezien.
+ */
+export function isSupabaseSleutel(
+  sleutel: string,
+  soort: "publishable" | "secret",
+): boolean {
+  if (/^sb_(publishable|secret)_/.test(sleutel)) {
+    return new RegExp(`^sb_${soort}_[A-Za-z0-9_-]{16,}$`).test(sleutel);
+  }
+  return (
+    jwtRol(sleutel) === (soort === "publishable" ? "anon" : "service_role")
+  );
+}
+
+/** De rol (`role`) uit een JWT, zonder de handtekening te controleren. */
+function jwtRol(token: string): string | undefined {
+  const delen = token.split(".");
+  if (
+    delen.length !== 3 ||
+    !delen.every((deel) => /^[A-Za-z0-9_-]+$/.test(deel))
+  ) {
+    return undefined;
+  }
+  try {
+    // atob in plaats van Buffer: werkt ook in de edge-runtime.
+    const base64 = (delen[1] ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    const inhoud: unknown = JSON.parse(atob(base64));
+    const rol = z.object({ role: z.string() }).safeParse(inhoud);
+    return rol.success ? rol.data.role : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** De enige URL waarop de site als productie geldt (canonical, sitemap, indexering). */
