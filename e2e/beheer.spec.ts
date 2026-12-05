@@ -228,7 +228,8 @@ test("eerste keer: met alleen een wachtwoord eerst een mail-link, dan de code-ap
     .getByLabel("Code uit je code-app")
     .fill(totpCode(geheim) === "000000" ? "111111" : "000000");
   await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
-  await expect(fout(page)).toContainText("klopt niet");
+  await expect(fout(page)).toContainText("Niet alles is goed ingevuld");
+  await expect(page.locator("#code-fout")).toContainText("klopt niet");
   await expect(page).toHaveTitle(/^Fout: /);
   await expect(page.getByLabel("Code uit je code-app")).toHaveAttribute(
     "aria-invalid",
@@ -253,7 +254,8 @@ test.describe("zonder JavaScript", () => {
     await expect(page).toHaveURL(/\/beheer\/mfa$/);
     await page.getByLabel("Code uit je code-app").fill("000000");
     await page.getByRole("button", { name: "Controleren" }).click();
-    await expect(fout(page)).toContainText("klopt niet");
+    await expect(fout(page)).toContainText("Niet alles is goed ingevuld");
+    await expect(page.locator("#code-fout")).toContainText("klopt niet");
     await expect(page).toHaveURL(/melding=code-onjuist/);
     await page
       .getByLabel("Code uit je code-app")
@@ -284,7 +286,8 @@ test.describe("zonder JavaScript", () => {
     const geheim = (await page.locator("code").innerText()).trim();
     await page.getByLabel("Code uit je code-app").fill("000000");
     await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
-    await expect(fout(page)).toContainText("klopt niet");
+    await expect(fout(page)).toContainText("Niet alles is goed ingevuld");
+    await expect(page.locator("#code-fout")).toContainText("klopt niet");
     // Dezelfde sleutel blijft staan.
     expect((await page.locator("code").innerText()).trim()).toBe(geheim);
     await page.getByLabel("Code uit je code-app").fill(totpCode(geheim));
@@ -355,7 +358,14 @@ test("uitnodiging: van mail tot eerste keer inloggen", async ({
   await tab.getByLabel("Nieuw wachtwoord").fill("kort");
   await tab.getByLabel("Herhaal je nieuwe wachtwoord").fill("kort");
   await tab.getByRole("button", { name: "Wachtwoord opslaan" }).click();
-  await expect(fout(tab)).toContainText("voldoet niet aan de eisen");
+  await expect(fout(tab)).toContainText("Niet alles is goed ingevuld");
+  await expect(tab.locator("#wachtwoord-fout")).toContainText(
+    "voldoet niet aan de eisen",
+  );
+  await expect(tab.getByLabel("Nieuw wachtwoord")).toHaveAttribute(
+    "aria-describedby",
+    /wachtwoord-fout/,
+  );
   await expect(tab.getByLabel("Nieuw wachtwoord")).toHaveAttribute(
     "aria-invalid",
     "true",

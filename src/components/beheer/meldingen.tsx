@@ -28,9 +28,19 @@ export function Mislukt({ children }: { children: ReactNode }) {
 export function PaginaMelding({ code }: { code: unknown }) {
   const melding = leesMelding(code);
   if (melding === undefined) return null;
-  return melding.soort === "gelukt" ? (
-    <Gelukt>{melding.tekst}</Gelukt>
-  ) : (
-    <Mislukt>{melding.tekst}</Mislukt>
-  );
+  if (melding.soort === "gelukt") return <Gelukt>{melding.tekst}</Gelukt>;
+  // Hoort de fout bij een veld, dan staat de tekst daar (aria-describedby);
+  // hier alleen een korte samenvatting met een link naar dat veld.
+  if (melding.veld !== undefined) {
+    return (
+      <Mislukt>
+        Niet alles is goed ingevuld.{" "}
+        <a href={`#${melding.veld}`} className="underline underline-offset-4">
+          Bekijk de melding bij het veld
+        </a>
+        .
+      </Mislukt>
+    );
+  }
+  return <Mislukt>{melding.tekst}</Mislukt>;
 }
