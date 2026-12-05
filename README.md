@@ -180,7 +180,7 @@ once logged in with MFA.
   does not delete those files. First delete the files under `<aanvraag_id>/`
   through the Storage API, then delete the request. Call
   `ruim_logboek_op()` from the same scheduled job. The retention period of
-  the log (24 months, `logboek_bewaartermijn()`) still has to be confirmed.
+  the log is 24 months (`logboek_bewaartermijn()`, see `docs/processen.md`).
 - The bucket `bijlagen` accepts at most 20 MiB per file and only the types in
   `opslagTypen` (`src/lib/offerte/uploads.ts`); the server sets the content
   type from the checked extension. A test keeps the migration and

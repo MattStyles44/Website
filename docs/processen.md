@@ -8,7 +8,7 @@ Bron: interview fase 0, ronde 3 (17 november 2026), plus een DNS-check van `sign
 
 **Wat er daarna gebeurt:**
 
-1. De aanvraag komt per e-mail binnen bij SignUp, overzichtelijk opgemaakt en met de bestanden erbij. Geen CRM-koppeling.
+1. De aanvraag komt per e-mail binnen bij SignUp, overzichtelijk opgemaakt en met de bestanden erbij. Vóór het mailen wordt de aanvraag met bijlagen op de eigen server bewaard (12 maanden), zodat er niets verloren gaat als de mail mislukt. Straks staat elke aanvraag ook in de eigen beheeromgeving (zie hieronder).
 2. De klant krijgt direct een bevestigingsmail: "We reageren binnen 24 uur op werkdagen", met een samenvatting van de aanvraag.
 3. Mattijn reageert persoonlijk, standaard binnen 24 uur op werkdagen.
 4. De officiële offerte gaat als PDF per e-mail. Korte afstemming gaat via WhatsApp of telefoon.
@@ -46,8 +46,23 @@ Het formulier begint met de keuze van de dienst; daarna verschijnen alleen de ve
 ## Systemen
 
 - **Boekhouding:** e-Boekhouden.nl. Er is geen koppeling nodig.
-- **CRM:** geen. Aanvragen komen per e-mail binnen.
+- **CRM:** geen extern CRM. Aanvragen komen per e-mail binnen; een eigen beheeromgeving is in aanbouw (zie hieronder).
 - **Agenda:** Apple Agenda (iCloud).
+
+## Beheeromgeving voor aanvragen
+
+Besluit 5 december 2026: een eigen beheeromgeving (dashboard) om aanvragen te bekijken en op te volgen. De e-mail blijft daarnaast gewoon binnenkomen.
+
+- **Techniek:** Next.js, in dezelfde code als de website, op `/beheer`. Database, opslag van bijlagen en inloggen via **Supabase Cloud, regio Frankfurt**.
+- **Inloggen:** alleen op uitnodiging, met e-mail en wachtwoord plus een tweede stap (code-app). Zonder die tweede stap is er geen toegang, ook niet rechtstreeks tot de database.
+- **Rollen:** eigenaar (beheert ook de beheerders) en medewerker. Er blijft altijd minstens één actieve eigenaar.
+- **Per aanvraag:** status (nieuw, in behandeling, offerte verstuurd, gewonnen, verloren), notities, bijlagen downloaden, en een aanvraag die als spam is gemarkeerd weer vrijgeven.
+- **Logboek:** legt vast wie wat deed (statuswijzigingen, notities, beheerders). Niet te wijzigen of te verwijderen.
+- **Bewaartermijnen:** aanvragen en bijlagen 12 maanden, het logboek 24 maanden. Daarna worden ze automatisch verwijderd.
+- **Fases:** 1 database en toegangsregels, 2 formulier koppelen, 3 inloggen, 4 dashboard, 5 cijfers (KPI's), 6 beveiliging en privacy, 7 livegang.
+- [ ] Supabase-project aanmaken (regio Frankfurt).
+- [ ] Verwerkersovereenkomst met Supabase afsluiten.
+- [ ] Supabase als verwerker opnemen in de privacyverklaring, met de bewaartermijnen.
 
 ## Prijzen
 
