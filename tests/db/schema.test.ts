@@ -228,6 +228,7 @@ describe("RLS en rechten", () => {
       "beheerders",
       "bijlagen",
       "logboek",
+      "mislukte_codes",
       "notities",
       "verwijderde_aanvragen",
     ]);
@@ -259,9 +260,12 @@ describe("RLS en rechten", () => {
        order by 1`,
     );
     expect(rows.map((rij) => rij.naam)).toEqual([
+      "aantal_mislukte_codes",
       "is_beheerder",
       "is_eigenaar",
       "markeer_mail_afgehandeld",
+      "registreer_mislukte_code",
+      "wis_mislukte_codes",
     ]);
   });
 
@@ -273,6 +277,7 @@ describe("RLS en rechten", () => {
        order by 1`,
     );
     expect(rows.map((rij) => rij.naam)).toEqual([
+      "aantal_mislukte_codes",
       "bewaak_laatste_eigenaar",
       "is_beheerder",
       "is_eigenaar",
@@ -280,7 +285,10 @@ describe("RLS en rechten", () => {
       "log_beheerderwijziging",
       "log_notitie",
       "markeer_mail_afgehandeld",
+      "registreer_mislukte_code",
       "ruim_logboek_op",
+      "wis_mislukte_codes",
+      "zoek_account",
     ]);
     for (const rij of rows) {
       expect(rij.instellingen).toContain('search_path=""');

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import OffertePage, * as offerteModule from "@/app/offerte/page";
+import OffertePage, * as offerteModule from "@/app/(site)/offerte/page";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 

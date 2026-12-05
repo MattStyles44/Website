@@ -56,6 +56,12 @@ export const nextConfig: NextConfig = {
         source: "/:path*",
         headers: securityHeaders,
       },
+      {
+        // De beheeromgeving nooit in zoekmachines (ook met noindex in de
+        // metadata en Disallow in robots.txt).
+        source: "/beheer/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
     ];
   },
 };

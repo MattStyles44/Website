@@ -19,7 +19,7 @@ const notFound = vi.hoisted(() =>
 );
 vi.mock("next/navigation", () => ({ notFound }));
 
-import Styleguide from "@/app/styleguide/page";
+import Styleguide from "@/app/(site)/styleguide/page";
 
 describe("stijlgids op de productiesite", () => {
   it("geeft een 404", () => {
