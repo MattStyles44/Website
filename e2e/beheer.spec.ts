@@ -133,6 +133,35 @@ test("eigenaar: wachtwoord, code, startpagina, beheerders en uitloggen", async (
   await expect(page).toHaveURL(/\/beheer\/inloggen$/);
 });
 
+test("eigenaar die zichzelf degradeert, moet eerst aanvinken", async ({
+  page,
+}) => {
+  await logVolledigIn(page, eigenaar);
+  await page.goto("/beheer/beheerders");
+  const eigenRol = page.locator("form", {
+    has: page.getByRole("group", { name: "Je eigen rol" }),
+  });
+  await eigenRol
+    .getByLabel(`Rol van ${eigenaar.naam}`)
+    .selectOption("medewerker");
+  // Het vinkje is niet verplicht in de browser; de server weigert zonder.
+  await eigenRol.getByRole("button", { name: "Rol opslaan" }).click();
+  await expect(page).toHaveURL(/melding=bevestig-eigen-wijziging/);
+  await expect(fout(page)).toContainText("Je wijzigt je eigen account");
+  // Nog steeds eigenaar.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Beheerders",
+  );
+  // Deactiveren van jezelf: het vinkje is verplicht (browser), vóór de knop.
+  const eigenActief = page.locator("form", {
+    has: page.getByRole("group", { name: "Je eigen account deactiveren" }),
+  });
+  await expect(eigenActief.getByRole("checkbox")).toHaveAttribute(
+    "required",
+    "",
+  );
+});
+
 test("medewerker: wel de start, niet de beheerders", async ({ page }) => {
   await logVolledigIn(page, medewerker);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(

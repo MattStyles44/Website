@@ -260,22 +260,36 @@ export function UitnodigFormulier({
 }
 
 /**
- * Bij het eigen account: een vinkje dat de eigenaar eerst moet zetten (ook
- * zonder JavaScript verplicht via `required`; de server controleert het ook).
+ * Bij het eigen account: een vinkje in een eigen fieldset, vóór de knop van
+ * hetzelfde formulier. `verplicht` laat de browser het afdwingen (ook zonder
+ * JavaScript); de server controleert het altijd.
  */
-function EigenBevestiging({ id, tekst }: { id: string; tekst: string }) {
+function EigenBevestiging({
+  id,
+  legenda,
+  tekst,
+  verplicht,
+}: {
+  id: string;
+  legenda: string;
+  tekst: string;
+  verplicht: boolean;
+}) {
   return (
-    <div className="flex items-start gap-3">
-      <input
-        type="checkbox"
-        id={id}
-        name="bevestig"
-        value="ja"
-        required
-        className="mt-1 size-5 shrink-0 accent-blauw"
-      />
-      <label htmlFor={id}>{tekst}</label>
-    </div>
+    <fieldset className="flex flex-col gap-2">
+      <legend className="font-semibold">{legenda}</legend>
+      <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          id={id}
+          name="bevestig"
+          value="ja"
+          required={verplicht || undefined}
+          className="mt-1 size-5 shrink-0 accent-blauw"
+        />
+        <label htmlFor={id}>{tekst}</label>
+      </div>
+    </fieldset>
   );
 }
 
@@ -295,25 +309,29 @@ export function BeheerderActies({
   eigen: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <form action={wijzigBeheerderRol} className="flex flex-col gap-3">
         <input type="hidden" name="gebruiker" value={gebruiker} />
-        <div className="flex flex-wrap items-end gap-3">
-          <Keuzelijst
-            label={`Rol van ${naam}`}
-            id={`rol-${gebruiker}`}
-            naam="rol"
-            opties={rolKorteOpties}
-            defaultValue={rol}
-          />
-          <VerzendKnop variant="secundair">Rol opslaan</VerzendKnop>
-        </div>
+        <Keuzelijst
+          label={`Rol van ${naam}`}
+          id={`rol-${gebruiker}`}
+          naam="rol"
+          opties={rolKorteOpties}
+          defaultValue={rol}
+        />
+        {/* Niet verplicht: een eigenaar die eigenaar blijft, hoeft niets aan
+            te vinken. Bij degraderen zonder vinkje meldt de server het. */}
         {eigen ? (
           <EigenBevestiging
             id={`rol-bevestig-${gebruiker}`}
+            legenda="Je eigen rol"
             tekst="Ik weet dat ik als medewerker geen beheerders meer kan beheren."
+            verplicht={false}
           />
         ) : null}
+        <div>
+          <VerzendKnop variant="secundair">Rol opslaan</VerzendKnop>
+        </div>
       </form>
       <form action={wijzigBeheerderActief} className="flex flex-col gap-3">
         <input type="hidden" name="gebruiker" value={gebruiker} />
@@ -321,7 +339,9 @@ export function BeheerderActies({
         {eigen && actief ? (
           <EigenBevestiging
             id={`actief-bevestig-${gebruiker}`}
+            legenda="Je eigen account deactiveren"
             tekst="Ik weet dat ik na deactiveren zelf geen toegang meer heb."
+            verplicht
           />
         ) : null}
         <div>
