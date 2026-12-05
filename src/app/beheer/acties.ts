@@ -112,10 +112,17 @@ export async function controleerCode(formData: FormData): Promise<void> {
   if (reservering === undefined) terugNaarMfa("te-vaak", formData);
 
   // De duurzame teller in de database (overleeft een herstart van de site).
-  const { data: eerder } = await client.rpc("aantal_mislukte_codes");
-  if (typeof eerder === "number" && eerder >= maximaleMislukteCodes) {
+  // Fail-closed: kan de teller niet worden gelezen, dan geen poging.
+  const { data: eerder, error: tellerFout } = await client.rpc(
+    "aantal_mislukte_codes",
+  );
+  if (tellerFout || typeof eerder !== "number") {
+    console.error(
+      `Beheer: teller van mislukte codes lezen mislukte (${tellerFout?.message ?? "geen getal"}); code geweigerd.`,
+    );
     terugNaarMfa("te-vaak", formData);
   }
+  if (eerder >= maximaleMislukteCodes) terugNaarMfa("te-vaak", formData);
 
   // Nooit een factor-id uit het formulier: alleen de eigen, bevestigde code-app.
   const { data: factoren } = await client.auth.mfa.listFactors();
@@ -137,7 +144,8 @@ export async function controleerCode(formData: FormData): Promise<void> {
 }
 
 /**
- * Na een mislukte code: duurzaam tellen (registreer_mislukte_code). Vanaf
+ * Na een mislukte code: duurzaam tellen (registreer_mislukte_code); lukt dat
+ * niet, dan fail-closed "te vaak" (de fout komt in het log). Vanaf
  * `meldNaMislukteCodes` binnen een uur wordt de sessie (op alle apparaten)
  * afgemeld; precies bij die grens krijgt de beheerder ook een mail, zodat hij
  * weet dat iemand met zijn wachtwoord codes probeert.
@@ -149,13 +157,13 @@ async function naMislukteCode(
 ): Promise<void> {
   if (limietVanSupabase) return;
   const { data: aantal, error } = await client.rpc("registreer_mislukte_code");
-  if (error) {
+  if (error || typeof aantal !== "number") {
     console.error(
-      `Beheer: mislukte code vastleggen mislukte (${error.message}).`,
+      `Beheer: mislukte code vastleggen mislukte (${error?.message ?? "geen getal"}); verdere pogingen geweigerd.`,
     );
-    return;
+    redirect(metMelding(beheerPaden.mfa, "te-vaak"));
   }
-  if (typeof aantal !== "number" || aantal < meldNaMislukteCodes) return;
+  if (aantal < meldNaMislukteCodes) return;
   const email = sessie.email;
   if (aantal === meldNaMislukteCodes && email !== undefined) {
     after(() => stuurCodeWaarschuwing(email));

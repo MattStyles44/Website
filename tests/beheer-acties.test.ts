@@ -403,6 +403,35 @@ describe("mislukte codes, duurzaam geteld", () => {
     expect(client.auth.mfa.challengeAndVerify).not.toHaveBeenCalled();
   });
 
+  it("weigert (fail-closed) als de teller niet te lezen is, zonder Supabase-aanroep", async () => {
+    const fout = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    client.rpc.mockResolvedValue({
+      data: null,
+      error: { message: "function not found" },
+    } as never);
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer/mfa?melding=te-vaak");
+    expect(client.auth.mfa.challengeAndVerify).not.toHaveBeenCalled();
+    expect(fout).toHaveBeenCalled();
+  });
+
+  it("weigert (fail-closed) als een foute code niet kan worden vastgelegd", async () => {
+    const fout = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    client.rpc.mockImplementation(async (naam: string) =>
+      naam === "aantal_mislukte_codes"
+        ? { data: 0, error: null }
+        : ({
+            data: null,
+            error: { message: "database onbereikbaar" },
+          } as never),
+    );
+    expect(
+      await doorgestuurdNaar(controleerCode(formulier({ code: "123456" }))),
+    ).toBe("/beheer/mfa?melding=te-vaak");
+    expect(fout).toHaveBeenCalled();
+  });
+
   it("legt een foute code vast en meldt hem gewoon onder de grens", async () => {
     rpcGeeft({ aantal_mislukte_codes: 1, registreer_mislukte_code: 2 });
     expect(
