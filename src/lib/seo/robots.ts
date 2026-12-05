@@ -10,7 +10,8 @@ export function maakRobots(
     return { rules: { userAgent: "*", disallow: "/" } };
   }
   return {
-    rules: { userAgent: "*", allow: "/", disallow: "/api/" },
+    // De beheeromgeving nooit; die heeft ook noindex (metadata en header).
+    rules: { userAgent: "*", allow: "/", disallow: ["/api/", "/beheer"] },
     sitemap: new URL("/sitemap.xml", instellingen.APP_URL).toString(),
   };
 }
