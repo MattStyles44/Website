@@ -35,6 +35,8 @@ npm run typecheck     # tsc --noEmit
 npm run format:check  # Prettier (npm run format to fix)
 npm test              # Vitest
 npm run test:db       # database access rules (needs Postgres, see below)
+npm run test:supabase # form, sync and login against a local Supabase (see below)
+npm run test:e2e      # browser tests of /beheer (local Supabase and a build, see below)
 ```
 
 ## Build
@@ -119,8 +121,9 @@ Limits of the quote form:
 Foundation for the admin dashboard for quote requests: tables, access rules
 (RLS) and a private storage bucket in `supabase/migrations/` (phase 1), and
 the form writing every request to Supabase as well (phase 2, see "Form to
-Supabase"). Login and the dashboard pages follow later. The `SUPABASE_*`
-variables are still optional.
+Supabase"), and login on `/beheer` with a second step (phase 3, see "Admin
+area: login"). The dashboard pages follow later. The `SUPABASE_*` variables
+are still optional.
 
 **Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`), Postgres 17.
 No self-hosted Supabase.
@@ -151,9 +154,8 @@ No self-hosted Supabase.
      `supabase link --project-ref <ref>` and then `supabase db push`; or
    - by pasting each migration, in order, into the SQL editor of the
      dashboard.
-3. Under Authentication, turn off "Allow new users to sign up". Admins are
-   invited by an owner; a sign-up without a `beheerders` row sees nothing
-   anyway.
+3. Configure Auth as described in "Admin area: login" below (sign-ups off,
+   MFA on, URLs, Dutch e-mails, own SMTP).
 
 ### First owner
 
@@ -167,8 +169,10 @@ No self-hosted Supabase.
    where email = 'owner@example.com';
    ```
 
-After that, the owner can add other admins (`medewerker` or `eigenaar`),
-once logged in with MFA.
+3. The owner then sets a password with "Wachtwoord vergeten" on
+   `/beheer/inloggen` (or via the invitation mail), logs in and links a code
+   app. After that, the owner invites other admins (`medewerker` or
+   `eigenaar`) on `/beheer/beheerders`.
 
 ### Form to Supabase (phase 2)
 
@@ -262,12 +266,12 @@ for the dashboard. The form never fails because of Supabase.
 
 ### Notes for later phases
 
-- **Login (phase 3) must make MFA mandatory** (TOTP enrolment and a step-up
-  to `aal2`). The database already refuses everything to a session without
-  `aal2`, so without MFA in the login flow an admin sees nothing. An `aal1`
-  session cannot even read its own `beheerders` row: send every `aal1`
-  session straight to setting up or confirming MFA, without querying
-  `beheerders` first.
+- **MFA is mandatory** (done in phase 3, see "Admin area: login"): the
+  database refuses everything to a session without `aal2`, and an `aal1`
+  session is sent straight to setting up or confirming the code app, without
+  querying `beheerders` first. New pages under `/beheer` must call
+  `paginaToegang()` (or `actieBeheerder()` in a Server Action) and read data
+  with the client it returns.
 - **Act as the admin, not as the server.** Changes made by an admin (the
   `beheerders` rows, status, `verdacht`, notes, clearing a failed mail) must
   go through Supabase with that user's own JWT, so RLS applies and `wie` in
@@ -360,7 +364,7 @@ CLI is not on the `PATH`. It removes its requests and files
 afterwards; log entries stay (the log is append-only).
 
 ```bash
-supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+supabase start -x realtime,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 TEST_SUPABASE_LOKAAL=1 npm run test:supabase
 supabase stop --no-backup
 ```
@@ -370,6 +374,141 @@ supabase stop --no-backup
 - A data processing agreement (verwerkersovereenkomst) with Supabase is
   needed before real requests are stored there.
 - The privacy statement must name Supabase as a processor.
-- Login with MFA and the dashboard pages follow in later phases.
-- `SUPABASE_URL` and `SUPABASE_SECRET_KEY` become required for production at
-  go-live (phase 7).
+- The dashboard pages follow in later phases.
+- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
+  become required for production at go-live (phase 7).
+- The login rate limits live in the memory of one server process (like the
+  form's); with more processes they count per process.
+
+## Admin area: login (phase 3)
+
+`/beheer` is only for invited admins, with e-mail + password **and** a code
+from an authenticator app (TOTP). Without `SUPABASE_URL` and
+`SUPABASE_PUBLISHABLE_KEY` every page under `/beheer` shows "Beheer is niet
+ingesteld" (no crash; the build needs no Supabase). Inviting admins also
+needs `SUPABASE_SECRET_KEY`.
+
+**Pages:** `/beheer/inloggen`, `/beheer/mfa` (link a code app the first time,
+with a QR code rendered by Supabase on the server and the key to type over;
+afterwards enter the code), `/beheer/wachtwoord` (set after an invitation,
+change or recover), `/beheer/wachtwoord-vergeten`, `/beheer/bevestigen`
+(target of the links in the auth e-mails), `/beheer` (start: who is logged
+in, role, log out, also on all devices) and `/beheer/beheerders` (owners
+only: list, invite, change role, (de)activate). All forms are Server Actions
+and work without JavaScript; all input is checked with zod on the server
+(`src/lib/beheer/schemas.ts`).
+
+**How it is secured**
+
+- **Server-side only** (`@supabase/ssr`, `src/lib/beheer/supabase.ts`): no
+  Supabase client and no token in the browser, so the CSP stays as it was (no
+  Supabase domain in `connect-src`). The session lives in cookies
+  `beheer-sessie*`: `httpOnly`, `secure` in production, `sameSite=lax`,
+  `path=/beheer` (the public site never receives them), and gone after 12
+  hours without a visit.
+- **Validated sessions:** `getUser()` (asks Supabase Auth, so a session that
+  was signed out elsewhere is rejected) plus `getClaims()` (signature, and the
+  `aal` level). Never `getSession()` alone.
+- **Two gates.** `src/proxy.ts` refreshes the session and redirects: no
+  session → `/beheer/inloggen`, only a password (`aal1`) or no code app yet →
+  `/beheer/mfa`, `aal2` → through. Then every page and Server Action checks
+  again (`src/lib/beheer/sessie.ts`) and reads the admin's own row in
+  `beheerders` with the user's JWT; no (active) admin → a refusal page with
+  only a log-out button. An `aal1` session never queries `beheerders`. The
+  rules are pure functions in `src/lib/beheer/toegang.ts`.
+- **Password changes need the code** when a code app is linked (Supabase
+  refuses it with `aal1` too), so a recovery link alone is not enough.
+- **As the admin, not as the server:** rows in `beheerders` and changes to
+  them go with the owner's JWT (RLS applies, `logboek.wie` is filled). Only
+  the invitation mail (`auth.admin.inviteUserByEmail`) uses the secret key,
+  after the action has checked that the caller is an active owner.
+- **No user enumeration:** the same message for an unknown address and a
+  wrong password; "Wachtwoord vergeten" always shows the same text and sends
+  the mail after the response (`after()`), so timing does not tell either.
+- **Rate limits** on top of Supabase's (`src/lib/beheer/limieten.ts`, in
+  memory): log-in 20 per 15 min per IP and 5 per e-mail address; codes 20 per
+  IP and 5 per user per 15 min; recovery mails 5 per hour per IP and 3 per
+  address. Needed because Supabase sees only the server's IP for all
+  visitors, so its own per-IP limits act as one global limit.
+- **Mail links** go to `/beheer/bevestigen`, a page with a button. Only that
+  POST (to the route handler `/beheer/bevestigen/controle`, Origin checked)
+  uses the one-time token with `verifyOtp`, so a mail scanner that opens the
+  link does not burn it. Redirect targets are fixed or pass
+  `veiligVolgende()` (only `/beheer/...` paths): no open redirects.
+- **Never cached or indexed:** the pages read cookies inside a Suspense
+  boundary and call `connection()`, so they render per request; the proxy
+  sets `Cache-Control: private, no-store`; `noindex` metadata, the header
+  `X-Robots-Tag: noindex, nofollow` and `Disallow: /beheer` in robots.txt.
+- CSRF: Server Actions are POST-only and Next.js compares Origin and Host;
+  the route handler does the same itself (`isZelfdeHerkomst`).
+
+### Supabase Cloud settings (Auth)
+
+`supabase/config.toml` holds the same choices for the local stack; in the
+cloud set them in the dashboard of the project:
+
+1. **Authentication > Sign In / Providers:** turn off "Allow new users to
+   sign up"; keep the Email provider on (log-in with password) and "Confirm
+   email" on.
+2. **Authentication > Multi-Factor:** TOTP (app authenticator) enabled for
+   enrolment and verification. Phone MFA off.
+3. **Authentication > URL Configuration:** Site URL
+   `https://www.sign-up.nl`; Redirect URLs: only
+   `https://www.sign-up.nl/beheer/bevestigen`.
+4. **Authentication > Sign In / Providers > Email (password requirements):**
+   minimum length 12, "Letters and digits" (the same as
+   `wachtwoordSchema`). Turn on leaked password protection if the plan has
+   it.
+5. **Authentication > Emails > Templates:** use the Dutch templates from
+   `supabase/templates/` for **Invite user** (`uitnodiging.html`, subject "Je
+   uitnodiging voor het beheer van SignUp Reclame") and **Reset password**
+   (`wachtwoord-herstellen.html`, subject "Nieuw wachtwoord voor het beheer
+   van SignUp Reclame"). The links must stay
+   `{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=...`.
+   A link works once and for one hour (email OTP expiry 3600 s).
+6. **Authentication > Emails > SMTP Settings:** custom SMTP via Resend
+   (host `smtp.resend.com`, port 465, user `resend`, the password is a Resend
+   API key), with a sender on the verified domain `sign-up.nl` (the address
+   to be decided; the same domain verification as for `MAIL_FROM`). Without
+   custom SMTP, Supabase only sends a few test mails per hour.
+7. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (and
+   `SUPABASE_SECRET_KEY` for inviting) on the server, then create the first
+   owner (see "First owner").
+
+A lost phone: there is no recovery code. An owner (or the developer) removes
+the factor in the Supabase dashboard (Authentication > Users > the user >
+MFA factors); at the next log-in the admin links a new code app.
+
+### Test the login
+
+- `npm test`: schemas, redirect safety, the gate logic, roles, rate limits,
+  cookies and the Origin check (`tests/beheer-*.test.ts`).
+- `npm run test:supabase` also runs `tests/supabase/inloggen.test.ts`
+  against the local stack: password → `aal1` (the database shows nothing,
+  not even the own `beheerders` row), TOTP (with the `otpauth` library) →
+  `aal2` → access through RLS, refused codes, password change needs `aal2`,
+  "log out on all devices" ends other sessions, inviting (mail in Mailpit,
+  the link from the Dutch template, row and `logboek.wie` = the owner),
+  changing role and active, and an inactive admin or a `medewerker` who gets
+  nothing.
+- `npm run test:e2e`: Playwright in Chromium against `next start` (build
+  first) and the local stack, same safety rules (`e2e/doel.ts`): no session →
+  log-in; owner log-in → code → start → admins → log out; a `medewerker`
+  cannot open `/beheer/beheerders`; no admin → refusal page; the same message
+  for unknown address and wrong password; linking a code app with the QR code;
+  log-in without JavaScript; an invitation from the form to the first log-in
+  (mail from Mailpit, link works once); a cross-site POST to the mail-link
+  route handler gets 403. It creates its own accounts and removes them
+  afterwards (the last active owner cannot be removed and stays in the local
+  database).
+
+```bash
+supabase start -x realtime,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+npm run build
+TEST_SUPABASE_LOKAAL=1 npm run test:supabase
+TEST_SUPABASE_LOKAAL=1 npm run test:e2e
+supabase stop --no-backup
+```
+
+Mailpit must run (it is no longer in the `-x` list). Playwright needs
+Chromium (`npx playwright install chromium`).
