@@ -1,0 +1,6 @@
+# Minimale instellingen voor de Supabase-CLI. De CLI herkent aan dit bestand
+# de map supabase/ als project; `supabase link` en `supabase db push` passen
+# daarna de migraties in supabase/migrations toe op het gekoppelde project.
+# Alle andere instellingen (alleen voor een lokale `supabase start`) staan op
+# de standaardwaarden van de CLI. Zie README.md, sectie Beheeromgeving.
+project_id = "signup-reclame"
