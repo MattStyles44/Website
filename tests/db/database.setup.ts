@@ -3,8 +3,13 @@
  * Supabase-nabootsing (supabase/tests/supabase-stub.sql) en alle migraties
  * uit supabase/migrations.
  *
- * - Met `TEST_DATABASE_URL` (een superuser, zoals in CI): maakt daarin een
- *   tijdelijke database aan en ruimt die na afloop op.
+ * - Met `TEST_DATABASE_URL` naar een kale Postgres (een superuser, zoals in
+ *   CI): maakt daarin een tijdelijke database aan en ruimt die na afloop op.
+ * - Met `TEST_DATABASE_URL` naar een echte Supabase-database (herkend aan de
+ *   schema's auth en storage, bijv. van `supabase db start`): gebruikt die
+ *   zoals hij is, zonder nabootsing. De Supabase-CLI heeft de migraties dan
+ *   al toegepast; de setup controleert dat ze er allemaal zijn. De tests
+ *   draaien in transacties die worden teruggedraaid.
  * - Zonder: start een tijdelijke Postgres (initdb en pg_ctl) in een eigen map,
  *   alleen via een socket, en ruimt die na afloop op. De binaries komen uit
  *   `PG_BIN`, uit `pg_config --bindir` of uit /usr/lib/postgresql/<versie>/bin.
@@ -41,6 +46,12 @@ export default async function setup(project: TestProject) {
   const basisUrl = gegeven || server?.url;
   if (basisUrl === undefined) throw new Error("Geen database.");
 
+  if (gegeven && (await isSupabase(gegeven))) {
+    await controleerToegepast(gegeven);
+    project.provide("databaseUrl", gegeven);
+    return;
+  }
+
   const naam = `beheer_test_${randomBytes(6).toString("hex")}`;
   await metClient(basisUrl, (client) =>
     client.query(`create database ${naam}`),
@@ -67,6 +78,39 @@ export default async function setup(project: TestProject) {
 
   project.provide("databaseUrl", url);
   return () => ruimOp(basisUrl, naam, server);
+}
+
+/** Of de database al van Supabase is (met de schema's auth en storage). */
+async function isSupabase(url: string): Promise<boolean> {
+  return metClient(url, async (client) => {
+    const { rows } = await client.query<{ supabase: boolean }>(
+      `select to_regnamespace('auth') is not null
+          and to_regnamespace('storage') is not null as supabase`,
+    );
+    return rows[0]?.supabase === true;
+  });
+}
+
+/** Controleert dat de Supabase-CLI alle migraties heeft toegepast. */
+async function controleerToegepast(url: string): Promise<void> {
+  const verwacht = migraties().map((bestand) => bestand.split("_")[0] ?? "");
+  const toegepast = await metClient(url, async (client) => {
+    const tabel = await client.query<{ bestaat: boolean }>(
+      "select to_regclass('supabase_migrations.schema_migrations') is not null as bestaat",
+    );
+    if (tabel.rows[0]?.bestaat !== true) return [];
+    const { rows } = await client.query<{ version: string }>(
+      "select version from supabase_migrations.schema_migrations",
+    );
+    return rows.map((rij) => rij.version);
+  });
+  const ontbreekt = verwacht.filter((versie) => !toegepast.includes(versie));
+  if (ontbreekt.length > 0) {
+    throw new Error(
+      `Deze Supabase-database mist de migraties ${ontbreekt.join(", ")}. ` +
+        "Pas ze eerst toe (supabase db start of supabase db reset).",
+    );
+  }
 }
 
 /** De migraties op volgorde (de bestandsnaam begint met een tijdstempel). */

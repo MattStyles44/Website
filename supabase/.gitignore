@@ -1,0 +1,4 @@
+# Lokale bestanden van de Supabase-CLI.
+.branches
+.temp
+.env
