@@ -378,7 +378,8 @@ supabase stop --no-backup
 - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
   become required for production at go-live (phase 7).
 - The login rate limits live in the memory of one server process (like the
-  form's); with more processes they count per process.
+  form's); with more processes they count per process (keep the site-wide
+  limits divided accordingly).
 
 ## Admin area: login (phase 3)
 
@@ -389,14 +390,20 @@ ingesteld" (no crash; the build needs no Supabase). Inviting admins also
 needs `SUPABASE_SECRET_KEY`.
 
 **Pages:** `/beheer/inloggen`, `/beheer/mfa` (link a code app the first time,
-with a QR code rendered by Supabase on the server and the key to type over;
-afterwards enter the code), `/beheer/wachtwoord` (set after an invitation,
+with a small QR code (SVG) that the server makes from the key
+(`src/lib/beheer/qr.ts`) and the key to type over; afterwards enter the
+code), `/beheer/wachtwoord` (set after an invitation,
 change or recover), `/beheer/wachtwoord-vergeten`, `/beheer/bevestigen`
 (target of the links in the auth e-mails), `/beheer` (start: who is logged
 in, role, log out, also on all devices) and `/beheer/beheerders` (owners
-only: list, invite, change role, (de)activate). All forms are Server Actions
-and work without JavaScript; all input is checked with zod on the server
-(`src/lib/beheer/schemas.ts`).
+only: list, invite, change role, (de)activate; an owner who demotes or
+deactivates themselves must tick a confirmation first). All forms are Server
+Actions that redirect afterwards with a fixed message code
+(Post/Redirect/Get, `src/lib/beheer/meldingen.ts`), so they work without
+JavaScript; with Cache Components the result of `useActionState` does not
+reach the HTML without JavaScript. After an error the page title starts with
+"Fout:" and the field gets `aria-invalid` and `aria-describedby`. All input
+is checked with zod on the server (`src/lib/beheer/schemas.ts`).
 
 **How it is secured**
 
@@ -404,8 +411,15 @@ and work without JavaScript; all input is checked with zod on the server
   Supabase client and no token in the browser, so the CSP stays as it was (no
   Supabase domain in `connect-src`). The session lives in cookies
   `beheer-sessie*`: `httpOnly`, `secure` in production, `sameSite=lax`,
-  `path=/beheer` (the public site never receives them), and gone after 12
-  hours without a visit.
+  `path=/beheer` (the public site never receives them). The browser drops
+  the cookies after 12 hours without a visit (each visit renews them).
+- **Sessions end after 12 hours on the server as well:** counted from the
+  log-in (the first timestamp in the `amr` claim), whatever the cookie says.
+  An older session is signed out at Supabase too (`sessieUitClaims` in
+  `src/lib/beheer/toegang.ts`). In Supabase Cloud (Pro plan) also set
+  Authentication > Sessions: "Time-box user sessions" to 12 hours and an
+  "Inactivity timeout" of for example 8 hours, so refresh tokens stop working
+  too.
 - **Validated sessions:** `getUser()` (asks Supabase Auth, so a session that
   was signed out elsewhere is rejected) plus `getClaims()` (signature, and the
   `aal` level). Never `getSession()` alone.
@@ -418,26 +432,55 @@ and work without JavaScript; all input is checked with zod on the server
   rules are pure functions in `src/lib/beheer/toegang.ts`.
 - **Password changes need the code** when a code app is linked (Supabase
   refuses it with `aal1` too), so a recovery link alone is not enough.
+- **The first code app only after a mail link:** an account without a code
+  app may link one only in a session that started with a link from an
+  invitation or recovery mail (`amr` method `otp`), not with just a
+  password. So a leaked password alone is not enough to attach an attacker's
+  code app; such an admin is sent to "Wachtwoord vergeten".
 - **As the admin, not as the server:** rows in `beheerders` and changes to
   them go with the owner's JWT (RLS applies, `logboek.wie` is filled). Only
-  the invitation mail (`auth.admin.inviteUserByEmail`) uses the secret key,
-  after the action has checked that the caller is an active owner.
+  the account in Supabase Auth uses the secret key, after the action has
+  checked that the caller is an active owner. An invitation goes in this
+  order (`nodigBeheerderUit` in `src/lib/beheer/beheerders.ts`): create the
+  (unconfirmed) account, or find the existing one that has not accepted yet;
+  add the row with the owner's JWT (an existing row means a repeated or
+  simultaneous invitation); only then send the mail. Only an account this
+  request created itself is deleted again if the row fails, so a second
+  simultaneous invitation can never remove the first one's account and row.
 - **No user enumeration:** the same message for an unknown address and a
   wrong password; "Wachtwoord vergeten" always shows the same text and sends
   the mail after the response (`after()`), so timing does not tell either.
 - **Rate limits** on top of Supabase's (`src/lib/beheer/limieten.ts`, in
-  memory): log-in 20 per 15 min per IP and 5 per e-mail address; codes 20 per
-  IP and 5 per user per 15 min; recovery mails 5 per hour per IP and 3 per
-  address. Needed because Supabase sees only the server's IP for all
-  visitors, so its own per-IP limits act as one global limit.
+  memory). Supabase sees only the server's IP for all visitors, so its own
+  per-IP limits act as one limit for everybody together. Therefore:
+  - a **site-wide** limit below Supabase's, counting every attempt that goes
+    to Supabase: log-in 20 and codes 20 per 5 minutes, recovery mails 20 per
+    hour. Supabase itself then never refuses (and never locks everybody
+    out at once). An attack can still use up the site-wide limit for a few
+    minutes; the limits per visitor keep that to a single source as long as
+    it comes from few IPs;
+  - per visitor: per IP (IPv6 per /64) and per **IP + e-mail address** (or
+    user), so whoever knows an admin's address cannot lock that admin out:
+    the admin logs in from another IP. Plus a generous limit per address
+    alone (50 failures per hour) against many IPs at once;
+  - for log-in and codes only **failed** attempts count, and an attempt that
+    is already refused counts nowhere (a blocked IP cannot push up the limit
+    of an address). Recovery mails count always (each costs a mail): 5 per
+    hour per IP, 3 per IP + address, 10 per address.
 - **Mail links** go to `/beheer/bevestigen`, a page with a button. Only that
   POST (to the route handler `/beheer/bevestigen/controle`, Origin checked)
   uses the one-time token with `verifyOtp`, so a mail scanner that opens the
-  link does not burn it. Redirect targets are fixed or pass
+  link does not burn it. Against login CSRF the page shows the address the
+  link is for (from the mail) and warns when someone else is logged in in
+  this browser; after `verifyOtp` the route handler checks that the session
+  belongs to that address. Redirect targets are fixed or pass
   `veiligVolgende()` (only `/beheer/...` paths): no open redirects.
-- **Never cached or indexed:** the pages read cookies inside a Suspense
-  boundary and call `connection()`, so they render per request; the proxy
-  sets `Cache-Control: private, no-store`; `noindex` metadata, the header
+- **Never cached or indexed:** every page reads the session and calls
+  `connection()`, so it renders per request. The layout has no Suspense
+  boundary but `export const instant = false` (a "blocking route"): the
+  whole page is in the first HTML response (needed without JavaScript, and
+  redirects are real HTTP redirects). The proxy sets
+  `Cache-Control: private, no-store`; `noindex` metadata, the header
   `X-Robots-Tag: noindex, nofollow` and `Disallow: /beheer` in robots.txt.
 - CSRF: Server Actions are POST-only and Next.js compares Origin and Host;
   the route handler does the same itself (`isZelfdeHerkomst`).
@@ -464,14 +507,22 @@ cloud set them in the dashboard of the project:
    uitnodiging voor het beheer van SignUp Reclame") and **Reset password**
    (`wachtwoord-herstellen.html`, subject "Nieuw wachtwoord voor het beheer
    van SignUp Reclame"). The links must stay
-   `{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=...`.
+   `{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=...&email={{ .Email }}`.
    A link works once and for one hour (email OTP expiry 3600 s).
-6. **Authentication > Emails > SMTP Settings:** custom SMTP via Resend
+6. **Authentication > Rate Limits:** these limits count per IP, and all
+   requests come from the server's IP. Set them at least to: sign-ins and
+   sign-ups 30 per 5 minutes, token verifications 30 per 5 minutes, token
+   refreshes 150 per 5 minutes, e-mails sent 30 per hour (needs custom SMTP).
+   The site's own site-wide limits (`src/lib/beheer/limieten.ts`, tested to
+   stay below these) must stay below them; raise both together if needed.
+7. **Authentication > Sessions** (Pro plan): time-box user sessions 12 hours,
+   inactivity timeout for example 8 hours (see above).
+8. **Authentication > Emails > SMTP Settings:** custom SMTP via Resend
    (host `smtp.resend.com`, port 465, user `resend`, the password is a Resend
    API key), with a sender on the verified domain `sign-up.nl` (the address
    to be decided; the same domain verification as for `MAIL_FROM`). Without
    custom SMTP, Supabase only sends a few test mails per hour.
-7. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (and
+9. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (and
    `SUPABASE_SECRET_KEY` for inviting) on the server, then create the first
    owner (see "First owner").
 
@@ -481,26 +532,38 @@ MFA factors); at the next log-in the admin links a new code app.
 
 ### Test the login
 
-- `npm test`: schemas, redirect safety, the gate logic, roles, rate limits,
-  cookies and the Origin check (`tests/beheer-*.test.ts`).
+- `npm test`: schemas, redirect safety, the gate logic, the 12-hour limit
+  and the mail-link rule, roles, rate limits, cookies, the Origin check, the
+  invitation order (with a fake `Uitnodiger`: clean-up path and two
+  simultaneous invitations), and the Server Actions themselves called
+  directly as a `medewerker`, with only a password or with someone else's
+  factor: they refuse before any Supabase call and without the secret key
+  (`tests/beheer-*.test.ts`).
 - `npm run test:supabase` also runs `tests/supabase/inloggen.test.ts`
   against the local stack: password → `aal1` (the database shows nothing,
   not even the own `beheerders` row), TOTP (with the `otpauth` library) →
   `aal2` → access through RLS, refused codes, password change needs `aal2`,
   "log out on all devices" ends other sessions, inviting (mail in Mailpit,
   the link from the Dutch template, row and `logboek.wie` = the owner),
-  changing role and active, and an inactive admin or a `medewerker` who gets
-  nothing.
+  two simultaneous invitations of the same address, an address that is
+  already in use, changing role and active, and an inactive admin or a
+  `medewerker` who gets nothing.
 - `npm run test:e2e`: Playwright in Chromium against `next start` (build
   first) and the local stack, same safety rules (`e2e/doel.ts`): no session →
   log-in; owner log-in → code → start → admins → log out; a `medewerker`
   cannot open `/beheer/beheerders`; no admin → refusal page; the same message
-  for unknown address and wrong password; linking a code app with the QR code;
-  log-in without JavaScript; an invitation from the form to the first log-in
-  (mail from Mailpit, link works once); a cross-site POST to the mail-link
-  route handler gets 403. It creates its own accounts and removes them
-  afterwards (the last active owner cannot be removed and stays in the local
-  database).
+  for unknown address and wrong password; with only a password first a mail
+  link, then linking a code app with the QR code (error in the title and at
+  the field); log-in and linking without JavaScript; an invitation from the
+  form to the first log-in (mail from Mailpit, warning in a browser where
+  someone else is logged in, link works once); "Wachtwoord vergeten" with
+  the code; a cross-site POST to the mail-link route handler gets 403.
+
+Both runs create their own accounts and remove them afterwards, the last
+active owner included: that is done directly in the local database with the
+trigger `beheerders_laatste_eigenaar` disabled only inside that transaction
+(`tests/supabase/opruimen.ts`), so `test:db` (which assumes one owner) keeps
+passing afterwards.
 
 ```bash
 supabase start -x realtime,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
