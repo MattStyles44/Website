@@ -2,14 +2,9 @@ import type { Metadata } from "next";
 import { Barlow, Barlow_Semi_Condensed } from "next/font/google";
 import type { ReactNode } from "react";
 
-import { JsonLdScript } from "@/components/json-ld";
-import { SiteFooter } from "@/components/site-footer";
-import { SiteHeader } from "@/components/site-header";
-import { SnelleActies } from "@/components/snelle-acties";
 import { basisOpenGraph, paginas } from "@/content/paginas";
-import { site, vestiging } from "@/content/site";
+import { site } from "@/content/site";
 import { env, isProductie } from "@/env";
-import { organisatieJsonLd, websiteJsonLd } from "@/lib/seo/json-ld";
 
 import "./globals.css";
 
@@ -48,20 +43,8 @@ export default function RootLayout({
       lang="nl"
       className={`${barlow.variable} ${barlowSemiCondensed.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col">
-        <JsonLdScript
-          data={[
-            organisatieJsonLd(env.APP_URL, vestiging),
-            websiteJsonLd(env.APP_URL),
-          ]}
-        />
-        <SiteHeader />
-        <main id="inhoud" className="flex flex-1 flex-col">
-          {children}
-        </main>
-        <SiteFooter />
-        <SnelleActies />
-      </body>
+      {/* Kop en voet staan in (site)/layout.tsx; /beheer heeft een eigen layout. */}
+      <body className="flex min-h-full flex-col">{children}</body>
     </html>
   );
 }

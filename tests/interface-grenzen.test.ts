@@ -48,7 +48,7 @@ describe("server en browser", () => {
       ...tsxBestanden("src/components"),
     ].filter((bestand) => isClient(lees(bestand)));
     expect(client.sort()).toEqual([
-      "src/app/error.tsx",
+      "src/app/(site)/error.tsx",
       "src/components/logo-bol.tsx",
       "src/components/offerte/offerte-formulier.tsx",
       "src/components/site-menu.tsx",

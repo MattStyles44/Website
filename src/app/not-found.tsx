@@ -1,21 +1,14 @@
-import { OfferteCta } from "@/components/offerte-cta";
-import { Intro, PaginaKop } from "@/components/pagina-kop";
-import { Knop } from "@/components/ui";
-import { paginas } from "@/content/paginas";
+import { NietGevonden } from "@/components/niet-gevonden";
+import { SiteOmlijsting } from "@/components/site-omlijsting";
 
+/**
+ * Elke onbekende URL. Deze pagina staat direct onder de root layout (buiten
+ * de routegroep (site)), dus met de omlijsting van de site erbij.
+ */
 export default function NotFound() {
   return (
-    <>
-      <PaginaKop titel="Pagina niet gevonden">
-        <Intro>Deze pagina bestaat niet (meer).</Intro>
-        <div className="flex flex-wrap gap-3">
-          <Knop href="/">Naar de homepage</Knop>
-          <Knop href={paginas.diensten.pad} variant="secundair">
-            Bekijk alle diensten
-          </Knop>
-        </div>
-      </PaginaKop>
-      <OfferteCta />
-    </>
+    <SiteOmlijsting>
+      <NietGevonden />
+    </SiteOmlijsting>
   );
 }

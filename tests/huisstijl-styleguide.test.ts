@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import Styleguide, { metadata } from "@/app/styleguide/page";
+import Styleguide, { metadata } from "@/app/(site)/styleguide/page";
 import { Kaart, Logo, Sectie, Sticker } from "@/components/ui";
 import { hoofdmenu, footermenu } from "@/content/navigatie";
 import { merkKleuren } from "@/content/merk";

@@ -12,7 +12,7 @@ vi.mock("@/env", async (origineel) => {
   return { ...echt, env: { ...echt.env, IP_HEADER: "x-real-ip" } };
 });
 
-import { verstuurOfferte } from "@/app/offerte/actions";
+import { verstuurOfferte } from "@/app/(site)/offerte/actions";
 
 let volgnummer = 0;
 
