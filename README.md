@@ -527,7 +527,7 @@ cloud set them in the dashboard of the project:
    uitnodiging voor het beheer van SignUp Reclame") and **Reset password**
    (`wachtwoord-herstellen.html`, subject "Nieuw wachtwoord voor het beheer
    van SignUp Reclame"). The links must stay
-   `{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=...&email={{ .Email }}`.
+   `{{ .SiteURL }}/beheer/bevestigen?token_hash={{ .TokenHash }}&type=...&email={{ .Email | urlquery }}` (urlquery: a `+` in an address must become `%2B`).
    A link works once and for one hour (email OTP expiry 3600 s).
 6. **Authentication > Rate Limits:** these limits count per IP, and all
    requests come from the server's IP, so they act as limits for everybody
