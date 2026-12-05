@@ -31,11 +31,12 @@ function Volgende({ volgende }: { volgende: string | undefined }) {
   ) : null;
 }
 
-function CodeVeld() {
+function CodeVeld({ fout }: { fout?: string }) {
   return (
     <Invoer
       label="Code uit je code-app"
       naam="code"
+      fout={fout}
       hint="Zes cijfers. De code verandert elke 30 seconden."
       verplicht
       inputMode="numeric"
@@ -72,11 +73,17 @@ export function InlogFormulier({ volgende }: { volgende?: string }) {
   );
 }
 
-export function CodeFormulier({ volgende }: { volgende?: string }) {
+export function CodeFormulier({
+  volgende,
+  fout,
+}: {
+  volgende?: string;
+  fout?: string;
+}) {
   return (
     <form action={controleerCode} className={formulierKlassen}>
       <Volgende volgende={volgende} />
-      <CodeVeld />
+      <CodeVeld fout={fout} />
       <div>
         <VerzendKnop>Controleren</VerzendKnop>
       </div>
@@ -105,10 +112,12 @@ export function KoppelBevestig({
   volgende,
   qr,
   geheim,
+  fout,
 }: {
   volgende?: string;
   qr: string;
   geheim: string;
+  fout?: string;
 }) {
   return (
     <form action={bevestigKoppeling} className={formulierKlassen}>
@@ -131,7 +140,7 @@ export function KoppelBevestig({
         </li>
         <li>Vul hieronder de code in die je code-app nu toont.</li>
       </ol>
-      <CodeVeld />
+      <CodeVeld fout={fout} />
       <div>
         <VerzendKnop>Koppelen bevestigen</VerzendKnop>
       </div>
@@ -139,7 +148,13 @@ export function KoppelBevestig({
   );
 }
 
-export function WachtwoordFormulier({ email }: { email?: string }) {
+export function WachtwoordFormulier({
+  email,
+  fouten = {},
+}: {
+  email?: string;
+  fouten?: { wachtwoord?: string; herhaling?: string };
+}) {
   return (
     <form action={stelWachtwoordIn} className={formulierKlassen}>
       {/* Voor wachtwoordbeheerders: bij welk account dit wachtwoord hoort. */}
@@ -159,6 +174,7 @@ export function WachtwoordFormulier({ email }: { email?: string }) {
         type="password"
         autoComplete="new-password"
         hint="Minstens 12 tekens, met letters en cijfers. Een zin van een paar woorden werkt goed."
+        fout={fouten.wachtwoord}
         verplicht
       />
       <Invoer
@@ -166,6 +182,7 @@ export function WachtwoordFormulier({ email }: { email?: string }) {
         naam="herhaling"
         type="password"
         autoComplete="new-password"
+        fout={fouten.herhaling}
         verplicht
       />
       <div>
@@ -175,7 +192,7 @@ export function WachtwoordFormulier({ email }: { email?: string }) {
   );
 }
 
-export function HerstelFormulier() {
+export function HerstelFormulier({ fout }: { fout?: string }) {
   return (
     <form action={vraagHerstelAan} className={formulierKlassen}>
       <Invoer
@@ -183,6 +200,7 @@ export function HerstelFormulier() {
         naam="email"
         type="email"
         autoComplete="username"
+        fout={fout}
         verplicht
       />
       <div>
@@ -203,7 +221,11 @@ const rolKorteOpties = [
   { waarde: "eigenaar", label: "Eigenaar" },
 ] as const;
 
-export function UitnodigFormulier() {
+export function UitnodigFormulier({
+  fouten = {},
+}: {
+  fouten?: { naam?: string; email?: string; rol?: string };
+}) {
   return (
     <form action={nodigUit} className={formulierKlassen}>
       <Invoer
@@ -211,6 +233,7 @@ export function UitnodigFormulier() {
         naam="naam"
         autoComplete="off"
         maxLength={200}
+        fout={fouten.naam}
         verplicht
       />
       <Invoer
@@ -218,6 +241,7 @@ export function UitnodigFormulier() {
         naam="email"
         type="email"
         autoComplete="off"
+        fout={fouten.email}
         verplicht
       />
       <Keuzelijst
@@ -225,6 +249,7 @@ export function UitnodigFormulier() {
         naam="rol"
         opties={rolOpties}
         defaultValue="medewerker"
+        fout={fouten.rol}
         verplicht
       />
       <div>
@@ -234,40 +259,76 @@ export function UitnodigFormulier() {
   );
 }
 
+/**
+ * Bij het eigen account: een vinkje dat de eigenaar eerst moet zetten (ook
+ * zonder JavaScript verplicht via `required`; de server controleert het ook).
+ */
+function EigenBevestiging({ id, tekst }: { id: string; tekst: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <input
+        type="checkbox"
+        id={id}
+        name="bevestig"
+        value="ja"
+        required
+        className="mt-1 size-5 shrink-0 accent-blauw"
+      />
+      <label htmlFor={id}>{tekst}</label>
+    </div>
+  );
+}
+
 /** Rol wijzigen en (de)activeren voor één beheerder in de lijst. */
 export function BeheerderActies({
   gebruiker,
   naam,
   rol,
   actief,
+  eigen,
 }: {
   gebruiker: string;
   naam: string;
   rol: Rol;
   actief: boolean;
+  /** Of dit het account van de ingelogde eigenaar zelf is. */
+  eigen: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <form
-        action={wijzigBeheerderRol}
-        className="flex flex-wrap items-end gap-3"
-      >
+    <div className="flex flex-col gap-4">
+      <form action={wijzigBeheerderRol} className="flex flex-col gap-3">
         <input type="hidden" name="gebruiker" value={gebruiker} />
-        <Keuzelijst
-          label={`Rol van ${naam}`}
-          id={`rol-${gebruiker}`}
-          naam="rol"
-          opties={rolKorteOpties}
-          defaultValue={rol}
-        />
-        <VerzendKnop variant="secundair">Rol opslaan</VerzendKnop>
+        <div className="flex flex-wrap items-end gap-3">
+          <Keuzelijst
+            label={`Rol van ${naam}`}
+            id={`rol-${gebruiker}`}
+            naam="rol"
+            opties={rolKorteOpties}
+            defaultValue={rol}
+          />
+          <VerzendKnop variant="secundair">Rol opslaan</VerzendKnop>
+        </div>
+        {eigen ? (
+          <EigenBevestiging
+            id={`rol-bevestig-${gebruiker}`}
+            tekst="Ik weet dat ik als medewerker geen beheerders meer kan beheren."
+          />
+        ) : null}
       </form>
-      <form action={wijzigBeheerderActief}>
+      <form action={wijzigBeheerderActief} className="flex flex-col gap-3">
         <input type="hidden" name="gebruiker" value={gebruiker} />
         <input type="hidden" name="actief" value={actief ? "nee" : "ja"} />
-        <VerzendKnop variant="secundair">
-          {actief ? `${naam} deactiveren` : `${naam} activeren`}
-        </VerzendKnop>
+        {eigen && actief ? (
+          <EigenBevestiging
+            id={`actief-bevestig-${gebruiker}`}
+            tekst="Ik weet dat ik na deactiveren zelf geen toegang meer heb."
+          />
+        ) : null}
+        <div>
+          <VerzendKnop variant="secundair">
+            {actief ? `${naam} deactiveren` : `${naam} activeren`}
+          </VerzendKnop>
+        </div>
       </form>
     </div>
   );

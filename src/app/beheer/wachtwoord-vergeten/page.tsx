@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+
+import { titelMetMelding, veldFout } from "@/lib/beheer/meldingen";
 import Link from "next/link";
 import { connection } from "next/server";
 
@@ -12,7 +14,13 @@ import {
 import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
 import { authInstellingen } from "@/lib/beheer/supabase";
 
-export const metadata: Metadata = { title: "Wachtwoord vergeten" };
+export async function generateMetadata({
+  searchParams,
+}: MetZoekParams): Promise<Metadata> {
+  return {
+    title: titelMetMelding("Wachtwoord vergeten", (await searchParams).melding),
+  };
+}
 
 export default async function WachtwoordVergetenPagina({
   searchParams,
@@ -27,7 +35,9 @@ export default async function WachtwoordVergetenPagina({
     >
       <BeheerVlak>
         <PaginaMelding code={melding} />
-        {melding === "herstel-verstuurd" ? null : <HerstelFormulier />}
+        {melding === "herstel-verstuurd" ? null : (
+          <HerstelFormulier fout={veldFout(melding, "email")} />
+        )}
         <p>
           <Link
             href={beheerPaden.inloggen}

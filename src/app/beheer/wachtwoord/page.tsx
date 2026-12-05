@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { titelMetMelding, veldFout } from "@/lib/beheer/meldingen";
+
 import { WachtwoordFormulier } from "@/components/beheer/formulieren";
 import { PaginaMelding } from "@/components/beheer/meldingen";
 import {
@@ -10,7 +12,11 @@ import {
 import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
 import { stapToegang } from "@/lib/beheer/sessie";
 
-export const metadata: Metadata = { title: "Wachtwoord" };
+export async function generateMetadata({
+  searchParams,
+}: MetZoekParams): Promise<Metadata> {
+  return { title: titelMetMelding("Wachtwoord", (await searchParams).melding) };
+}
 
 /**
  * Een wachtwoord instellen (na een uitnodiging, nog zonder code-app) of
@@ -40,7 +46,13 @@ export default async function WachtwoordPagina({
             Account: <strong>{sessie.email}</strong>
           </p>
         ) : null}
-        <WachtwoordFormulier email={sessie.email} />
+        <WachtwoordFormulier
+          email={sessie.email}
+          fouten={{
+            wachtwoord: veldFout(melding, "wachtwoord"),
+            herhaling: veldFout(melding, "herhaling"),
+          }}
+        />
       </BeheerVlak>
     </BeheerPagina>
   );

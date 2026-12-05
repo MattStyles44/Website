@@ -33,7 +33,7 @@ import {
   maakLosseAuthClient,
   maakSessieClient,
 } from "@/lib/beheer/supabase";
-import { besluitVoorPad } from "@/lib/beheer/toegang";
+import { besluitVoorPad, magCodeAppKoppelen } from "@/lib/beheer/toegang";
 import { bezoekerIp } from "@/lib/offerte/ip";
 
 const productie = env.NODE_ENV === "production";
@@ -64,22 +64,20 @@ export async function inloggen(formData: FormData): Promise<void> {
     leesVelden(formData, ["email", "wachtwoord"]),
   );
   if (!invoer.success) terug("inloggen-mislukt");
-  if (
-    !inlogLimiet.magDoor(
-      { ip: await ip(), sleutel: invoer.data.email },
-      Date.now(),
-    )
-  ) {
-    terug("te-vaak");
-  }
+  const limiet = { ip: await ip(), sleutel: invoer.data.email };
+  if (inlogLimiet.weiger(limiet, Date.now())) terug("te-vaak");
 
   const client = await maakSessieClient(instellingen);
+  inlogLimiet.poging(Date.now());
   const { error } = await client.auth.signInWithPassword({
     email: invoer.data.email,
     password: invoer.data.wachtwoord,
   });
-  // Ook bij een onbekend adres of een uitgeschakeld account: dezelfde melding.
-  if (error) terug(error.status === 429 ? "te-vaak" : "inloggen-mislukt");
+  if (error) {
+    inlogLimiet.mislukt(limiet, Date.now());
+    // Ook bij een onbekend adres of een uitgeschakeld account: dezelfde melding.
+    terug(error.status === 429 ? "te-vaak" : "inloggen-mislukt");
+  }
 
   // Bewust niet in `beheerders` kijken: met alleen een wachtwoord (aal1)
   // geeft de database daar niets prijs. Eerst de code-app.
@@ -97,25 +95,21 @@ export async function controleerCode(formData: FormData): Promise<void> {
 
   const code = codeSchema.safeParse(formData.get("code") ?? undefined);
   if (!code.success) terugNaarMfa("code-vorm", formData);
-  if (
-    !codeLimiet.magDoor(
-      { ip: await ip(), sleutel: sessie.gebruikerId },
-      Date.now(),
-    )
-  ) {
-    terugNaarMfa("te-vaak", formData);
-  }
+  const limiet = { ip: await ip(), sleutel: sessie.gebruikerId };
+  if (codeLimiet.weiger(limiet, Date.now())) terugNaarMfa("te-vaak", formData);
 
   // Nooit een factor-id uit het formulier: alleen de eigen, bevestigde code-app.
   const { data: factoren } = await client.auth.mfa.listFactors();
   const factor = factoren?.totp.find((f) => f.status === "verified");
   if (factor === undefined) redirect(beheerPaden.mfa);
 
+  codeLimiet.poging(Date.now());
   const { error } = await client.auth.mfa.challengeAndVerify({
     factorId: factor.id,
     code: code.data,
   });
   if (error) {
+    codeLimiet.mislukt(limiet, Date.now());
     terugNaarMfa(error.status === 429 ? "te-vaak" : "code-onjuist", formData);
   }
   redirect(volgendeUit(formData) ?? beheerPaden.start);
@@ -133,6 +127,8 @@ export async function startKoppeling(formData: FormData): Promise<void> {
   const { client, sessie } = toegang;
   if (sessie === null) redirect(beheerPaden.inloggen);
   if (sessie.aal === "aal2" || sessie.heeftCodeApp) redirect(beheerPaden.mfa);
+  // Een eerste code-app alleen na een mail-link (zie magCodeAppKoppelen).
+  if (!magCodeAppKoppelen(sessie)) redirect(beheerPaden.mfa);
 
   // Halve koppelingen van eerder (QR-code getoond, nooit bevestigd) opruimen.
   const { data: factoren } = await client.auth.mfa.listFactors();
@@ -166,6 +162,7 @@ export async function bevestigKoppeling(formData: FormData): Promise<void> {
   const { client, sessie } = toegang;
   if (sessie === null) redirect(beheerPaden.inloggen);
   if (sessie.aal === "aal2" || sessie.heeftCodeApp) redirect(beheerPaden.mfa);
+  if (!magCodeAppKoppelen(sessie)) redirect(beheerPaden.mfa);
 
   const opslag = await cookies();
   const { name, path } = koppelCookie(productie);
@@ -174,14 +171,8 @@ export async function bevestigKoppeling(formData: FormData): Promise<void> {
 
   const code = codeSchema.safeParse(formData.get("code") ?? undefined);
   if (!code.success) terugNaarMfa("code-vorm", formData);
-  if (
-    !codeLimiet.magDoor(
-      { ip: await ip(), sleutel: sessie.gebruikerId },
-      Date.now(),
-    )
-  ) {
-    terugNaarMfa("te-vaak", formData);
-  }
+  const limiet = { ip: await ip(), sleutel: sessie.gebruikerId };
+  if (codeLimiet.weiger(limiet, Date.now())) terugNaarMfa("te-vaak", formData);
 
   // Alleen een eigen, nog niet bevestigde code-app.
   const { data: factoren } = await client.auth.mfa.listFactors();
@@ -193,11 +184,13 @@ export async function bevestigKoppeling(formData: FormData): Promise<void> {
   );
   if (eigen === undefined) terugNaarMfa("koppelen-mislukt", formData);
 
+  codeLimiet.poging(Date.now());
   const { error } = await client.auth.mfa.challengeAndVerify({
     factorId: koppeling.factor,
     code: code.data,
   });
   if (error) {
+    codeLimiet.mislukt(limiet, Date.now());
     terugNaarMfa(error.status === 429 ? "te-vaak" : "code-onjuist", formData);
   }
 
@@ -256,14 +249,11 @@ export async function vraagHerstelAan(formData: FormData): Promise<void> {
 
   const invoer = herstelSchema.safeParse(leesVelden(formData, ["email"]));
   if (!invoer.success) terug("email-ongeldig");
-  if (
-    !herstelLimiet.magDoor(
-      { ip: await ip(), sleutel: invoer.data.email },
-      Date.now(),
-    )
-  ) {
-    terug("herstel-te-vaak");
-  }
+  const limiet = { ip: await ip(), sleutel: invoer.data.email };
+  if (herstelLimiet.weiger(limiet, Date.now())) terug("herstel-te-vaak");
+  // Elke aanvraag kost een mail: altijd tellen.
+  herstelLimiet.poging(Date.now());
+  herstelLimiet.mislukt(limiet, Date.now());
   const { email } = invoer.data;
   after(async () => {
     const { error } =

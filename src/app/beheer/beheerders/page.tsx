@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { titelMetMelding, veldFout } from "@/lib/beheer/meldingen";
+
 import {
   BeheerderActies,
   UitnodigFormulier,
@@ -17,7 +19,11 @@ import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
 import { paginaToegang } from "@/lib/beheer/sessie";
 import { rolNamen } from "@/lib/beheer/toegang";
 
-export const metadata: Metadata = { title: "Beheerders" };
+export async function generateMetadata({
+  searchParams,
+}: MetZoekParams): Promise<Metadata> {
+  return { title: titelMetMelding("Beheerders", (await searchParams).melding) };
+}
 
 /** Alleen voor een eigenaar: wie het beheer mag gebruiken. */
 export default async function BeheerdersPagina({
@@ -74,6 +80,7 @@ export default async function BeheerdersPagina({
                   naam={regel.naam}
                   rol={regel.rol}
                   actief={regel.actief}
+                  eigen={regel.user_id === toegang.beheerder.gebruikerId}
                 />
               </li>
             ))}
@@ -86,7 +93,13 @@ export default async function BeheerdersPagina({
           De persoon krijgt een mail met een link. Daarmee kiest die een
           wachtwoord en koppelt een code-app.
         </p>
-        <UitnodigFormulier />
+        <UitnodigFormulier
+          fouten={{
+            naam: veldFout(melding, "naam"),
+            email: veldFout(melding, "email"),
+            rol: veldFout(melding, "rol"),
+          }}
+        />
       </BeheerVlak>
       <div>
         <Knop href={beheerPaden.start} variant="secundair">

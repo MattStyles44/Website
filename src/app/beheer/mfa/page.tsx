@@ -22,8 +22,15 @@ import { koppelCookie } from "@/lib/beheer/beveiliging";
 import { otpauthUri, qrDataUrl } from "@/lib/beheer/qr";
 import { leesKoppeling } from "@/lib/beheer/schemas";
 import { stapToegang } from "@/lib/beheer/sessie";
+import { magCodeAppKoppelen } from "@/lib/beheer/toegang";
+import { titelMetMelding, veldFout } from "@/lib/beheer/meldingen";
+import { Knop } from "@/components/ui";
 
-export const metadata: Metadata = { title: "Code-app" };
+export async function generateMetadata({
+  searchParams,
+}: MetZoekParams): Promise<Metadata> {
+  return { title: titelMetMelding("Code-app", (await searchParams).melding) };
+}
 
 /**
  * De tweede stap. Zonder gekoppelde code-app: koppelen (eerste keer). Met:
@@ -35,6 +42,28 @@ export default async function MfaPagina({ searchParams }: MetZoekParams) {
   const params = await searchParams;
   const volgende = veiligVolgende(params.volgende);
   const { client, sessie } = toegang;
+
+  if (!sessie.heeftCodeApp && !magCodeAppKoppelen(sessie)) {
+    // Alleen een wachtwoord en nog geen code-app: eerst een mail-link, zodat
+    // een uitgelekt wachtwoord niet genoeg is om een code-app te koppelen.
+    return (
+      <BeheerPagina
+        titel="Eerst een link uit je mail"
+        intro="Je account heeft nog geen code-app. Om die veilig te koppelen, heb je een link uit je mail nodig."
+      >
+        <BeheerVlak>
+          <p>
+            Vraag via &lsquo;Wachtwoord vergeten&rsquo; een link aan. Met die
+            link kies je een wachtwoord en koppel je daarna je code-app.
+          </p>
+          <div>
+            <Knop href={beheerPaden.wachtwoordVergeten}>Link aanvragen</Knop>
+          </div>
+        </BeheerVlak>
+        <UitlogKnoppen />
+      </BeheerPagina>
+    );
+  }
 
   if (!sessie.heeftCodeApp) {
     // Een koppeling die net is gestart (cookie), als de factor nog van deze
@@ -61,6 +90,7 @@ export default async function MfaPagina({ searchParams }: MetZoekParams) {
           {geldig ? (
             <KoppelBevestig
               volgende={volgende}
+              fout={veldFout(params.melding, "code")}
               geheim={koppeling.geheim}
               qr={await qrDataUrl(
                 otpauthUri(sessie.email ?? "beheer", koppeling.geheim),
@@ -82,7 +112,10 @@ export default async function MfaPagina({ searchParams }: MetZoekParams) {
     >
       <BeheerVlak>
         <PaginaMelding code={params.melding} />
-        <CodeFormulier volgende={volgende} />
+        <CodeFormulier
+          volgende={volgende}
+          fout={veldFout(params.melding, "code")}
+        />
       </BeheerVlak>
       <p>Telefoon kwijt of nieuw? Neem dan contact op met een eigenaar.</p>
       <UitlogKnoppen />

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { titelMetMelding } from "@/lib/beheer/meldingen";
+
 import { PaginaMelding } from "@/components/beheer/meldingen";
 import {
   BeheerPagina,
@@ -13,7 +15,11 @@ import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
 import { paginaToegang } from "@/lib/beheer/sessie";
 import { magBeheerdersBeheren, rolNamen } from "@/lib/beheer/toegang";
 
-export const metadata: Metadata = { title: "Start" };
+export async function generateMetadata({
+  searchParams,
+}: MetZoekParams): Promise<Metadata> {
+  return { title: titelMetMelding("Start", (await searchParams).melding) };
+}
 
 export default async function BeheerStart({ searchParams }: MetZoekParams) {
   const toegang = await paginaToegang(beheerPaden.start);

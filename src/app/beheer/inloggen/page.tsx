@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+
+import { titelMetMelding } from "@/lib/beheer/meldingen";
 import Link from "next/link";
 import { connection } from "next/server";
 
@@ -16,7 +18,11 @@ import {
 } from "@/lib/beheer/paden";
 import { authInstellingen } from "@/lib/beheer/supabase";
 
-export const metadata: Metadata = { title: "Inloggen" };
+export async function generateMetadata({
+  searchParams,
+}: MetZoekParams): Promise<Metadata> {
+  return { title: titelMetMelding("Inloggen", (await searchParams).melding) };
+}
 
 export default async function InloggenPagina({ searchParams }: MetZoekParams) {
   await connection();
