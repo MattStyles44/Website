@@ -111,3 +111,49 @@ export function kiesModus(invoer: {
   }
   return { modus: "supabase" };
 }
+
+/**
+ * Voor `npm run test:supabase` (tests/supabase/): de API van een lokale
+ * Supabase (`supabase start`, http://127.0.0.1:54321). Die tests zetten
+ * aanvragen en bestanden neer en laten logregels achter die niet meer weg
+ * kunnen. Daarom dezelfde regels: nooit gehost Supabase, alleen met
+ * TEST_SUPABASE_LOKAAL=1 en alleen op deze machine (geen unix-socket: dit is
+ * een http-adres). `undefined` betekent: gebruiken mag.
+ */
+export function weigerSupabaseApi(invoer: {
+  url: string | undefined;
+  sleutel: string | undefined;
+  lokaalSupabaseGekozen: boolean;
+}): string | undefined {
+  if (invoer.url === undefined || invoer.sleutel === undefined) {
+    return (
+      "Zet TEST_SUPABASE_URL en TEST_SUPABASE_SECRET_KEY (van supabase start; " +
+      "zie supabase status)."
+    );
+  }
+  let adres: URL;
+  try {
+    adres = new URL(invoer.url);
+  } catch {
+    return "TEST_SUPABASE_URL is geen geldige URL.";
+  }
+  if (isGehosteSupabase(invoer.url)) {
+    return (
+      "TEST_SUPABASE_URL wijst naar een gehost Supabase-project. Deze tests " +
+      "laten gegevens achter; draai ze alleen tegen supabase start."
+    );
+  }
+  if (!invoer.lokaalSupabaseGekozen) {
+    return "Kies expliciet voor een lokale Supabase met TEST_SUPABASE_LOKAAL=1.";
+  }
+  if (
+    !["http:", "https:"].includes(adres.protocol) ||
+    !loopback.has(adres.hostname.toLowerCase())
+  ) {
+    return (
+      "Supabase wordt alleen getest op deze machine (127.0.0.1, localhost " +
+      "of ::1), niet op een ander adres."
+    );
+  }
+  return undefined;
+}

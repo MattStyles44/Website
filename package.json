@@ -16,7 +16,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:db": "vitest run --config vitest.db.config.mts",
-    "supabase:sync": "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/supabase-sync.mts"
+    "supabase:sync": "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/supabase-sync.mts",
+    "test:supabase": "vitest run --config vitest.supabase.config.mts"
   },
   "dependencies": {
     "@portabletext/react": "8.0.1",

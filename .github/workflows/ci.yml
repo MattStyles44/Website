@@ -78,14 +78,16 @@ jobs:
         run: npm run test:db
 
   supabase:
-    name: Database (toegangsregels, echte Supabase via de CLI)
+    name: Supabase (toegangsregels en formulier, echte Supabase via de CLI)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
-      # De lokale database van `supabase db start` (vaste standaardwaarden).
+      # De lokale Supabase van `supabase start` (vaste standaardwaarden).
       # TEST_SUPABASE_LOKAAL=1: expliciete keuze voor een lokale Supabase;
-      # een ander adres of een echt project weigert test:db altijd.
+      # een ander adres of een echt project weigeren test:db en
+      # test:supabase altijd (tests/db/doel.ts).
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      TEST_SUPABASE_URL: http://127.0.0.1:54321
       TEST_SUPABASE_LOKAAL: 1
     steps:
       - uses: actions/checkout@v5
@@ -102,13 +104,27 @@ jobs:
         with:
           version: 3.2.0
 
-      # Start de Supabase-database (Postgres 17, zie supabase/config.toml)
-      # en past de migraties uit supabase/migrations toe.
-      - name: Supabase-database starten
-        run: supabase db start
+      # Start database, API (Kong, PostgREST), Auth en Storage (Postgres 17,
+      # zie supabase/config.toml) en past de migraties uit
+      # supabase/migrations toe. Wat de tests niet nodig hebben, blijft uit.
+      - name: Supabase starten
+        run: >-
+          supabase start -x
+          realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      # De geheime sleutel van deze lokale Supabase (vaste testwaarde van de
+      # CLI, geen echt geheim), voor test:supabase.
+      - name: Sleutel van de lokale Supabase
+        run: |
+          sleutel="$(supabase status -o env | sed -n 's/^SECRET_KEY="\(.*\)"$/\1/p')"
+          test -n "$sleutel"
+          echo "TEST_SUPABASE_SECRET_KEY=$sleutel" >> "$GITHUB_ENV"
 
       - name: Toegangsregels
         run: npm run test:db
+
+      - name: Formulier en synchronisatie
+        run: npm run test:supabase
 
       - name: Supabase stoppen
         if: always()

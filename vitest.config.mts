@@ -16,8 +16,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
-    // De databasetests draaien apart, met een echte Postgres: npm run test:db.
-    exclude: ["tests/db/**", "node_modules/**"],
+    // Apart, met een echte database: npm run test:db (Postgres) en
+    // npm run test:supabase (lokale Supabase).
+    exclude: ["tests/db/**", "tests/supabase/**", "node_modules/**"],
     // `npm run test:coverage`: welke code de tests raken (rapport in coverage/).
     coverage: {
       provider: "v8",

@@ -5,6 +5,7 @@ import {
   isGehosteSupabase,
   isLokaal,
   kiesModus,
+  weigerSupabaseApi,
   weigerVooraf,
 } from "./db/doel";
 
@@ -107,5 +108,69 @@ describe("welke database test:db gebruikt", () => {
         lokaalSupabaseGekozen: true,
       }),
     ).toMatchObject({ modus: "geweigerd" });
+  });
+});
+
+describe("welke Supabase test:supabase gebruikt", () => {
+  const sleutel = "nep-geheime-sleutel";
+
+  it("gebruikt alleen een lokale Supabase, met expliciete keuze", () => {
+    for (const url of [
+      "http://127.0.0.1:54321",
+      "http://localhost:54321",
+      "http://[::1]:54321",
+    ]) {
+      expect(
+        weigerSupabaseApi({ url, sleutel, lokaalSupabaseGekozen: true }),
+      ).toBeUndefined();
+    }
+  });
+
+  it("weigert zonder keuze, zonder adres of sleutel, of op een ander adres", () => {
+    expect(
+      weigerSupabaseApi({
+        url: "http://127.0.0.1:54321",
+        sleutel,
+        lokaalSupabaseGekozen: false,
+      }),
+    ).toMatch(/TEST_SUPABASE_LOKAAL=1/);
+    expect(
+      weigerSupabaseApi({
+        url: undefined,
+        sleutel,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toMatch(/TEST_SUPABASE_URL/);
+    expect(
+      weigerSupabaseApi({
+        url: "http://127.0.0.1:54321",
+        sleutel: undefined,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toMatch(/TEST_SUPABASE_SECRET_KEY/);
+    expect(
+      weigerSupabaseApi({
+        url: "http://10.0.0.5:54321",
+        sleutel,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toMatch(/deze machine/);
+    expect(
+      weigerSupabaseApi({
+        url: "geen url",
+        sleutel,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toMatch(/geen geldige URL/);
+  });
+
+  it("weigert gehost Supabase altijd, ook met de keuze", () => {
+    expect(
+      weigerSupabaseApi({
+        url: "https://abcdefgh.supabase.co",
+        sleutel,
+        lokaalSupabaseGekozen: true,
+      }),
+    ).toMatch(/gehost Supabase/);
   });
 });
