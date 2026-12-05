@@ -12,9 +12,14 @@
 export interface Melding {
   soort: "gelukt" | "fout";
   tekst: string;
+  /** Het formulierveld waar de fout bij hoort (aria-invalid en -describedby). */
+  veld?: string;
 }
 
-const fout = (tekst: string): Melding => ({ soort: "fout", tekst });
+const fout = (tekst: string, veld?: string): Melding =>
+  veld === undefined
+    ? { soort: "fout", tekst }
+    : { soort: "fout", tekst, veld };
 const gelukt = (tekst: string): Melding => ({ soort: "gelukt", tekst });
 
 export const meldingen = {
@@ -27,8 +32,12 @@ export const meldingen = {
   ),
   "code-onjuist": fout(
     "Deze code klopt niet of is verlopen. Vul de code in die nu in je code-app staat.",
+    "code",
   ),
-  "code-vorm": fout("De code bestaat uit zes cijfers. Kijk in je code-app."),
+  "code-vorm": fout(
+    "De code bestaat uit zes cijfers. Kijk in je code-app.",
+    "code",
+  ),
   "koppelen-mislukt": fout(
     "Het koppelen lukte niet of duurde te lang. Begin opnieuw.",
   ),
@@ -41,15 +50,22 @@ export const meldingen = {
   // Wachtwoord
   "wachtwoord-eisen": fout(
     "Dit wachtwoord voldoet niet aan de eisen. Gebruik minstens 12 tekens met letters en cijfers, niet steeds hetzelfde teken, zonder je e-mailadres en zonder spatie aan begin of eind.",
+    "wachtwoord",
   ),
-  "wachtwoord-ongelijk": fout("De twee wachtwoorden zijn niet gelijk."),
-  "wachtwoord-zelfde": fout("Kies een ander wachtwoord dan je huidige."),
+  "wachtwoord-ongelijk": fout(
+    "De twee wachtwoorden zijn niet gelijk.",
+    "herhaling",
+  ),
+  "wachtwoord-zelfde": fout(
+    "Kies een ander wachtwoord dan je huidige.",
+    "wachtwoord",
+  ),
   "wachtwoord-mislukt": fout(
     "Het wachtwoord kon niet worden opgeslagen. Probeer het opnieuw.",
   ),
   "wachtwoord-gewijzigd": gelukt("Je nieuwe wachtwoord is opgeslagen."),
   // Wachtwoord vergeten
-  "email-ongeldig": fout("Vul een geldig e-mailadres in."),
+  "email-ongeldig": fout("Vul een geldig e-mailadres in.", "email"),
   "herstel-verstuurd": gelukt(
     "Hoort dit e-mailadres bij een beheerder? Dan krijg je binnen een paar minuten een mail met een link. Kijk ook in je map met ongewenste mail.",
   ),
@@ -58,15 +74,18 @@ export const meldingen = {
   ),
   // Beheerders
   "geen-eigenaar": fout("Alleen een eigenaar kan beheerders beheren."),
-  "uitnodigen-gegevens": fout(
-    "Vul een naam (hooguit 200 tekens), een geldig e-mailadres en een rol in.",
-  ),
+  "uitnodigen-naam": fout("Vul een naam in van hooguit 200 tekens.", "naam"),
+  "uitnodigen-email": fout("Vul een geldig e-mailadres in.", "email"),
+  "uitnodigen-rol": fout("Kies een rol.", "rol"),
   "uitnodigen-bestaat": fout(
     "Er is al een account met dit e-mailadres. Staat de persoon niet in de lijst? Neem dan contact op met de ontwikkelaar.",
   ),
   "uitnodigen-mislukt": fout("De uitnodiging kon niet worden verstuurd."),
   "uitnodigen-geen-sleutel": fout(
     "Uitnodigen kan pas als SUPABASE_SECRET_KEY op de server is ingesteld.",
+  ),
+  "uitnodigen-mail-mislukt": fout(
+    "De beheerder is toegevoegd, maar de uitnodigingsmail kon niet worden verstuurd. Nodig dezelfde persoon opnieuw uit om de mail nog eens te sturen.",
   ),
   uitgenodigd: gelukt(
     "De uitnodiging is verstuurd. De link in de mail is een uur geldig.",
@@ -78,6 +97,9 @@ export const meldingen = {
     "De beheerder is gedeactiveerd en heeft geen toegang meer.",
   ),
   "laatste-eigenaar": fout("Er moet minstens één actieve eigenaar blijven."),
+  "bevestig-eigen-wijziging": fout(
+    "Je wijzigt je eigen account. Vink aan dat je weet dat je dan geen eigenaar meer bent of geen toegang meer hebt, en probeer het opnieuw.",
+  ),
   "wijzigen-mislukt": fout("Dat lukte niet. Probeer het opnieuw."),
 } as const satisfies Record<string, Melding>;
 
@@ -99,4 +121,20 @@ export function metMelding(
   const query = new URLSearchParams({ melding: code });
   if (volgende !== undefined) query.set("volgende", volgende);
   return `${pad}?${query.toString()}`;
+}
+
+/** De fouttekst voor een veld, als de melding bij dat veld hoort. */
+export function veldFout(code: unknown, veld: string): string | undefined {
+  const melding = leesMelding(code);
+  return melding?.soort === "fout" && melding.veld === veld
+    ? melding.tekst
+    : undefined;
+}
+
+/**
+ * De paginatitel, met "Fout: " ervoor als er een foutmelding is: na het
+ * versturen leest een schermlezer eerst de titel van de nieuwe pagina.
+ */
+export function titelMetMelding(titel: string, code: unknown): string {
+  return leesMelding(code)?.soort === "fout" ? `Fout: ${titel}` : titel;
 }

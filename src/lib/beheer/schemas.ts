@@ -134,6 +134,9 @@ export const actiefWijzigSchema = z.object({
 export const bevestigSchema = z.object({
   token_hash: z.string().regex(/^[A-Za-z0-9_-]{16,200}$/),
   type: z.enum(["invite", "recovery"]),
+  // Het adres waarvoor de link is (uit de mail). De pagina toont het, en de
+  // route handler controleert na verifyOtp dat de sessie bij dit adres hoort.
+  email: emailSchema,
 });
 
 /**

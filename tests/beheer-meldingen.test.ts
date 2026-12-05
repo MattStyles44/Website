@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { leesMelding, meldingen, metMelding } from "@/lib/beheer/meldingen";
+import {
+  leesMelding,
+  meldingen,
+  metMelding,
+  titelMetMelding,
+  veldFout,
+} from "@/lib/beheer/meldingen";
 
 describe("meldingen na een formulier", () => {
   it("toont alleen bekende codes", () => {
@@ -30,5 +36,29 @@ describe("meldingen na een formulier", () => {
       code.startsWith("inloggen"),
     );
     expect(inlog).toEqual(["inloggen-mislukt"]);
+  });
+});
+
+describe("toegankelijkheid van meldingen", () => {
+  it("zet Fout: vooraan in de titel bij een foutmelding", () => {
+    expect(titelMetMelding("Inloggen", "inloggen-mislukt")).toBe(
+      "Fout: Inloggen",
+    );
+    expect(titelMetMelding("Inloggen", "uitgelogd")).toBe("Inloggen");
+    expect(titelMetMelding("Inloggen", undefined)).toBe("Inloggen");
+    expect(titelMetMelding("Inloggen", "onzin")).toBe("Inloggen");
+  });
+
+  it("koppelt een fout aan het juiste veld", () => {
+    expect(veldFout("code-onjuist", "code")).toContain("klopt niet");
+    expect(veldFout("code-onjuist", "email")).toBeUndefined();
+    expect(veldFout("wachtwoord-ongelijk", "herhaling")).toContain(
+      "niet gelijk",
+    );
+    expect(veldFout("wachtwoord-ongelijk", "wachtwoord")).toBeUndefined();
+    expect(veldFout("uitnodigen-email", "email")).toBeDefined();
+    expect(veldFout("uitnodigen-naam", "naam")).toBeDefined();
+    // Een algemene fout hoort bij geen enkel veld.
+    expect(veldFout("inloggen-mislukt", "email")).toBeUndefined();
   });
 });

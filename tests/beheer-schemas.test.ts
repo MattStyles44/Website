@@ -183,23 +183,28 @@ describe("beheerders", () => {
 });
 
 describe("link uit de mail", () => {
-  it("neemt alleen invite en recovery, met een token_hash", () => {
+  it("neemt alleen invite en recovery, met een token_hash en het adres", () => {
     const token = "d3d3c282a20364d6b4d1d09335f6a40f694b607a3c6a26778f548332";
-    expect(bevestigSchema.parse({ token_hash: token, type: "invite" })).toEqual(
-      { token_hash: token, type: "invite" },
-    );
+    const email = "jan@voorbeeld.nl";
+    expect(
+      bevestigSchema.parse({ token_hash: token, type: "invite", email }),
+    ).toEqual({ token_hash: token, type: "invite", email });
     expect(
       bevestigSchema.safeParse({
         token_hash: `pkce_${token}`,
         type: "recovery",
+        email,
       }).success,
     ).toBe(true);
     for (const fout of [
-      { token_hash: token, type: "magiclink" },
-      { token_hash: token, type: "signup" },
-      { token_hash: "kort", type: "invite" },
-      { token_hash: `${token}<script>`, type: "invite" },
-      { type: "invite" },
+      { token_hash: token, type: "magiclink", email },
+      { token_hash: token, type: "signup", email },
+      { token_hash: "kort", type: "invite", email },
+      { token_hash: `${token}<script>`, type: "invite", email },
+      { type: "invite", email },
+      // Zonder (geldig) adres: geen link uit onze mails.
+      { token_hash: token, type: "invite" },
+      { token_hash: token, type: "invite", email: "geen-adres" },
     ]) {
       expect(bevestigSchema.safeParse(fout).success).toBe(false);
     }
