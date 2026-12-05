@@ -41,14 +41,14 @@ import {
 /** De kopie van een aanvraag in Supabase. */
 export interface AanvraagKopie {
   /**
-   * Zet de aanvraag in Supabase. Gooit nooit: een fout komt in het log, en
-   * staat de aanvraag op schijf (`opSchijf`), dan plant hij een
-   * synchronisatie die hem later alsnog neerzet.
+   * Zet de aanvraag in Supabase; true als hij er (nu) in staat. Gooit nooit:
+   * een fout komt in het log, en staat de aanvraag op schijf (`opSchijf`),
+   * dan plant hij een synchronisatie die hem later alsnog neerzet.
    */
   zet(
     aanvraag: TeBewarenAanvraag,
     stand: { mailMislukt: boolean; opSchijf: boolean },
-  ): Promise<void>;
+  ): Promise<boolean>;
 }
 
 export function supabaseKopie(
@@ -58,12 +58,13 @@ export function supabaseKopie(
   return {
     async zet(aanvraag, { mailMislukt, opSchijf }) {
       try {
-        await supabase.zet({
+        const uitkomst = await supabase.zet({
           record: maakRecord(aanvraag),
           verdacht: aanvraag.verdacht === true,
           mailMislukt,
           inhoud: aanvraag.bijlagen.map((bijlage) => bijlage.inhoud),
         });
+        return uitkomst === "nieuw" || uitkomst === "bestond";
       } catch (fout) {
         if (opSchijf) {
           console.error(
@@ -77,6 +78,7 @@ export function supabaseKopie(
             fout,
           );
         }
+        return false;
       }
     },
   };

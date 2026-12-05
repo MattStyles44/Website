@@ -161,10 +161,12 @@ async function verwerk({
   opslag = schijfOpslag(map),
   kopie,
   mailFaalt = false,
+  kopieWachttijdMs,
 }: {
   opslag?: ReturnType<typeof schijfOpslag>;
   kopie: AanvraagKopie;
   mailFaalt?: boolean;
+  kopieWachttijdMs?: number;
 }) {
   const transport = geheugenTransport();
   if (mailFaalt) {
@@ -182,6 +184,7 @@ async function verwerk({
       nu: NU,
       maakId: () => ID,
       wacht: async () => {},
+      kopieWachttijdMs,
       kopie,
       naAntwoord: (werk) => {
         naAntwoord.push(werk);
@@ -262,24 +265,66 @@ describe("het formulier en de kopie in Supabase", () => {
     expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(false);
   });
 
-  it("probeert Supabase ook als schijf en mail allebei falen; het antwoord blijft de foutmelding", async () => {
-    stil();
-    const nep = nepSupabase();
-    const naFout = vi.fn();
-    const kapot = schijfOpslag(map);
-    kapot.bewaar = async () => {
-      throw new Error("schijf vol");
-    };
-    const { resultaat, naAntwoord } = await verwerk({
-      opslag: kapot,
-      kopie: supabaseKopie(nep.opslag, naFout),
-      mailFaalt: true,
+  describe("noodgeval: schijf én mail mislukt", () => {
+    function kapotteSchijf() {
+      const kapot = schijfOpslag(map);
+      kapot.bewaar = async () => {
+        throw new Error("schijf vol");
+      };
+      return kapot;
+    }
+
+    it("wacht op de kopie; gelukt telt als bewaard, zodat niemand opnieuw verstuurt", async () => {
+      const fout = vi.spyOn(console, "error").mockImplementation(() => {});
+      const nep = nepSupabase();
+      const naFout = vi.fn();
+      const { resultaat, naAntwoord } = await verwerk({
+        opslag: kapotteSchijf(),
+        kopie: supabaseKopie(nep.opslag, naFout),
+        mailFaalt: true,
+      });
+      // Al vóór het antwoord in Supabase, niet pas erna.
+      expect(naAntwoord).toEqual([]);
+      expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(true);
+      expect(resultaat.status).toBe("ok-zonder-bevestiging");
+      expect(resultaat.bericht).toContain("niet opnieuw te versturen");
+      expect(
+        fout.mock.calls.some(([bericht]) =>
+          String(bericht).includes("staat alleen in Supabase"),
+        ),
+      ).toBe(true);
+      // Niet op schijf: een synchronisatie kan niets inhalen.
+      expect(naFout).not.toHaveBeenCalled();
     });
-    expect(resultaat.status).toBe("fout");
-    await Promise.all(naAntwoord.map((werk) => werk()));
-    expect(nep.aanvragen.get(ID)?.mailMislukt).toBe(true);
-    // Niet op schijf: een synchronisatie kan niets inhalen.
-    expect(naFout).not.toHaveBeenCalled();
+
+    it("geeft de foutmelding als ook Supabase faalt", async () => {
+      stil();
+      const { resultaat } = await verwerk({
+        opslag: kapotteSchijf(),
+        kopie: supabaseKopie(
+          nepSupabase({
+            zet: async () => {
+              throw new Error("weg");
+            },
+          }).opslag,
+        ),
+        mailFaalt: true,
+      });
+      expect(resultaat.status).toBe("fout");
+    });
+
+    it("geeft de foutmelding als Supabase te lang duurt", async () => {
+      stil();
+      const { resultaat } = await verwerk({
+        opslag: kapotteSchijf(),
+        kopie: supabaseKopie(
+          nepSupabase({ zet: () => new Promise(() => {}) }).opslag,
+        ),
+        mailFaalt: true,
+        kopieWachttijdMs: 20,
+      });
+      expect(resultaat.status).toBe("fout");
+    });
   });
 
   it("zet een verdachte aanvraag na het antwoord als verdacht in Supabase", async () => {
