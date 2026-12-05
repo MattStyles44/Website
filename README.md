@@ -166,12 +166,21 @@ once logged in with MFA.
 
 - **Login (phase 3) must make MFA mandatory** (TOTP enrolment and a step-up
   to `aal2`). The database already refuses everything to a session without
-  `aal2`, so without MFA in the login flow an admin sees nothing.
+  `aal2`, so without MFA in the login flow an admin sees nothing. An `aal1`
+  session cannot even read its own `beheerders` row: send every `aal1`
+  session straight to setting up or confirming MFA, without querying
+  `beheerders` first.
+- **Act as the admin, not as the server.** Changes made by an admin (the
+  `beheerders` rows, status, `verdacht`, notes, clearing a failed mail) must
+  go through Supabase with that user's own JWT, so RLS applies and `wie` in
+  `logboek` is filled. Only the invitation itself in Supabase Auth uses the
+  secret key.
 - **Clean-up (phase 6):** an attachment's file lives in the bucket under
   `<aanvraag_id>/`. Deleting a request (and its `bijlagen` rows, by cascade)
   does not delete those files. First delete the files under `<aanvraag_id>/`
   through the Storage API, then delete the request. Call
-  `ruim_logboek_op()` from the same scheduled job.
+  `ruim_logboek_op()` from the same scheduled job. The retention period of
+  the log (24 months, `logboek_bewaartermijn()`) still has to be confirmed.
 - The bucket `bijlagen` accepts at most 20 MiB per file and only the types in
   `opslagTypen` (`src/lib/offerte/uploads.ts`); the server sets the content
   type from the checked extension. A test keeps the migration and
@@ -180,24 +189,33 @@ once logged in with MFA.
 ### Test the access rules
 
 `npm run test:db` tests every role against a real Postgres (`tests/db/`).
-It is separate from `npm test`, which needs no database. Each test file runs
-in a transaction that is rolled back.
+It is separate from `npm test`, which needs no database.
 
-- With `TEST_DATABASE_URL` pointing to a **Supabase database** (recognised
-  by its `auth` and `storage` schemas): uses it as it is, after checking that
-  all migrations are applied. Locally (needs Docker):
+> **Never run `test:db` against a real Supabase project.** Most test files
+> run in a transaction that is rolled back, but `gelijktijdig.test.ts` needs
+> two connections and therefore commits: it creates owners, briefly disables
+> the trigger `beheerders_laatste_eigenaar`, and leaves log entries that
+> cannot be removed. Other tests take table locks. `test:db` therefore always
+> refuses hosted Supabase addresses (`*.supabase.co`, `*.supabase.com`), and
+> any other database with the `auth` and `storage` schemas unless you opt in
+> and it runs on this machine (rules in `tests/db/doel.ts`, tested by
+> `npm test`).
+
+- **Local Supabase** (needs Docker): only with `TEST_SUPABASE_LOKAAL=1` and
+  a loopback address (`127.0.0.1`, `localhost`, `::1` or a unix socket).
+  Uses the database as it is, after checking that all migrations are
+  applied:
 
   ```bash
   supabase db start   # Postgres 17 with the migrations
-  TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres npm run test:db
+  TEST_SUPABASE_LOKAAL=1 \
+  TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+    npm run test:db
   supabase stop --no-backup
   ```
 
-  Use a throwaway local database: the concurrency test commits a few log
-  entries.
-
-- With `TEST_DATABASE_URL` pointing to a **plain Postgres** (a superuser):
-  creates a temporary database, applies a small imitation of Supabase
+- With `TEST_DATABASE_URL` pointing to a **plain Postgres** (a superuser,
+  without Supabase schemas): creates a temporary database, applies a small imitation of Supabase
   (`supabase/tests/supabase-stub.sql`: roles, `auth.uid()`, `auth.jwt()`,
   storage tables) plus all migrations, and drops it afterwards.
 - Without it: starts a temporary Postgres from `initdb`/`pg_ctl` (found via
