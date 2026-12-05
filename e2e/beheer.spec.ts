@@ -2,9 +2,10 @@
  * End-to-end: inloggen op /beheer met wachtwoord en code-app, de rollen, en
  * een uitnodiging van mail tot eerste keer inloggen. Zie playwright.config.ts.
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import {
+  bekendeMails,
   linkUitMail,
   logVolledigIn,
   maakAccount,
@@ -15,6 +16,15 @@ import {
   vulInlog,
   type Account,
 } from "./hulp";
+
+/**
+ * De foutmelding boven het formulier. Alleen in <main>: de route-melder van
+ * Next.js (ook role="alert") leest de nieuwe titel voor, die na een fout met
+ * "Fout:" begint.
+ */
+function fout(page: Page) {
+  return page.locator("main").getByRole("alert");
+}
 
 let eigenaar: Account;
 let medewerker: Account;
@@ -157,7 +167,7 @@ test("dezelfde melding bij een onbekend adres en een fout wachtwoord", async ({
 }) => {
   await page.goto("/beheer/inloggen");
   await vulInlog(page, "bestaat-niet@voorbeeld.test");
-  const melding = page.getByRole("alert").filter({ hasText: "Fout:" });
+  const melding = fout(page);
   await expect(melding).toContainText("Inloggen lukte niet");
   const onbekend = await melding.innerText();
 
@@ -167,11 +177,40 @@ test("dezelfde melding bij een onbekend adres en een fout wachtwoord", async ({
   await expect(page).toHaveURL(/\/beheer\/inloggen\?melding=inloggen-mislukt$/);
 });
 
-test("eerste keer: code-app koppelen met QR-code en sleutel", async ({
+test("eerste keer: met alleen een wachtwoord eerst een mail-link, dan de code-app koppelen", async ({
   page,
+  baseURL,
 }) => {
   await page.goto("/beheer/inloggen");
   await vulInlog(page, zonderCodeApp.email);
+  await expect(page).toHaveURL(/\/beheer\/mfa$/);
+  // Een (uitgelekt) wachtwoord alleen is niet genoeg om een code-app te koppelen.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Eerst een link uit je mail",
+  );
+  await expect(
+    page.getByRole("button", { name: "Code-app koppelen" }),
+  ).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Link aanvragen" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Wachtwoord vergeten",
+  );
+  const bekend = await bekendeMails(zonderCodeApp.email);
+  await page.getByLabel("E-mailadres").fill(zonderCodeApp.email);
+  await page.getByRole("button", { name: "Stuur een link" }).click();
+  const mail = await linkUitMail(zonderCodeApp.email, bekend);
+  await page.goto(
+    new URL(`${mail.pathname}${mail.search}`, baseURL).toString(),
+  );
+  await expect(page.getByText(zonderCodeApp.email)).toBeVisible();
+  await page.getByRole("button", { name: "Verder" }).click();
+  await expect(page).toHaveURL(/\/beheer\/wachtwoord$/);
+  await page.getByLabel("Nieuw wachtwoord").fill("Nina haar 12 nieuwe tegels");
+  await page
+    .getByLabel("Herhaal je nieuwe wachtwoord")
+    .fill("Nina haar 12 nieuwe tegels");
+  await page.getByRole("button", { name: "Wachtwoord opslaan" }).click();
   await expect(page).toHaveURL(/\/beheer\/mfa$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Code-app koppelen",
@@ -183,14 +222,18 @@ test("eerste keer: code-app koppelen met QR-code en sleutel", async ({
   expect(await qr.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
   const geheim = (await page.locator("code").innerText()).trim();
 
-  // Eerst een foute code: het formulier blijft staan, met de QR-code.
+  // Eerst een foute code: het formulier blijft staan, met de QR-code en de
+  // fout bij het veld.
   await page
     .getByLabel("Code uit je code-app")
     .fill(totpCode(geheim) === "000000" ? "111111" : "000000");
   await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "Fout:" }),
-  ).toContainText("klopt niet");
+  await expect(fout(page)).toContainText("klopt niet");
+  await expect(page).toHaveTitle(/^Fout: /);
+  await expect(page.getByLabel("Code uit je code-app")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
   await expect(qr).toBeVisible();
 
   await page.getByLabel("Code uit je code-app").fill(totpCode(geheim));
@@ -210,7 +253,7 @@ test.describe("zonder JavaScript", () => {
     await expect(page).toHaveURL(/\/beheer\/mfa$/);
     await page.getByLabel("Code uit je code-app").fill("000000");
     await page.getByRole("button", { name: "Controleren" }).click();
-    await expect(page.getByText(/klopt niet/)).toBeVisible();
+    await expect(fout(page)).toContainText("klopt niet");
     await expect(page).toHaveURL(/melding=code-onjuist/);
     await page
       .getByLabel("Code uit je code-app")
@@ -221,15 +264,27 @@ test.describe("zonder JavaScript", () => {
     );
   });
 
-  test("een code-app koppelen werkt ook", async ({ page }) => {
-    await page.goto("/beheer/inloggen");
-    await vulInlog(page, zonderCodeAppZonderJs.email);
+  test("een code-app koppelen (na de mail-link) werkt ook", async ({
+    page,
+    baseURL,
+  }) => {
+    const bekend = await bekendeMails(zonderCodeAppZonderJs.email);
+    await page.goto("/beheer/wachtwoord-vergeten");
+    await page.getByLabel("E-mailadres").fill(zonderCodeAppZonderJs.email);
+    await page.getByRole("button", { name: "Stuur een link" }).click();
+    const mail = await linkUitMail(zonderCodeAppZonderJs.email, bekend);
+    await page.goto(
+      new URL(`${mail.pathname}${mail.search}`, baseURL).toString(),
+    );
+    await page.getByRole("button", { name: "Verder" }).click();
+    await expect(page).toHaveURL(/\/beheer\/wachtwoord$/);
+    await page.goto("/beheer/mfa");
     await page.getByRole("button", { name: "Code-app koppelen" }).click();
     await expect(page.getByRole("img", { name: /QR-code/ })).toBeVisible();
     const geheim = (await page.locator("code").innerText()).trim();
     await page.getByLabel("Code uit je code-app").fill("000000");
     await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
-    await expect(page.getByText(/klopt niet/)).toBeVisible();
+    await expect(fout(page)).toContainText("klopt niet");
     // Dezelfde sleutel blijft staan.
     expect((await page.locator("code").innerText()).trim()).toBe(geheim);
     await page.getByLabel("Code uit je code-app").fill(totpCode(geheim));
@@ -251,6 +306,7 @@ test("uitnodiging: van mail tot eerste keer inloggen", async ({
   const formulier = page.locator("form", {
     has: page.getByRole("button", { name: "Uitnodiging versturen" }),
   });
+  const bekend = await bekendeMails(email);
   await formulier.getByLabel("Naam").fill("Ugo Uitgenodigd");
   await formulier.getByLabel("E-mailadres").fill(email);
   await formulier
@@ -277,8 +333,16 @@ test("uitnodiging: van mail tot eerste keer inloggen", async ({
   expect(logregel.data?.wie).toBe(eigenaar.id);
 
   // De link uit de mail (in de lokale config wijst die naar localhost:3000).
-  const mail = await linkUitMail(email);
+  const mail = await linkUitMail(email, bekend);
   const link = new URL(`${mail.pathname}${mail.search}`, baseURL);
+
+  // In de browser van de eigenaar: de pagina noemt het adres van de link en
+  // waarschuwt dat er al iemand anders is ingelogd (login-CSRF).
+  await page.goto(link.toString());
+  await expect(page.getByText(email).first()).toBeVisible();
+  await expect(fout(page)).toContainText(
+    `Je bent in deze browser nu ingelogd als ${eigenaar.email}`,
+  );
   const nieuw = await browser.newContext();
   const tab = await nieuw.newPage();
   await tab.goto(link.toString());
@@ -291,9 +355,11 @@ test("uitnodiging: van mail tot eerste keer inloggen", async ({
   await tab.getByLabel("Nieuw wachtwoord").fill("kort");
   await tab.getByLabel("Herhaal je nieuwe wachtwoord").fill("kort");
   await tab.getByRole("button", { name: "Wachtwoord opslaan" }).click();
-  await expect(
-    tab.getByRole("alert").filter({ hasText: "Fout:" }),
-  ).toContainText("voldoet niet aan de eisen");
+  await expect(fout(tab)).toContainText("voldoet niet aan de eisen");
+  await expect(tab.getByLabel("Nieuw wachtwoord")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
   await tab.getByLabel("Nieuw wachtwoord").fill("Ugo zijn eerste 7 tegels");
   await tab
     .getByLabel("Herhaal je nieuwe wachtwoord")
@@ -328,12 +394,13 @@ test("wachtwoord vergeten: dezelfde melding, en de link vraagt eerst de code", a
   await page.getByRole("button", { name: "Stuur een link" }).click();
   const onbekend = await page.getByRole("status").innerText();
 
+  const bekend = await bekendeMails(vergeetachtig.email);
   await page.goto("/beheer/wachtwoord-vergeten");
   await page.getByLabel("E-mailadres").fill(vergeetachtig.email);
   await page.getByRole("button", { name: "Stuur een link" }).click();
   await expect(page.getByRole("status")).toHaveText(onbekend);
 
-  const mail = await linkUitMail(vergeetachtig.email);
+  const mail = await linkUitMail(vergeetachtig.email, bekend);
   expect(mail.searchParams.get("type")).toBe("recovery");
   await page.goto(
     new URL(`${mail.pathname}${mail.search}`, baseURL).toString(),

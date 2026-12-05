@@ -18,21 +18,44 @@ interface Bericht {
   To: { Address: string }[];
 }
 
-/** De HTML van de nieuwste mail aan dit adres, of undefined. */
-async function nieuwsteMail(
-  mailpit: string,
-  aan: string,
-): Promise<string | undefined> {
-  const antwoord = await fetch(`${mailpit}/api/v1/messages?limit=200`);
+/** De berichten aan dit adres, nieuwste eerst. */
+async function berichtenAan(mailpit: string, aan: string): Promise<Bericht[]> {
+  const antwoord = await fetch(`${mailpit}/api/v1/messages?limit=500`);
   const lijst = (await antwoord.json()) as { messages: Bericht[] };
-  const bericht = lijst.messages.find((m) =>
-    m.To.some((ontvanger) => ontvanger.Address.toLowerCase() === aan),
+  const adres = aan.toLowerCase();
+  return lijst.messages.filter((m) =>
+    m.To.some((ontvanger) => ontvanger.Address.toLowerCase() === adres),
   );
-  if (bericht === undefined) return undefined;
+}
+
+async function html(mailpit: string, id: string): Promise<string> {
   const volledig = (await (
-    await fetch(`${mailpit}/api/v1/message/${bericht.ID}`)
+    await fetch(`${mailpit}/api/v1/message/${id}`)
   ).json()) as { HTML: string };
   return volledig.HTML;
+}
+
+/**
+ * De id's van de mails die nu al aan dit adres zijn verstuurd. Geef ze aan
+ * `linkUitMail` mee, zodat die alleen op een nieuwere mail wacht.
+ */
+export async function bekendeMails(
+  mailpit: string,
+  aan: string,
+): Promise<ReadonlySet<string>> {
+  return new Set((await berichtenAan(mailpit, aan)).map((m) => m.ID));
+}
+
+/** De HTML van de nieuwste mail aan dit adres die niet `bekend` is. */
+async function nieuweMail(
+  mailpit: string,
+  aan: string,
+  bekend: ReadonlySet<string>,
+): Promise<string | undefined> {
+  const nieuw = (await berichtenAan(mailpit, aan)).find(
+    (m) => !bekend.has(m.ID),
+  );
+  return nieuw === undefined ? undefined : html(mailpit, nieuw.ID);
 }
 
 function bevestigLink(html: string): URL | undefined {
@@ -42,12 +65,18 @@ function bevestigLink(html: string): URL | undefined {
 
 const wacht = (ms: number) => new Promise((klaar) => setTimeout(klaar, ms));
 
-/** De link naar /beheer/bevestigen uit de nieuwste mail aan dit adres. */
-export async function linkUitMail(mailpit: string, aan: string): Promise<URL> {
-  const adres = aan.toLowerCase();
+/**
+ * De link naar /beheer/bevestigen uit een mail aan dit adres die nieuwer is
+ * dan de mails in `bekend` (zie `bekendeMails`, vóór de actie opgevraagd).
+ */
+export async function linkUitMail(
+  mailpit: string,
+  aan: string,
+  bekend: ReadonlySet<string>,
+): Promise<URL> {
   for (let poging = 0; poging < 60; poging += 1) {
-    const html = await nieuwsteMail(mailpit, adres);
-    const link = html === undefined ? undefined : bevestigLink(html);
+    const inhoud = await nieuweMail(mailpit, aan, bekend);
+    const link = inhoud === undefined ? undefined : bevestigLink(inhoud);
     if (link) return link;
     await wacht(250);
   }
@@ -72,10 +101,10 @@ export async function wachtOpSjablonen(
     if (error) throw error;
     let gevonden = false;
     for (let poging = 0; poging < 20 && !gevonden; poging += 1) {
-      const html = await nieuwsteMail(mailpit, adres);
-      if (html !== undefined) {
+      const inhoud = await nieuweMail(mailpit, adres, new Set());
+      if (inhoud !== undefined) {
         gevonden = true;
-        if (bevestigLink(html)) {
+        if (bevestigLink(inhoud)) {
           await service.auth.admin.deleteUser(data.user.id);
           return;
         }

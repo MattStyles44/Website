@@ -8,7 +8,10 @@ import { expect, type Page } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as OTPAuth from "otpauth";
 
-import { linkUitMail as linkUitMailpit } from "../tests/supabase/mailpit";
+import {
+  bekendeMails as bekendeMailsInMailpit,
+  linkUitMail as linkUitMailpit,
+} from "../tests/supabase/mailpit";
 import { verwijderAccounts } from "../tests/supabase/opruimen";
 import { lokaleSupabase } from "./doel";
 
@@ -111,7 +114,15 @@ export async function logVolledigIn(page: Page, account: Account) {
   await expect(page).toHaveURL(/\/beheer$/);
 }
 
-/** De link naar /beheer/bevestigen uit de nieuwste mail aan dit adres. */
-export function linkUitMail(aan: string): Promise<URL> {
-  return linkUitMailpit(supabase.mailpit, aan);
+/** De mails die nu al aan dit adres zijn verstuurd (vóór de actie opvragen). */
+export function bekendeMails(aan: string): Promise<ReadonlySet<string>> {
+  return bekendeMailsInMailpit(supabase.mailpit, aan);
+}
+
+/** De link naar /beheer/bevestigen uit een nieuwe mail aan dit adres. */
+export function linkUitMail(
+  aan: string,
+  bekend: ReadonlySet<string>,
+): Promise<URL> {
+  return linkUitMailpit(supabase.mailpit, aan, bekend);
 }

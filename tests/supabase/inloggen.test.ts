@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   lijstBeheerders,
   nodigBeheerderUit,
+  supabaseBeheerdersOpslag,
   supabaseUitnodiger,
   wijzigActief,
   wijzigRol,
@@ -25,7 +26,7 @@ import { leesBeheerder, leesSessie } from "@/lib/beheer/sessie";
 import { beoordeelBeheerder, besluitVoorPad } from "@/lib/beheer/toegang";
 import { maakServiceClient } from "@/lib/supabase/server";
 
-import { linkUitMail } from "./mailpit";
+import { bekendeMails, linkUitMail } from "./mailpit";
 import { verwijderAccounts } from "./opruimen";
 
 const url = inject("supabaseUrl");
@@ -148,6 +149,8 @@ describe("inloggen met code-app", () => {
       gebruikerId: eigenaar.id,
       aal: "aal1",
       heeftCodeApp: true,
+      // Alleen een wachtwoord: geen mail-link (amr "password").
+      viaMailLink: false,
     });
     expect(besluitVoorPad("/beheer", sessie)).toEqual({
       soort: "naar",
@@ -215,13 +218,20 @@ describe("inloggen met code-app", () => {
 
 describe("beheerders beheren met de JWT van de eigenaar", () => {
   const uitgenodigd = `uitnodiging-${randomUUID()}@voorbeeld.test`;
+  let mailsVooraf: ReadonlySet<string> = new Set();
+  const afhankelijkheden = (client: SupabaseClient) => ({
+    opslag: supabaseBeheerdersOpslag(client),
+    uitnodiger: supabaseUitnodiger(service),
+  });
 
   it("nodigt uit: mail via de geheime sleutel, rij en logregel met wie = eigenaar", async () => {
     const client = await inloggenVolledig(eigenaar);
-    const uitkomst = await nodigBeheerderUit(
-      { client, uitnodiger: supabaseUitnodiger(service) },
-      { naam: "Proef Medewerker", email: uitgenodigd, rol: "medewerker" },
-    );
+    mailsVooraf = await bekendeMails(mailpit, uitgenodigd);
+    const uitkomst = await nodigBeheerderUit(afhankelijkheden(client), {
+      naam: "Proef Medewerker",
+      email: uitgenodigd,
+      rol: "medewerker",
+    });
     expect(uitkomst).toEqual({ ok: true, waarde: "uitgenodigd" });
 
     const lijst = await lijstBeheerders(client);
@@ -239,16 +249,56 @@ describe("beheerders beheren met de JWT van de eigenaar", () => {
 
     // Nog een keer: dezelfde rij, alleen de mail opnieuw.
     expect(
-      await nodigBeheerderUit(
-        { client, uitnodiger: supabaseUitnodiger(service) },
-        { naam: "Proef Medewerker", email: uitgenodigd, rol: "medewerker" },
-      ),
+      await nodigBeheerderUit(afhankelijkheden(client), {
+        naam: "Proef Medewerker",
+        email: uitgenodigd,
+        rol: "medewerker",
+      }),
     ).toEqual({ ok: true, waarde: "opnieuw-verstuurd" });
+  });
+
+  it("verdraagt twee gelijktijdige uitnodigingen voor hetzelfde adres", async () => {
+    const client = await inloggenVolledig(eigenaar);
+    const adres = `tegelijk-${randomUUID()}@voorbeeld.test`;
+    const invoer = {
+      naam: "Proef Tegelijk",
+      email: adres,
+      rol: "medewerker" as const,
+    };
+    const uitkomsten = await Promise.all([
+      nodigBeheerderUit(afhankelijkheden(client), invoer),
+      nodigBeheerderUit(afhankelijkheden(client), invoer),
+    ]);
+    // Geen van beide verwijdert het account of de rij van de ander.
+    expect(
+      uitkomsten.map((u) => ("ok" in u ? u.waarde : u.fout)).sort(),
+    ).toEqual(["opnieuw-verstuurd", "uitgenodigd"]);
+    const { data } = await service
+      .from("beheerders")
+      .select("user_id")
+      .eq("naam", "Proef Tegelijk");
+    expect(data).toHaveLength(1);
+    const id = (data?.[0] as { user_id: string }).user_id;
+    aangemaakt.unshift(id);
+    const { data: account } = await service.auth.admin.getUserById(id);
+    expect(account.user?.email).toBe(adres);
+  });
+
+  it("weigert een adres waarvan het account al in gebruik is", async () => {
+    const client = await inloggenVolledig(eigenaar);
+    expect(
+      await nodigBeheerderUit(afhankelijkheden(client), {
+        naam: "Al Bekend",
+        email: medewerker.email,
+        rol: "medewerker",
+      }),
+    ).toEqual({ fout: "bestaat-al" });
   });
 
   it("de link uit de uitnodigingsmail geeft een sessie om een wachtwoord te kiezen", async () => {
     expect(mailpit, "Mailpit hoort bij supabase start").not.toBe("");
-    const link = await linkUitMail(mailpit, uitgenodigd);
+    const link = await linkUitMail(mailpit, uitgenodigd, mailsVooraf);
+    expect(link.searchParams.get("email")).toBe(uitgenodigd);
     expect(link.pathname).toBe("/beheer/bevestigen");
     expect(link.searchParams.get("type")).toBe("invite");
 
@@ -259,7 +309,11 @@ describe("beheerders beheren met de JWT van de eigenaar", () => {
     });
     expect(error).toBeNull();
     const sessie = await leesSessie(client);
-    expect(sessie).toMatchObject({ aal: "aal1", heeftCodeApp: false });
+    expect(sessie).toMatchObject({
+      aal: "aal1",
+      heeftCodeApp: false,
+      viaMailLink: true,
+    });
     expect(besluitVoorPad("/beheer/wachtwoord", sessie)).toEqual({
       soort: "door",
     });
