@@ -5,6 +5,7 @@ import {
   controleerBuild,
   env,
   isProductie,
+  isSupabaseSleutel,
   ontbrekendVoorProductie,
   parseEnv,
   productieProbleem,
@@ -205,5 +206,102 @@ describe("appUrlAfwijking", () => {
     expect(appUrlAfwijking("https://www.sign-up.nl", "geen url")).toMatch(
       /geen geldige URL/,
     );
+  });
+});
+
+/** Een niet-ondertekende JWT met deze inhoud, zoals de oude Supabase-sleutels. */
+function jwt(inhoud: Record<string, unknown>): string {
+  const deel = (waarde: unknown) =>
+    Buffer.from(JSON.stringify(waarde)).toString("base64url");
+  return `${deel({ alg: "HS256", typ: "JWT" })}.${deel(inhoud)}.handtekening`;
+}
+
+describe("Supabase-instellingen", () => {
+  const publishable = "sb_publishable_AbCdEf0123456789_xyz";
+  const secret = "sb_secret_AbCdEf0123456789-xyz_q1";
+
+  it("zijn optioneel en ontbreken standaard", () => {
+    const leeg = parseEnv({
+      SUPABASE_URL: "",
+      SUPABASE_PUBLISHABLE_KEY: " ",
+      SUPABASE_SECRET_KEY: "",
+    });
+    expect(leeg.SUPABASE_URL).toBeUndefined();
+    expect(leeg.SUPABASE_PUBLISHABLE_KEY).toBeUndefined();
+    expect(leeg.SUPABASE_SECRET_KEY).toBeUndefined();
+  });
+
+  it("accepteert een project-URL met de nieuwe sleutels", () => {
+    expect(
+      parseEnv({
+        SUPABASE_URL: "https://abcdefgh.supabase.co/",
+        SUPABASE_PUBLISHABLE_KEY: publishable,
+        SUPABASE_SECRET_KEY: ` ${secret} `,
+      }),
+    ).toMatchObject({
+      SUPABASE_URL: "https://abcdefgh.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: publishable,
+      SUPABASE_SECRET_KEY: secret,
+    });
+  });
+
+  it("weigert een URL zonder https, met pad of met inloggegevens", () => {
+    for (const adres of [
+      "http://abcdefgh.supabase.co",
+      "https://abcdefgh.supabase.co/rest/v1",
+      "https://abcdefgh.supabase.co?x=1",
+      "https://gebruiker:wachtwoord@abcdefgh.supabase.co",
+      "geen url",
+    ]) {
+      expect(() => parseEnv({ SUPABASE_URL: adres })).toThrow(/SUPABASE_URL/);
+    }
+  });
+
+  it("staat http alleen toe voor een lokaal project", () => {
+    expect(
+      parseEnv({ SUPABASE_URL: "http://127.0.0.1:54321" }).SUPABASE_URL,
+    ).toBe("http://127.0.0.1:54321");
+    expect(
+      parseEnv({ SUPABASE_URL: "http://localhost:54321" }).SUPABASE_URL,
+    ).toBe("http://localhost:54321");
+  });
+
+  it("weigert een geheime sleutel als openbare sleutel, en andersom", () => {
+    const url = { SUPABASE_URL: "https://abcdefgh.supabase.co" };
+    expect(() =>
+      parseEnv({ ...url, SUPABASE_PUBLISHABLE_KEY: secret }),
+    ).toThrow(/SUPABASE_PUBLISHABLE_KEY/);
+    expect(() =>
+      parseEnv({ ...url, SUPABASE_SECRET_KEY: publishable }),
+    ).toThrow(/SUPABASE_SECRET_KEY/);
+    expect(() =>
+      parseEnv({ ...url, SUPABASE_SECRET_KEY: "sb_secret_kort" }),
+    ).toThrow(/SUPABASE_SECRET_KEY/);
+  });
+
+  it("herkent de oude JWT-sleutels aan hun rol", () => {
+    const anon = jwt({ iss: "supabase", role: "anon" });
+    const service = jwt({ iss: "supabase", role: "service_role" });
+    expect(isSupabaseSleutel(anon, "publishable")).toBe(true);
+    expect(isSupabaseSleutel(service, "secret")).toBe(true);
+    expect(isSupabaseSleutel(service, "publishable")).toBe(false);
+    expect(isSupabaseSleutel(anon, "secret")).toBe(false);
+    expect(isSupabaseSleutel(jwt({ iss: "supabase" }), "secret")).toBe(false);
+    expect(isSupabaseSleutel("a.b.c", "secret")).toBe(false);
+    expect(isSupabaseSleutel("willekeurige-tekst", "publishable")).toBe(false);
+  });
+
+  it("vraagt om SUPABASE_URL als er een sleutel is", () => {
+    expect(() => parseEnv({ SUPABASE_PUBLISHABLE_KEY: publishable })).toThrow(
+      /SUPABASE_URL/,
+    );
+  });
+
+  it("zijn nog niet verplicht op de productiesite", () => {
+    const productie = parseEnv({
+      NODE_ENV: "production",
+      APP_URL: "https://www.sign-up.nl",
+    });
+    expect(ontbrekendVoorProductie(productie)).not.toContain("SUPABASE_URL");
   });
 });
