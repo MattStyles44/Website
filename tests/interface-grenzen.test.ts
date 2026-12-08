@@ -42,7 +42,7 @@ describe("server en browser", () => {
     }
   });
 
-  it("draait alleen het menu, de snelle acties, de logo-bol, de formulieren (offerte en verzendknop) en de foutpagina's in de browser", () => {
+  it("draait alleen het menu, de snelle acties, de logo-bol, de formulieren (offerte, verzendknop, notitieconcept en concepten wissen bij uitloggen) en de foutpagina's in de browser", () => {
     const client = [
       ...tsxBestanden("src/app"),
       ...tsxBestanden("src/components"),
@@ -50,7 +50,9 @@ describe("server en browser", () => {
     expect(client.sort()).toEqual([
       "src/app/(site)/error.tsx",
       "src/app/beheer/error.tsx",
+      "src/components/beheer/notitie-concept.tsx",
       "src/components/beheer/verzend-knop.tsx",
+      "src/components/beheer/wis-concepten.tsx",
       "src/components/logo-bol.tsx",
       "src/components/offerte/offerte-formulier.tsx",
       "src/components/site-menu.tsx",

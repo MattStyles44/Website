@@ -122,8 +122,8 @@ Foundation for the admin dashboard for quote requests: tables, access rules
 (RLS) and a private storage bucket in `supabase/migrations/` (phase 1), and
 the form writing every request to Supabase as well (phase 2, see "Form to
 Supabase"), and login on `/beheer` with a second step (phase 3, see "Admin
-area: login"). The dashboard pages follow later. The `SUPABASE_*` variables
-are still optional.
+area: login"), and the dashboard with the requests (phase 4, see "Admin
+area: dashboard"). The `SUPABASE_*` variables are still optional.
 
 **Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`), Postgres 17.
 No self-hosted Supabase.
@@ -195,13 +195,10 @@ for the dashboard. The form never fails because of Supabase.
   request counts as stored and the visitor is told not to send it again
   (no duplicate request); otherwise they get the error message. Such a
   request is only in Supabase and nobody got a mail, so a sync runs right
-  away and `/api/health/aanvragen` alerts (see Health). **Until the
-  dashboard exists (phase 4), the admin finds it in the Supabase dashboard
-  (Table Editor, table `aanvragen`, `mail_mislukt = true`), follows it up,
-  and then clears it with `select markeer_mail_afgehandeld('<id>')`** (as an
-  admin with MFA; in the SQL editor, which runs as `postgres`, use
-  `update public.aanvragen set mail_mislukt = false where id = '<id>'`; the
-  trigger logs it either way).
+  away and `/api/health/aanvragen` alerts (see Health). The admin
+  finds it on `/beheer` ("aanvragen waarvan de mail niet aankwam"), follows
+  it up and clicks "Mail als afgehandeld markeren"** (see "Admin area:
+  dashboard").
 - **Per request** (`src/lib/offerte/supabase-opslag.ts`): first the files go
   into the bucket `bijlagen` under `<id>/<bestand>` (content type from
   `opslagTypen`, not the browser's type), then one call to
@@ -281,6 +278,13 @@ for the dashboard. The form never fails because of Supabase.
   go through Supabase with that user's own JWT, so RLS applies and `wie` in
   `logboek` is filled. Only the invitation itself in Supabase Auth uses the
   secret key.
+- **One instance with `DATA_DIR`:** run the site as one process (one
+  server) that has `DATA_DIR`. The marker of a failed mail, the sync lock
+  and the health check all live in that folder, and the dashboard deletes
+  the marker on the disk of the process that handles the click; the login
+  rate limits are also per process. A second instance without the same
+  `DATA_DIR` would leave markers behind (the health check keeps alerting)
+  and would not see requests that exist only on the other disk.
 - **Handling a failed mail (phase 4)** clears it in Supabase
   (`markeer_mail_afgehandeld()`, as the admin) _and_ deletes
   `MAIL-NIET-VERSTUURD.txt` in the request's folder on disk (the dashboard
@@ -290,8 +294,8 @@ for the dashboard. The form never fails because of Supabase.
   marker is the only signal. Until then, the sync does not undo a handled
   mail (it checks the `mail_afgehandeld` log entry). The reverse holds too: whoever
   handles it on disk (deleting the marker) must also clear `mail_mislukt`
-  in Supabase, so the dashboard does not show it as open. Phase 4 should do
-  both in one action. Requests past the retention period are not counted
+  in Supabase, so the dashboard does not show it as open. The dashboard
+  does both in one action (done in phase 4, see "Admin area: dashboard"). Requests past the retention period are not counted
   by `aantal_mail_mislukt()`, so a row waiting for the phase 6 clean-up
   never keeps the health check at 503.
 - **Clean-up (phase 6):** delete a request only with
@@ -378,12 +382,106 @@ supabase stop --no-backup
 - A data processing agreement (verwerkersovereenkomst) with Supabase is
   needed before real requests are stored there.
 - The privacy statement must name Supabase as a processor.
-- The dashboard pages follow in later phases.
 - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
   become required for production at go-live (phase 7).
 - The login rate limits live in the memory of one server process (like the
   form's); with more processes they count per process (keep the site-wide
   limits divided accordingly).
+
+## Admin area: dashboard (phase 4)
+
+On `/beheer` an admin sees what needs attention (new requests, failed mails,
+new requests marked as spam), with links to the list. Owners and
+`medewerkers` have the same rights on requests; only managing admins is for
+owners.
+
+- **List** (`/beheer/aanvragen`): newest first, a large job (grote klus)
+  marked, filters on status, service (category or one service), large job,
+  failed mail, period (days in Dutch time) and spam (hidden by default,
+  "only spam" or "all"), search on name, company, e-mail, place and request
+  number, 25 per page. The filters are a GET form, so they sit in the URL
+  (bookmarkable, works without JavaScript); `src/lib/beheer/filters.ts`
+  reads them with zod and falls back to the default for any broken value.
+  A reversed period (from after to) is swapped rather than refused: the
+  intent is clear and the form then shows the swapped dates. The search
+  field is always visible; the other filters sit in a `<details>` block
+  (all widths, so no CSS that depends on newer `::details-content`
+  support), open when one of them is active.
+- **Search** uses the generated column `zoektekst` (migration
+  `…_aanvragen_zoeken.sql`): id, name, company, e-mail and place in lower
+  case. Each search word is one `ilike` filter on that column, so the term
+  is a separate value in the query, never part of a PostgREST `or=` filter
+  string; only the LIKE wildcards (`%`, `_`, `\`) are escaped, and `*` (an
+  alias of `%` in PostgREST) is treated as a space. No trigram index: within
+  the 12-month retention there are at most a few hundred rows.
+- **Detail** (`/beheer/aanvragen/<id>`): all fields, the trade questions
+  per service with the same labels as the mails (`src/lib/offerte/regels.ts`),
+  received time in Europe/Amsterdam, buttons for mail, phone and WhatsApp
+  (`wa.me` with the number normalised to international form,
+  `src/lib/beheer/contact.ts`), attachments, status, notes, spam, a failed
+  mail and a timeline from `logboek` (who = the admin's name; the log holds
+  no customer data). No mail to the customer on a status change.
+- **Changes** are Server Actions (`src/app/beheer/aanvragen/acties.ts`):
+  `actieBeheerder()` first, then zod, then Supabase with the admin's own
+  JWT (never the secret key), then a redirect with a message code
+  (Post/Redirect/Get). Status and spam change only if the value is still
+  the one the page showed (`.eq("status", shown)`): if a colleague changed
+  it in the meantime, the admin gets a message instead of silently
+  overwriting it. Choosing the shown value again only checks it is still
+  current ("nothing changed", or the same conflict message). When no row is
+  found, `is_beheerder()` tells "does not exist" apart from "your session
+  no longer gives access" (expired after 12 hours, deactivated): the latter
+  sends the admin to log in again.
+- **Draft notes** are kept in `sessionStorage` of the tab by a small client
+  component (`src/lib/beheer/concept.ts`), restored after a reload and
+  cleared after the note was added. Only in that tab, gone when it closes;
+  without JavaScript the form works as before (Post/Redirect/Get). A draft
+  belongs to one admin and one request (`beheer-notitie:<user>:<request>`),
+  so someone else logging in in the same tab never sees it. Logging out
+  (also "on all devices") removes every draft from the tab, via a small
+  client part in the log-out form: drafts only exist with JavaScript, so
+  that always covers them. `Clear-Site-Data: "storage"` was not used: a
+  Server Action cannot set it on its redirect, it would also wipe storage
+  of the public site on the same origin, and browsers differ in whether it
+  clears `sessionStorage`. When the session expires (12 hours) the draft
+  stays, so the admin can continue after logging in again.
+- **Attachments**: the link points to a route handler
+  (`/beheer/aanvragen/<id>/bijlagen/<bijlage>`) that, only on click, checks
+  the admin and asks Supabase Storage for a signed URL with the admin's
+  session (so the storage policy applies), valid 60 seconds, with
+  `download=<original name>`: Storage answers with `Content-Disposition:
+attachment`, so a customer's file is never rendered in the browser. The
+  name is added to the URL by the site, not with the `download` option of
+  supabase-js, which double-encodes characters such as brackets.
+- **Failed mail**: first `markeer_mail_afgehandeld()` with the admin's JWT
+  (the database decides whether this admin may), then, if `DATA_DIR` is set,
+  `MAIL-NIET-VERSTUURD.txt` is removed from the request's folder on disk.
+  If the disk step fails, the page says so; both steps are safe to repeat.
+- **No caching**: every page reads the session and is rendered per request
+  (no `'use cache'`), and the proxy sets `Cache-Control: private, no-store`
+  on all of `/beheer`. An id that cannot be a request id (the shared
+  `aanvraagIdVorm` in `src/lib/beheer/paden.ts`) gets a real `404` from the
+  proxy, after the session check, as fixed HTML in the house style
+  (`src/lib/beheer/niet-gevonden.ts`, colours from `src/content/merk.ts`):
+  a rewrite to an app page loses the `404` (Next.js then answers `200`). A well-formed but unknown id is answered
+  by the page: with Cache Components that response starts with `200` (the
+  shell is sent first, so `notFound()` cannot change the status); the page
+  shows "not found" with `noindex`, and `/beheer` is never indexed anyway. The server log names only ids and
+  Supabase error messages, never request data.
+
+Tests: `npm test` (filters, escaping, phone numbers, the data layer with a
+fake client, and the Server Actions and download route called directly
+without a session, with `aal1`, without an admin row or as an inactive
+admin: they refuse before any query on request data and never use the
+secret key), `npm run test:db` (the search column), `npm run test:supabase`
+(`tests/supabase/dashboard.test.ts`: list, filters and search with the
+session client, status/spam/notes with the right `wie`, signed URLs for an
+admin and not for `aal1` or anon, handling a failed mail in the database and
+on disk) and `npm run test:e2e` (`e2e/aanvragen.spec.ts`: owner and
+`medewerker` from list to failed mail, a stale status form, and filtering
+and a status change without JavaScript; test requests are seeded with
+`importeer_aanvraag` and the local secret key, and the test server gets its
+own `DATA_DIR`, see `e2e/data.ts`).
 
 ## Admin area: login (phase 3)
 

@@ -5,6 +5,9 @@
  */
 import { z } from "zod";
 
+import { aanvraagStatussen } from "@/lib/beheer/filters";
+import { aanvraagIdVorm } from "@/lib/beheer/paden";
+
 export const rollen = ["eigenaar", "medewerker"] as const;
 
 export const emailSchema = z
@@ -178,3 +181,44 @@ export function leesVelden<const T extends string>(
   }
   return velden;
 }
+
+// Aanvragen (dashboard) -------------------------------------------------------
+
+/** Het nummer van een aanvraag, zoals in de database en op schijf. */
+export const aanvraagIdSchema = z
+  .string()
+  .regex(aanvraagIdVorm, "Onbekende aanvraag.");
+
+/** Een nieuwe status; `huidig` is de status die de pagina toonde. */
+export const statusWijzigSchema = z.object({
+  aanvraag: aanvraagIdSchema,
+  huidig: z.enum(aanvraagStatussen),
+  status: z.enum(aanvraagStatussen),
+});
+
+/** Spam markeren of vrijgeven; `huidig` is wat de pagina toonde. */
+export const verdachtWijzigSchema = z.object({
+  aanvraag: aanvraagIdSchema,
+  huidig: z.enum(["ja", "nee"]).transform((waarde) => waarde === "ja"),
+  verdacht: z.enum(["ja", "nee"]).transform((waarde) => waarde === "ja"),
+});
+
+/** Zoveel tekens mag een notitie hebben (zoals de database). */
+export const maxNotitieLengte = 10_000;
+
+export const notitieSchema = z.object({
+  aanvraag: aanvraagIdSchema,
+  tekst: z
+    .string("Schrijf een notitie.")
+    .trim()
+    .min(1, "Schrijf een notitie.")
+    .max(maxNotitieLengte, "Een notitie mag hooguit 10.000 tekens hebben."),
+});
+
+export const mailAfhandelSchema = z.object({ aanvraag: aanvraagIdSchema });
+
+/** De adresdelen van een download: aanvraag en bijlage (uuid). */
+export const downloadSchema = z.object({
+  id: aanvraagIdSchema,
+  bijlage: z.uuid(),
+});

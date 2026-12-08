@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { uitloggen, uitloggenOveral } from "@/app/beheer/acties";
+import { WisConceptenBijUitloggen } from "@/components/beheer/wis-concepten";
 import { Knop, Logo } from "@/components/ui";
 import { beheerPaden } from "@/lib/beheer/paden";
 
@@ -90,12 +91,14 @@ export function UitlogKnoppen({ overal = false }: { overal?: boolean }) {
   return (
     <div className="flex flex-wrap gap-3">
       <form action={uitloggen}>
+        <WisConceptenBijUitloggen />
         <Knop type="submit" variant="secundair">
           Uitloggen
         </Knop>
       </form>
       {overal ? (
         <form action={uitloggenOveral}>
+          <WisConceptenBijUitloggen />
           <Knop type="submit" variant="tekst">
             Uitloggen op alle apparaten
           </Knop>

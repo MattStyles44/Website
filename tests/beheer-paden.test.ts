@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   beheerPaden,
   isBeheerPad,
+  isOngeldigAanvraagPad,
   isOpenPad,
   metVolgende,
   normaliseerPad,
@@ -102,5 +103,34 @@ describe("paden", () => {
     expect(isOpenPad("/beheer/mfa")).toBe(false);
     expect(isOpenPad("/beheer/wachtwoord")).toBe(false);
     expect(isOpenPad("/beheer/beheerders")).toBe(false);
+  });
+});
+
+describe("isOngeldigAanvraagPad", () => {
+  it("herkent een aanvraagnummer dat niet kan bestaan", () => {
+    for (const pad of [
+      "/beheer/aanvragen/kort",
+      "/beheer/aanvragen/bestaat_niet_123",
+      "/beheer/aanvragen/%E2%80%AE12345678",
+      "/beheer/aanvragen/%zz",
+      `/beheer/aanvragen/${"a".repeat(65)}`,
+      "/beheer/aanvragen/a.b.c.d.e.f/bijlagen/x",
+    ]) {
+      expect(isOngeldigAanvraagPad(pad), pad).toBe(true);
+    }
+  });
+
+  it("laat geldige nummers en andere paden door", () => {
+    for (const pad of [
+      "/beheer/aanvragen",
+      "/beheer/aanvragen/",
+      "/beheer/aanvragen/7d1f0c3a-1111-4222-8333-444455556666",
+      "/beheer/aanvragen/7d1f0c3a-1111-4222-8333-444455556666/",
+      "/beheer/aanvragen/7d1f0c3a-1111-4222-8333-444455556666/bijlagen/x",
+      "/beheer/beheerders",
+      "/beheer",
+    ]) {
+      expect(isOngeldigAanvraagPad(pad), pad).toBe(false);
+    }
   });
 });

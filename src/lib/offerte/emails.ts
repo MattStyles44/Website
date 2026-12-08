@@ -3,12 +3,19 @@
  * voor SignUp, met de bestanden erbij (en bij een afspraakverzoek een
  * agendabestand), en een bevestiging voor de klant.
  */
-import { getCategorie, getDienst } from "@/content/diensten";
 import { site } from "@/content/site";
 import type { Bijlage, Mail } from "@/lib/mail";
 import { maakAfspraakIcs } from "@/lib/offerte/agenda";
-import { detailVelden, type Aanvraag } from "@/lib/offerte/aanvraag";
+import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import { isGroteKlus } from "@/lib/offerte/kwalificatie";
+import {
+  afspraakRegels,
+  categorieNaam,
+  grootte,
+  projectRegels,
+  regels,
+  type Regel,
+} from "@/lib/offerte/regels";
 
 const entiteiten: Record<string, string> = {
   "&": "&amp;",
@@ -23,114 +30,9 @@ export function escapeHtml(tekst: string): string {
   return tekst.replace(/[&<>"']/g, (teken) => entiteiten[teken] ?? teken);
 }
 
-interface Regel {
-  label: string;
-  waarde: string;
-}
-
 interface Blok {
   kop: string;
   regels: Regel[];
-}
-
-const detailLabels: Record<string, { label: string; eenheid?: string }> = {
-  merk: { label: "Merk" },
-  model: { label: "Model" },
-  bouwjaar: { label: "Bouwjaar" },
-  lengteHoogte: { label: "Lengte/hoogte-variant" },
-  aantalVoertuigen: { label: "Aantal voertuigen" },
-  lakkleur: { label: "Lakkleur" },
-  breedteCm: { label: "Breedte", eenheid: "cm" },
-  hoogteCm: { label: "Hoogte", eenheid: "cm" },
-  uitvoering: { label: "Gewenste uitvoering" },
-  ondergrond: { label: "Ondergrond" },
-  montagehoogteM: { label: "Montagehoogte", eenheid: "m" },
-  aantalRamen: { label: "Aantal ramen" },
-  zijde: { label: "Binnen- of buitenkant" },
-};
-
-/** Getallen met een komma als decimaalteken, zoals de klant ze invult. */
-function formatGetal(getal: number): string {
-  return String(getal).replace(".", ",");
-}
-
-function formatDatum(datum: string): string {
-  const leesbaar = new Intl.DateTimeFormat("nl-NL", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${datum}T00:00:00Z`));
-  return `${leesbaar} (${datum})`;
-}
-
-function categorieNaam(aanvraag: Aanvraag): string {
-  return getCategorie(aanvraag.categorie)?.naam ?? aanvraag.categorie;
-}
-
-function dienstNaam(aanvraag: Aanvraag): string | undefined {
-  if (aanvraag.dienst === undefined) return undefined;
-  return (
-    getDienst(aanvraag.categorie, aanvraag.dienst)?.naam ?? aanvraag.dienst
-  );
-}
-
-/** Laat regels zonder waarde weg. */
-function regels(...lijst: Array<[string, string | undefined]>): Regel[] {
-  return lijst.flatMap(([label, waarde]) =>
-    waarde === undefined ? [] : [{ label, waarde }],
-  );
-}
-
-/**
- * De projectgegevens. Met `ontbrekend` (de interne mail) staat elk leeg
- * projectveld erbij als "niet ingevuld", zodat SignUp ziet wat er na te
- * vragen is; de bevestiging aan de klant toont alleen wat is ingevuld.
- */
-function projectRegels(
-  aanvraag: Aanvraag,
-  opties: { ontbrekend?: boolean } = {},
-): Regel[] {
-  const formulier = getCategorie(aanvraag.categorie)?.formulier;
-  const velden =
-    opties.ontbrekend && formulier !== undefined
-      ? detailVelden(formulier)
-      : Object.keys(aanvraag.details);
-  const details = velden.map((veld) => {
-    const info = detailLabels[veld] ?? { label: veld };
-    const waarde = aanvraag.details[veld];
-    if (waarde === undefined)
-      return { label: info.label, waarde: "niet ingevuld" };
-    const tekst = typeof waarde === "number" ? formatGetal(waarde) : waarde;
-    return {
-      label: info.label,
-      waarde: info.eenheid ? `${tekst} ${info.eenheid}` : tekst,
-    };
-  });
-  return [
-    ...regels(
-      ["Categorie", categorieNaam(aanvraag)],
-      ["Dienst", dienstNaam(aanvraag)],
-    ),
-    ...details,
-  ];
-}
-
-function afspraakRegels(aanvraag: Aanvraag): Regel[] {
-  const afspraak = aanvraag.afspraak;
-  if (afspraak === undefined) {
-    return [{ label: "Afspraakverzoek", waarde: "geen" }];
-  }
-  return regels(
-    [
-      "Waar",
-      afspraak.locatie === "locatie" ? "op locatie" : "in de werkplaats",
-    ],
-    ["Voorkeursdatum", formatDatum(afspraak.datum)],
-    ["Dagdeel", afspraak.dagdeel],
-    ["Adres", afspraak.adres],
-  );
 }
 
 function tekstVanBlokken(blokken: Blok[]): string {
@@ -170,13 +72,6 @@ function htmlDocument(inhoud: string): string {
 function enkeleRegel(tekst: string): string {
   return tekst.replace(/\s+/g, " ").trim();
 }
-
-function grootte(bytes: number): string {
-  if (bytes < 1024) return `${bytes} bytes`;
-  if (bytes < 1024 * 1024) return `${formatGetal(Math.round(bytes / 1024))} kB`;
-  return `${formatGetal(Math.round((bytes / (1024 * 1024)) * 10) / 10)} MB`;
-}
-
 /** Het agendabestand bij een afspraakverzoek, als bijlage; zonder afspraak `undefined`. */
 function agendaBijlage(aanvraag: Aanvraag, nu: Date): Bijlage | undefined {
   const ics = maakAfspraakIcs(aanvraag, { nu });

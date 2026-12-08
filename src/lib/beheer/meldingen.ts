@@ -104,6 +104,49 @@ export const meldingen = {
     "Je wijzigt je eigen account. Vink aan dat je weet dat je dan geen eigenaar meer bent of geen toegang meer hebt, en probeer het opnieuw.",
   ),
   "wijzigen-mislukt": fout("Dat lukte niet. Probeer het opnieuw."),
+  // Aanvragen
+  "geen-toegang": fout(
+    "Je hebt geen toegang (meer). Log opnieuw in met je code-app.",
+  ),
+  "aanvraag-onbekend": fout("Deze aanvraag bestaat niet (meer)."),
+  "status-gewijzigd": gelukt("De status is gewijzigd."),
+  "status-ongewijzigd": gelukt("De status was al zo. Er is niets gewijzigd."),
+  "status-ongeldig": fout("Kies een status uit de lijst.", "status"),
+  "status-conflict": fout(
+    "Iemand anders heeft de status net gewijzigd. Bekijk de nieuwe status en de tijdlijn, en kies dan opnieuw.",
+  ),
+  "spam-gemarkeerd": gelukt("De aanvraag is gemarkeerd als spam."),
+  "spam-vrijgegeven": gelukt(
+    "De aanvraag is vrijgegeven en staat weer tussen de gewone aanvragen.",
+  ),
+  "spam-al-gemarkeerd": gelukt(
+    "De aanvraag stond al als spam. Er is niets gewijzigd.",
+  ),
+  "spam-al-vrijgegeven": gelukt(
+    "De aanvraag stond al niet als spam. Er is niets gewijzigd.",
+  ),
+  "spam-conflict": fout(
+    "Iemand anders heeft dit net gewijzigd. Bekijk de aanvraag en probeer het opnieuw.",
+  ),
+  "notitie-toegevoegd": gelukt("Je notitie is toegevoegd."),
+  "notitie-leeg": fout("Schrijf een notitie.", "tekst"),
+  "notitie-te-lang": fout(
+    "Een notitie mag hooguit 10.000 tekens hebben.",
+    "tekst",
+  ),
+  "mail-afgehandeld": gelukt("De mislukte mail is afgehandeld."),
+  "mail-al-afgehandeld": gelukt(
+    "Deze mail was al afgehandeld, bijvoorbeeld door een collega.",
+  ),
+  "mail-schijf-mislukt": fout(
+    "De mail staat als afgehandeld, maar de markering op de server kon niet worden weggehaald. Probeer het opnieuw; lukt het niet, neem dan contact op met de ontwikkelaar.",
+  ),
+  "aanvraag-mislukt": fout(
+    "Dat lukte niet. Probeer het opnieuw; lukt het niet, neem dan contact op met de ontwikkelaar.",
+  ),
+  "download-mislukt": fout(
+    "Het bestand kon niet worden opgehaald. Probeer het opnieuw.",
+  ),
 } as const satisfies Record<string, Melding>;
 
 export type MeldingCode = keyof typeof meldingen;
