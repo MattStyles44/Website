@@ -6,6 +6,7 @@
  */
 import { defineConfig, devices } from "@playwright/test";
 
+import { e2eDataDir } from "./e2e/data";
 import { lokaleSupabase } from "./e2e/doel";
 
 const poort = 3100;
@@ -38,6 +39,8 @@ export default defineConfig({
       SUPABASE_URL: supabase.url,
       SUPABASE_PUBLISHABLE_KEY: supabase.publishable,
       SUPABASE_SECRET_KEY: supabase.geheim,
+      // Aanvragen op schijf, voor het afhandelen van een mislukte mail.
+      DATA_DIR: e2eDataDir,
     },
   },
 });
