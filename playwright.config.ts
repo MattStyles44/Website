@@ -28,9 +28,13 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${poort}`,
     trace: "off",
-    // Nederlandse browser: datumvelden als dd-mm-jjjj, zoals bij SignUp.
+    // Nederlandse browser, zoals bij SignUp: taal en tijdzone, en datumvelden
+    // als dd-mm-jjjj (die volgen de taal van het browserproces, LANG).
     locale: "nl-NL",
     timezoneId: "Europe/Amsterdam",
+    launchOptions: {
+      env: { ...process.env, LANG: "nl_NL.UTF-8", LANGUAGE: "nl_NL" },
+    },
     screenshot: "off",
     video: "off",
   },
