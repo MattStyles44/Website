@@ -3,7 +3,10 @@
  * supabase/migrations/…_maandcijfers.sql).
  *
  * - Vastleggen (de server, met de geheime sleutel): elke dag de afgesloten
- *   maanden waarvan alle aanvragen er nog zijn (de laatste 11), met precies
+ *   maanden waarvan alle aanvragen er nog zijn (de laatste 11), maar pas
+ *   vanaf de maand van de eerste aanvraag of klik (haalStartMaand): van
+ *   vóór de livegang zijn er geen cijfers, en een rij met nullen zou op de
+ *   pagina "onder het doel" lijken. Met precies
  *   dezelfde berekening als de pagina: haalCijferGegevens, berekenCijfers en
  *   berekenKlikken. Eén implementatie, dus de vastgelegde en de live cijfers
  *   kunnen niet uit elkaar lopen. Idempotent (upsert op de maand). Een maand
@@ -11,6 +14,8 @@
  *   wordt niet meer overschreven: hij blijft zoals hij het laatst was.
  * - Lezen (de pagina, met de sessie van de beheerder): maanden die ouder
  *   zijn dan de bewaartermijn komen hieruit, nieuwere live uit de aanvragen.
+ *   De klikken komen altijd live uit klik_tellingen (die blijft bestaan);
+ *   de kolom klikken is een reservekopie.
  *
  * Eis voor het opruimen (fase 6): een maand moet zijn vastgelegd vóórdat de
  * eerste aanvraag eruit wordt verwijderd. Roep legMaandcijfersVast() aan
@@ -24,13 +29,12 @@ import {
   maandPlus,
   maandVan,
   standaardAantalMaanden,
-  type KlikMaand,
   type KlikRij,
   type MaandCijfer,
   type Periode,
 } from "@/lib/beheer/cijfers";
 import { alleRijen, haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
-import { isKlikPlek, klikSoorten, type KlikSoort } from "@/lib/klikken";
+import type { KlikSoort } from "@/lib/klikken";
 
 /** Een rij in maandcijfers. */
 export interface MaandcijferRij {
@@ -87,32 +91,21 @@ export function naarMaandcijferRij(
   };
 }
 
-/** Een rij uit maandcijfers terug als maand en klikken (voor de pagina). */
-export function uitMaandcijferRij(rij: MaandcijferRij): {
-  maand: MaandCijfer;
-  klikken: KlikMaand;
-} {
+/** Een rij uit maandcijfers terug als maand (voor de pagina). */
+export function uitMaandcijferRij(rij: MaandcijferRij): MaandCijfer {
   const maand = rij.maand.slice(0, 7);
-  const som = (soort: KlikSoort) =>
-    Object.values(rij.klikken[soort] ?? {}).reduce(
-      (totaal, aantal) => totaal + aantal,
-      0,
-    );
   return {
-    maand: {
-      maand,
-      lopend: false,
-      aanvragen: rij.aanvragen,
-      groteKlussen: rij.grote_klussen,
-      spam: rij.spam,
-      gewonnen: rij.gewonnen,
-      verloren: rij.verloren,
-      open: rij.open,
-      reactieOpTijd: rij.reactie_op_tijd,
-      reactieBeoordeeld: rij.reactie_beoordeeld,
-      perCategorie: { ...rij.per_categorie },
-    },
-    klikken: { maand, whatsapp: som("whatsapp"), telefoon: som("telefoon") },
+    maand,
+    lopend: false,
+    aanvragen: rij.aanvragen,
+    groteKlussen: rij.grote_klussen,
+    spam: rij.spam,
+    gewonnen: rij.gewonnen,
+    verloren: rij.verloren,
+    open: rij.open,
+    reactieOpTijd: rij.reactie_op_tijd,
+    reactieBeoordeeld: rij.reactie_beoordeeld,
+    perCategorie: { ...rij.per_categorie },
   };
 }
 
@@ -129,11 +122,18 @@ export async function legMaandcijfersVast(
 ): Promise<Vastleggen> {
   const periode = vastTeLeggen(nu);
   try {
-    const gegevens = await haalCijferGegevens(client, periode);
-    if (gegevens.soort === "mislukt") {
+    const [gegevens, start] = await Promise.all([
+      haalCijferGegevens(client, periode),
+      haalStartMaand(client),
+    ]);
+    if (gegevens.soort === "mislukt" || start.soort === "mislukt") {
       return { soort: "mislukt", fout: "gegevens ophalen mislukte" };
     }
-    const maanden = maandenTussen(periode.van, periode.tot);
+    const maanden = maandenVanaf(
+      maandenTussen(periode.van, periode.tot),
+      start.maand,
+    );
+    if (maanden.length === 0) return { soort: "gelukt", maanden };
     const cijfers = berekenCijfers({
       aanvragen: gegevens.aanvragen,
       reacties: gegevens.reacties,
@@ -182,38 +182,80 @@ export async function haalMaandcijfers(
     : { soort: "gelukt", rijen };
 }
 
-/** De vroegste vastgelegde maand (JJJJ-MM), of `undefined`. */
-export async function vroegsteMaandcijfer(
-  client: SupabaseClient,
-): Promise<string | undefined> {
-  const { data, error } = await client
-    .from("maandcijfers")
-    .select("maand")
-    .order("maand", { ascending: true })
-    .limit(1)
-    .returns<{ maand: string }[]>();
-  if (error) {
-    console.error(`Beheer: maandcijfers opvragen mislukte (${error.message}).`);
-    return undefined;
-  }
-  return data[0]?.maand.slice(0, 7);
+/** Alleen de maanden vanaf `start` (zonder start: geen). */
+export function maandenVanaf(
+  maanden: readonly string[],
+  start: string | undefined,
+): string[] {
+  return start === undefined ? [] : maanden.filter((maand) => maand >= start);
 }
 
 /**
- * De vastgelegde klikken als rijen zoals in klik_tellingen (op de 1e van de
- * maand), zodat berekenKlikken ze samen met de live rijen kan tellen.
+ * De vroegste maand (JJJJ-MM) van de momenten (tijdstip, dag of maand), of
+ * `undefined` zonder momenten.
  */
-export function klikRijenUit(rijen: readonly MaandcijferRij[]): KlikRij[] {
-  return rijen.flatMap((rij) =>
-    klikSoorten.flatMap((soort) =>
-      Object.entries(rij.klikken[soort] ?? {}).map(([plek, aantal]) => ({
-        dag: rij.maand,
-        soort,
-        plek: isKlikPlek(plek) ? plek : "onbekend",
-        aantal,
-      })),
-    ),
-  );
+export function vroegsteMaand(momenten: {
+  ontvangen?: string | undefined;
+  dag?: string | undefined;
+  maand?: string | undefined;
+}): string | undefined {
+  const maanden = [
+    momenten.ontvangen === undefined ? undefined : maandVan(momenten.ontvangen),
+    momenten.dag?.slice(0, 7),
+    momenten.maand?.slice(0, 7),
+  ].filter((maand): maand is string => maand !== undefined);
+  return maanden.length === 0 ? undefined : maanden.sort()[0];
+}
+
+export type StartMaand =
+  { soort: "gelukt"; maand: string | undefined } | { soort: "mislukt" };
+
+/**
+ * De maand waarin de cijfers beginnen: die van de eerste aanvraag (ook
+ * spam), de eerste klik of de eerste vastgelegde maand met aanvragen.
+ * Maanden daarvóór hebben geen gegevens (vóór de livegang), geen nullen.
+ * `maand` is `undefined` als er nog niets is. Werkt met de sessie van een
+ * beheerder en met de geheime sleutel.
+ */
+export async function haalStartMaand(
+  client: SupabaseClient,
+): Promise<StartMaand> {
+  const [aanvraag, klik, vastgelegd] = await Promise.all([
+    client
+      .from("aanvragen")
+      .select("ontvangen")
+      .order("ontvangen", { ascending: true })
+      .limit(1)
+      .returns<{ ontvangen: string }[]>(),
+    client
+      .from("klik_tellingen")
+      .select("dag")
+      .order("dag", { ascending: true })
+      .limit(1)
+      .returns<{ dag: string }[]>(),
+    client
+      .from("maandcijfers")
+      .select("maand")
+      .or("aanvragen.gt.0,spam.gt.0")
+      .order("maand", { ascending: true })
+      .limit(1)
+      .returns<{ maand: string }[]>(),
+  ]);
+  const fout = aanvraag.error ?? klik.error ?? vastgelegd.error;
+  if (fout) {
+    console.error(
+      `Beheer: begin van de cijfers opvragen mislukte (${fout.message}).`,
+    );
+    return { soort: "mislukt" };
+  }
+  return {
+    soort: "gelukt",
+    maand: vroegsteMaand({
+      ontvangen: aanvraag.data?.[0]?.ontvangen,
+      dag: klik.data?.[0]?.dag,
+      maand: vastgelegd.data?.[0]?.maand,
+    }),
+  };
 }
 
 /**

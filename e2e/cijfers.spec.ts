@@ -203,22 +203,28 @@ test("maanden van vóór de bewaartermijn komen uit de maandcijfers", async ({
   if (error) throw error;
   try {
     await logVolledigIn(page, eigenaar);
-    await page.goto(`/beheer/cijfers?van=${oud}&tot=${maand(0)}`);
+    // Een maand eerder dan de oudste vastgelegde maand: vóór de start.
+    const ervoor = maand(15);
+    await page.goto(`/beheer/cijfers?van=${ervoor}&tot=${maand(0)}`);
     const perMaand = page.getByRole("table", { name: "Aanvragen per maand" });
-    await expect(perMaand.locator("tbody tr")).toHaveCount(15);
-    const rij = perMaand.locator("tbody tr").last();
+    await expect(perMaand.locator("tbody tr")).toHaveCount(16);
+    const rij = perMaand.locator("tbody tr").nth(14);
     await expect(rij).toContainText("vastgelegd");
     await expect(rij).toContainText("21");
     await expect(rij).toContainText("Binnen het doel");
     await expect(rij).toContainText("18 van 20");
     // Maanden ertussen zonder vastgelegde cijfers.
     await expect(perMaand.getByText("niet bewaard").first()).toBeVisible();
-    await expect(
-      page
-        .getByRole("table", { name: "Klikken per maand" })
-        .locator("tbody tr")
-        .last(),
-    ).toContainText("7");
+    // Vóór de eerste aanvraag of klik: geen gegevens, geen 0 onder het doel.
+    const eerste = perMaand.locator("tbody tr").last();
+    await expect(eerste).toContainText("geen gegevens");
+    await expect(eerste).not.toContainText("Onder het doel");
+    // Klikken komen live uit klik_tellingen, niet uit maandcijfers.
+    const klikRij = page
+      .getByRole("table", { name: "Klikken per maand" })
+      .locator("tbody tr")
+      .nth(14);
+    await expect(klikRij.locator("td").first()).toHaveText("0");
   } finally {
     await verwijderMaandcijfers(lokaleSupabase().db, [`${oud}-01`]);
   }

@@ -1,9 +1,10 @@
 /**
  * De onderdelen van /beheer/cijfers, als Server Components zonder
- * JavaScript: tabellen met een caption en kopcellen met scope, en balken in
- * CSS. Een balk staat altijd naast het getal als tekst (en is voor
- * schermlezers verborgen), zodat niets alleen met kleur of lengte wordt
- * gezegd.
+ * JavaScript: vanaf `sm` tabellen met een caption en kopcellen met scope,
+ * daaronder per rij een kaart met een definitielijst (geen horizontaal
+ * scrollen). Balken in CSS; een balk staat altijd naast het getal als tekst
+ * (en is voor schermlezers verborgen), zodat niets alleen met kleur of
+ * lengte wordt gezegd. Getallen in de Nederlandse notatie (getalTekst).
  */
 import type { ReactNode } from "react";
 
@@ -24,10 +25,11 @@ import {
 import {
   dienstNaam,
   duurTekst,
+  getalTekst,
   procentTekst,
 } from "@/lib/beheer/cijfer-weergave";
 import { aanvraagStatussen, statusNamen } from "@/lib/beheer/filters";
-import type { MaandRegel } from "@/lib/beheer/overzicht";
+import { voorStart, type MaandRegel } from "@/lib/beheer/overzicht";
 import { beheerPaden } from "@/lib/beheer/paden";
 import { klikPlekNamen, klikSoortNamen } from "@/lib/klikken";
 import { cn } from "@/lib/utils";
@@ -43,17 +45,18 @@ export function Balk({
   max: number;
   /** Verticale lijntjes, bijv. de grenzen van het doel. */
   markeringen?: readonly number[];
-  children: ReactNode;
+  /** De tekst naast de balk; standaard de waarde als getal. */
+  children?: ReactNode;
 }) {
   const breedte = max > 0 ? Math.min(100, (waarde / max) * 100) : 0;
   return (
-    <div className="flex min-w-40 items-center gap-3">
-      <span className="w-14 shrink-0 text-right font-semibold tabular-nums">
-        {children}
+    <div className="flex items-center gap-3">
+      <span className="w-10 shrink-0 text-right font-semibold tabular-nums">
+        {children ?? getalTekst(waarde)}
       </span>
       <span
         aria-hidden="true"
-        className="relative h-4 flex-1 overflow-hidden rounded-full bg-vlak"
+        className="relative h-4 min-w-0 flex-1 overflow-hidden rounded-full bg-vlak"
       >
         <span
           className="absolute inset-y-0 left-0 rounded-full bg-blauw"
@@ -71,36 +74,151 @@ export function Balk({
   );
 }
 
-/** Een tabel die op een smal scherm horizontaal scrolt, met toetsenbord. */
-function TabelVlak({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      role="region"
-      aria-label={label}
-      tabIndex={0}
-      className="-mx-1 overflow-x-auto px-1 pb-1"
-    >
-      {children}
-    </div>
-  );
-}
-
 const tabelKlassen = "w-full border-collapse text-left";
 const kopKlassen =
   "border-b-2 border-rand px-3 py-2 align-bottom font-semibold first:pl-0";
 const celKlassen = "border-b border-vlak px-3 py-2 align-middle first:pl-0";
+const titelKlassen = "font-display text-xl font-bold";
 
-function Caption({ children }: { children: ReactNode }) {
+export interface Kolom {
+  kop: string;
+  /** Een korte uitleg onder de kop (in de tabel) of achter de term (kaart). */
+  toelichting?: string;
+  /** De kolom met een balk krijgt de meeste ruimte. */
+  balk?: boolean;
+}
+
+export interface TabelRegel {
+  sleutel: string;
+  titel: ReactNode;
+  ondertitel?: ReactNode;
+  /** Eén cel per kolom; of `leeg` als er voor deze rij niets te tonen is. */
+  cellen?: readonly ReactNode[];
+  leeg?: ReactNode;
+}
+
+/**
+ * Een tabel vanaf `sm`, en daaronder dezelfde rijen als kaarten: per rij de
+ * titel en een definitielijst met de koppen als termen. De versie die niet
+ * past, is verborgen (display: none), dus ook voor schermlezers: er wordt
+ * niets dubbel voorgelezen. De tabel heeft een caption (geen aria-label
+ * ernaast); de kaartenlijst heet naar zijn eigen kop.
+ */
+export function CijferTabel({
+  id,
+  titel,
+  rijKop,
+  kolommen,
+  regels,
+}: {
+  /** Uniek op de pagina: voor de kop van de kaartenlijst. */
+  id: string;
+  titel: string;
+  rijKop: string;
+  kolommen: readonly Kolom[];
+  regels: readonly TabelRegel[];
+}) {
   return (
-    <caption className="mb-3 text-left font-display text-xl font-bold">
-      {children}
-    </caption>
+    <>
+      <table className={cn(tabelKlassen, "hidden sm:table")}>
+        <caption className={cn(titelKlassen, "mb-3 text-left")}>
+          {titel}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col" className={kopKlassen}>
+              {rijKop}
+            </th>
+            {kolommen.map((kolom) => (
+              <th
+                key={kolom.kop}
+                scope="col"
+                className={cn(kopKlassen, kolom.balk && "w-2/5")}
+              >
+                {kolom.kop}
+                {kolom.toelichting ? (
+                  <span className="block text-sm font-normal text-inkt-zacht">
+                    {kolom.toelichting}
+                  </span>
+                ) : null}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {regels.map((regel) => (
+            <tr key={regel.sleutel}>
+              <th scope="row" className={cn(celKlassen, "font-normal")}>
+                <span className="block font-semibold">{regel.titel}</span>
+                {regel.ondertitel ? (
+                  <span className="block text-sm text-inkt-zacht">
+                    {regel.ondertitel}
+                  </span>
+                ) : null}
+              </th>
+              {regel.cellen === undefined ? (
+                <td
+                  colSpan={kolommen.length}
+                  className={cn(celKlassen, "text-inkt-zacht")}
+                >
+                  {regel.leeg}
+                </td>
+              ) : (
+                regel.cellen.map((cel, index) => (
+                  <td
+                    key={kolommen[index]?.kop ?? index}
+                    className={cn(celKlassen, "tabular-nums")}
+                  >
+                    {cel}
+                  </td>
+                ))
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex flex-col gap-3 sm:hidden">
+        <h3 id={`${id}-kop`} className={titelKlassen}>
+          {titel}
+        </h3>
+        <ul aria-labelledby={`${id}-kop`} className="flex flex-col gap-3">
+          {regels.map((regel) => (
+            <li
+              key={regel.sleutel}
+              className="flex flex-col gap-2 rounded-veld border-2 border-vlak p-4"
+            >
+              <p>
+                <span className="block font-semibold">{regel.titel}</span>
+                {regel.ondertitel ? (
+                  <span className="block text-sm text-inkt-zacht">
+                    {regel.ondertitel}
+                  </span>
+                ) : null}
+              </p>
+              {regel.cellen === undefined ? (
+                <p className="text-inkt-zacht">{regel.leeg}</p>
+              ) : (
+                <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 gap-y-2">
+                  {kolommen.map((kolom, index) => (
+                    <div key={kolom.kop} className="contents">
+                      <dt className="text-inkt-zacht">
+                        {kolom.kop}
+                        {kolom.toelichting ? (
+                          <span className="block text-sm">
+                            {kolom.toelichting}
+                          </span>
+                        ) : null}
+                      </dt>
+                      <dd className="tabular-nums">{regel.cellen?.[index]}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
   );
 }
 
@@ -169,87 +287,63 @@ function DoelTekst({ maand }: { maand: MaandCijfer }) {
   );
 }
 
+const bronTeksten: Record<MaandRegel["bron"], string | undefined> = {
+  live: undefined,
+  vastgelegd: "vastgelegd",
+  ontbreekt: "niet bewaard",
+  "geen-gegevens": "geen gegevens",
+};
+
 export function MaandTabel({ maanden }: { maanden: readonly MaandRegel[] }) {
   const max = Math.max(
     doelPerMaand.max + 5,
     ...maanden.map((regel) => regel.cijfer?.aanvragen ?? 0),
   );
   return (
-    <TabelVlak label="Aanvragen per maand">
-      <table className={tabelKlassen}>
-        <Caption>Aanvragen per maand</Caption>
-        <thead>
-          <tr>
-            <th scope="col" className={kopKlassen}>
-              Maand
-            </th>
-            <th scope="col" className={cn(kopKlassen, "min-w-56")}>
-              Aanvragen
-              <span className="block text-sm font-normal text-inkt-zacht">
-                lijntjes: doel {doelPerMaand.min} tot {doelPerMaand.max}
-              </span>
-            </th>
-            <th scope="col" className={kopKlassen}>
-              Grote klussen
-            </th>
-            <th scope="col" className={kopKlassen}>
-              Doel ({doelPerMaand.min}–{doelPerMaand.max})
-            </th>
-            <th scope="col" className={kopKlassen}>
-              Reactie binnen 24 uur
-            </th>
-            <th scope="col" className={kopKlassen}>
-              Spam (apart)
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {[...maanden].reverse().map(({ maand, bron, cijfer }) => (
-            <tr key={maand}>
-              <th scope="row" className={cn(celKlassen, "font-normal")}>
-                <span className="block font-semibold">{maandNaam(maand)}</span>
-                {bron === "live" ? null : (
-                  <span className="block text-sm text-inkt-zacht">
-                    {bron === "vastgelegd" ? "vastgelegd" : "niet bewaard"}
-                  </span>
-                )}
-              </th>
-              {cijfer === undefined ? (
-                <td colSpan={5} className={cn(celKlassen, "text-inkt-zacht")}>
-                  Geen cijfers: deze maand is niet vastgelegd.
-                </td>
-              ) : (
-                <>
-                  <td className={celKlassen}>
-                    <Balk
-                      waarde={cijfer.aanvragen}
-                      max={max}
-                      markeringen={[doelPerMaand.min, doelPerMaand.max]}
-                    >
-                      {cijfer.aanvragen}
-                    </Balk>
-                  </td>
-                  <td className={cn(celKlassen, "tabular-nums")}>
-                    {cijfer.groteKlussen}
-                  </td>
-                  <td className={celKlassen}>
-                    <DoelTekst maand={cijfer} />
-                  </td>
-                  <td className={cn(celKlassen, "tabular-nums")}>
-                    {cijfer.reactieBeoordeeld === 0
-                      ? "–"
-                      : `${cijfer.reactieOpTijd} van ${cijfer.reactieBeoordeeld}`}
-                  </td>
-                  <td className={cn(celKlassen, "tabular-nums")}>
-                    {cijfer.spam}
-                  </td>
-                </>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TabelVlak>
+    <CijferTabel
+      id="per-maand"
+      titel="Aanvragen per maand"
+      rijKop="Maand"
+      kolommen={[
+        {
+          kop: "Aanvragen",
+          toelichting: `lijntjes: doel ${doelPerMaand.min} tot ${doelPerMaand.max}`,
+          balk: true,
+        },
+        { kop: "Grote klussen" },
+        { kop: `Doel (${doelPerMaand.min}–${doelPerMaand.max})` },
+        { kop: "Reactie binnen 24 uur" },
+        { kop: "Spam (apart)" },
+      ]}
+      regels={[...maanden].reverse().map(({ maand, bron, cijfer }) => ({
+        sleutel: maand,
+        titel: maandNaam(maand),
+        ondertitel: bronTeksten[bron],
+        ...(cijfer === undefined
+          ? {
+              leeg:
+                bron === "geen-gegevens"
+                  ? "Geen gegevens: van vóór de eerste aanvraag of klik."
+                  : "Geen cijfers: deze maand is niet vastgelegd.",
+            }
+          : {
+              cellen: [
+                <Balk
+                  key="aanvragen"
+                  waarde={cijfer.aanvragen}
+                  max={max}
+                  markeringen={[doelPerMaand.min, doelPerMaand.max]}
+                />,
+                getalTekst(cijfer.groteKlussen),
+                <DoelTekst key="doel" maand={cijfer} />,
+                cijfer.reactieBeoordeeld === 0
+                  ? "–"
+                  : `${getalTekst(cijfer.reactieOpTijd)} van ${getalTekst(cijfer.reactieBeoordeeld)}`,
+                getalTekst(cijfer.spam),
+              ],
+            }),
+      }))}
+    />
   );
 }
 
@@ -262,54 +356,29 @@ export function DienstTabel({
 }) {
   const max = Math.max(1, ...diensten.map((regel) => regel.aanvragen));
   return (
-    <TabelVlak label="Aanvragen per dienst">
-      <table className={tabelKlassen}>
-        <Caption>Per categorie en dienst</Caption>
-        <thead>
-          <tr>
-            <th scope="col" className={kopKlassen}>
-              Dienst
-            </th>
-            <th scope="col" className={cn(kopKlassen, "min-w-48")}>
-              Aanvragen
-            </th>
-            <th scope="col" className={kopKlassen}>
-              Grote klussen
-            </th>
-            <th scope="col" className={kopKlassen}>
-              Aandeel grote klussen
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {diensten.map((regel) => (
-            <tr key={`${regel.categorie}/${regel.dienst ?? ""}`}>
-              <th scope="row" className={cn(celKlassen, "font-normal")}>
-                <span className="block font-semibold">
-                  {regel.dienst === null
-                    ? "Geen dienst gekozen"
-                    : dienstNaam(regel.categorie, regel.dienst)}
-                </span>
-                <span className="block text-sm text-inkt-zacht">
-                  {dienstNaam(regel.categorie, null)}
-                </span>
-              </th>
-              <td className={celKlassen}>
-                <Balk waarde={regel.aanvragen} max={max}>
-                  {regel.aanvragen}
-                </Balk>
-              </td>
-              <td className={cn(celKlassen, "tabular-nums")}>
-                {regel.groteKlussen}
-              </td>
-              <td className={cn(celKlassen, "tabular-nums")}>
-                {procentTekst(regel.groteKlussen / regel.aanvragen)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TabelVlak>
+    <CijferTabel
+      id="per-dienst"
+      titel="Per categorie en dienst"
+      rijKop="Dienst"
+      kolommen={[
+        { kop: "Aanvragen", balk: true },
+        { kop: "Grote klussen" },
+        { kop: "Aandeel grote klussen" },
+      ]}
+      regels={diensten.map((regel) => ({
+        sleutel: `${regel.categorie}/${regel.dienst ?? ""}`,
+        titel:
+          regel.dienst === null
+            ? "Geen dienst gekozen"
+            : dienstNaam(regel.categorie, regel.dienst),
+        ondertitel: dienstNaam(regel.categorie, null),
+        cellen: [
+          <Balk key="aanvragen" waarde={regel.aanvragen} max={max} />,
+          getalTekst(regel.groteKlussen),
+          procentTekst(regel.groteKlussen / regel.aanvragen),
+        ],
+      }))}
+    />
   );
 }
 
@@ -320,35 +389,23 @@ export function StatusTabel({ cijfers }: { cijfers: Cijfers }) {
   const { conversie } = cijfers;
   return (
     <div className="flex flex-col gap-4">
-      <TabelVlak label="Aanvragen per status">
-        <table className={tabelKlassen}>
-          <Caption>Per status</Caption>
-          <thead>
-            <tr>
-              <th scope="col" className={kopKlassen}>
-                Status
-              </th>
-              <th scope="col" className={cn(kopKlassen, "min-w-48")}>
-                Aanvragen
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {aanvraagStatussen.map((status) => (
-              <tr key={status}>
-                <th scope="row" className={cn(celKlassen, "font-semibold")}>
-                  {statusNamen[status]}
-                </th>
-                <td className={celKlassen}>
-                  <Balk waarde={cijfers.statussen[status]} max={max}>
-                    {cijfers.statussen[status]}
-                  </Balk>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TabelVlak>
+      <CijferTabel
+        id="per-status"
+        titel="Per status"
+        rijKop="Status"
+        kolommen={[{ kop: "Aanvragen", balk: true }]}
+        regels={aanvraagStatussen.map((status) => ({
+          sleutel: status,
+          titel: statusNamen[status],
+          cellen: [
+            <Balk
+              key="aanvragen"
+              waarde={cijfers.statussen[status]}
+              max={max}
+            />,
+          ],
+        }))}
+      />
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
         <dt className="font-semibold">Conversie</dt>
         <dd>
@@ -357,14 +414,17 @@ export function StatusTabel({ cijfers }: { cijfers: Cijfers }) {
           ) : (
             <>
               <strong>{procentTekst(conversie.aandeel)}</strong>:{" "}
-              {conversie.gewonnen} gewonnen van {conversie.n} afgerond (n ={" "}
-              {conversie.n}, {conversie.verloren} verloren)
+              {getalTekst(conversie.gewonnen)} gewonnen van{" "}
+              {getalTekst(conversie.n)} afgerond (n = {getalTekst(conversie.n)},{" "}
+              {getalTekst(conversie.verloren)} verloren)
             </>
           )}
         </dd>
         <dt className="font-semibold">Nog open</dt>
         <dd>
-          {cijfers.open === 1 ? "1 aanvraag" : `${cijfers.open} aanvragen`}{" "}
+          {cijfers.open === 1
+            ? "1 aanvraag"
+            : `${getalTekst(cijfers.open)} aanvragen`}{" "}
           (nieuw, in behandeling of offerte verstuurd; telt niet mee in de
           conversie)
         </dd>
@@ -393,54 +453,32 @@ export function ReactieOverzicht({ reactie }: { reactie: ReactieCijfers }) {
         ) : (
           <>
             <strong>{procentTekst(reactie.aandeel)}</strong> binnen 24 uur op
-            werkdagen ({reactie.opTijd} van {reactie.beoordeeld})
+            werkdagen ({getalTekst(reactie.opTijd)} van{" "}
+            {getalTekst(reactie.beoordeeld)})
           </>
         )}
       </p>
-      <TabelVlak label="Reactietijd">
-        <table className={tabelKlassen}>
-          <Caption>Eerste reactie</Caption>
-          <thead>
-            <tr>
-              <th scope="col" className={kopKlassen}>
-                Uitkomst
-              </th>
-              <th scope="col" className={cn(kopKlassen, "min-w-48")}>
-                Aanvragen
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {regels.map((regel) => (
-              <tr key={regel.label}>
-                <th scope="row" className={cn(celKlassen, "font-semibold")}>
-                  {regel.label}
-                </th>
-                <td className={celKlassen}>
-                  <Balk waarde={regel.waarde} max={max}>
-                    {regel.waarde}
-                  </Balk>
-                </td>
-              </tr>
-            ))}
-            <tr>
-              <th scope="row" className={cn(celKlassen, "font-normal")}>
-                <span className="block font-semibold">
-                  Nog binnen de termijn
-                </span>
-                <span className="block text-sm text-inkt-zacht">
-                  apart, telt nog niet mee
-                </span>
-              </th>
-              <td className={celKlassen}>
-                <Balk waarde={reactie.binnenTermijn} max={max}>
-                  {reactie.binnenTermijn}
-                </Balk>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </TabelVlak>
+      <CijferTabel
+        id="reactie"
+        titel="Eerste reactie"
+        rijKop="Uitkomst"
+        kolommen={[{ kop: "Aanvragen", balk: true }]}
+        regels={[
+          ...regels.map((regel) => ({
+            sleutel: regel.label,
+            titel: regel.label,
+            cellen: [<Balk key="aanvragen" waarde={regel.waarde} max={max} />],
+          })),
+          {
+            sleutel: "binnen-termijn",
+            titel: "Nog binnen de termijn",
+            ondertitel: "apart, telt nog niet mee",
+            cellen: [
+              <Balk key="aanvragen" waarde={reactie.binnenTermijn} max={max} />,
+            ],
+          },
+        ]}
+      />
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
         <dt className="font-semibold">Mediane reactietijd</dt>
         <dd>
@@ -458,7 +496,14 @@ export function ReactieOverzicht({ reactie }: { reactie: ReactieCijfers }) {
 
 // Klikken ---------------------------------------------------------------------
 
-export function KlikOverzicht({ klikken }: { klikken: KlikCijfers }) {
+export function KlikOverzicht({
+  klikken,
+  start,
+}: {
+  klikken: KlikCijfers;
+  /** De eerste maand met gegevens: maanden daarvóór zonder cijfers. */
+  start: string | undefined;
+}) {
   const max = Math.max(
     1,
     ...klikken.maanden.flatMap((maand) => [maand.whatsapp, maand.telefoon]),
@@ -467,81 +512,48 @@ export function KlikOverzicht({ klikken }: { klikken: KlikCijfers }) {
     <div className="flex flex-col gap-6">
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
         <dt className="font-semibold">WhatsApp</dt>
-        <dd>{klikken.totaal.whatsapp}</dd>
+        <dd>{getalTekst(klikken.totaal.whatsapp)}</dd>
         <dt className="font-semibold">Telefoon</dt>
-        <dd>{klikken.totaal.telefoon}</dd>
+        <dd>{getalTekst(klikken.totaal.telefoon)}</dd>
       </dl>
-      <TabelVlak label="Klikken per maand">
-        <table className={tabelKlassen}>
-          <Caption>Klikken per maand</Caption>
-          <thead>
-            <tr>
-              <th scope="col" className={kopKlassen}>
-                Maand
-              </th>
-              <th scope="col" className={cn(kopKlassen, "min-w-48")}>
-                WhatsApp
-              </th>
-              <th scope="col" className={cn(kopKlassen, "min-w-48")}>
-                Telefoon
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...klikken.maanden].reverse().map((maand) => (
-              <tr key={maand.maand}>
-                <th scope="row" className={cn(celKlassen, "font-semibold")}>
-                  {maandNaam(maand.maand)}
-                </th>
-                <td className={celKlassen}>
-                  <Balk waarde={maand.whatsapp} max={max}>
-                    {maand.whatsapp}
-                  </Balk>
-                </td>
-                <td className={celKlassen}>
-                  <Balk waarde={maand.telefoon} max={max}>
-                    {maand.telefoon}
-                  </Balk>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TabelVlak>
+      <CijferTabel
+        id="klikken-per-maand"
+        titel="Klikken per maand"
+        rijKop="Maand"
+        kolommen={[
+          { kop: "WhatsApp", balk: true },
+          { kop: "Telefoon", balk: true },
+        ]}
+        regels={[...klikken.maanden].reverse().map((maand) => ({
+          sleutel: maand.maand,
+          titel: maandNaam(maand.maand),
+          ...(voorStart(maand.maand, start)
+            ? {
+                ondertitel: "geen gegevens",
+                leeg: "Geen gegevens: van vóór de eerste aanvraag of klik.",
+              }
+            : {
+                cellen: [
+                  <Balk key="whatsapp" waarde={maand.whatsapp} max={max} />,
+                  <Balk key="telefoon" waarde={maand.telefoon} max={max} />,
+                ],
+              }),
+        }))}
+      />
       {klikken.plekken.length === 0 ? (
         <p>Nog geen klikken in deze periode.</p>
       ) : (
-        <TabelVlak label="Klikken per plek">
-          <table className={tabelKlassen}>
-            <Caption>Per plek op de site</Caption>
-            <thead>
-              <tr>
-                <th scope="col" className={kopKlassen}>
-                  Plek
-                </th>
-                <th scope="col" className={kopKlassen}>
-                  Soort
-                </th>
-                <th scope="col" className={kopKlassen}>
-                  Klikken
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {klikken.plekken.map((regel) => (
-                <tr key={`${regel.soort}/${regel.plek}`}>
-                  <th scope="row" className={cn(celKlassen, "font-semibold")}>
-                    {klikPlekNamen[regel.plek] ?? regel.plek}
-                  </th>
-                  <td className={celKlassen}>{klikSoortNamen[regel.soort]}</td>
-                  <td className={cn(celKlassen, "tabular-nums")}>
-                    {regel.aantal}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TabelVlak>
+        <CijferTabel
+          id="klikken-per-plek"
+          titel="Per plek op de site"
+          rijKop="Plek"
+          kolommen={[{ kop: "Soort" }, { kop: "Klikken" }]}
+          regels={klikken.plekken.map((regel) => ({
+            sleutel: `${regel.soort}/${regel.plek}`,
+            titel: klikPlekNamen[regel.plek] ?? regel.plek,
+            cellen: [klikSoortNamen[regel.soort], getalTekst(regel.aantal)],
+          }))}
+        />
       )}
       <p className="text-inkt-zacht">
         Geteld zonder cookies en zonder gegevens van de bezoeker, alleen een

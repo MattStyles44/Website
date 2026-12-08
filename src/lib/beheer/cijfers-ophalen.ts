@@ -54,6 +54,29 @@ export async function alleRijen<T>(
   return undefined;
 }
 
+/**
+ * De klikken op WhatsApp en telefoon in de periode, uit klik_tellingen. Die
+ * tabel heeft geen bewaartermijn (er staat niets persoonlijks in), dus de
+ * klikken komen voor elke maand live uit de tellingen.
+ */
+export function haalKlikRijen(
+  client: SupabaseClient,
+  periode: Periode,
+): Promise<KlikRij[] | undefined> {
+  return alleRijen<KlikRij>((van, tot) =>
+    client
+      .from("klik_tellingen")
+      .select(klikKolommen)
+      .gte("dag", `${periode.van}-01`)
+      .lt("dag", `${maandPlus(periode.tot, 1)}-01`)
+      .order("dag", { ascending: true })
+      .order("soort", { ascending: true })
+      .order("plek", { ascending: true })
+      .range(van, tot)
+      .returns<KlikRij[]>(),
+  );
+}
+
 export type CijferGegevens =
   | {
       soort: "gelukt";
@@ -99,18 +122,7 @@ export async function haalCijferGegevens(
         .range(van, tot)
         .returns<CijferReactie[]>(),
     ),
-    alleRijen<KlikRij>((van, tot) =>
-      client
-        .from("klik_tellingen")
-        .select(klikKolommen)
-        .gte("dag", `${periode.van}-01`)
-        .lt("dag", `${maandPlus(periode.tot, 1)}-01`)
-        .order("dag", { ascending: true })
-        .order("soort", { ascending: true })
-        .order("plek", { ascending: true })
-        .range(van, tot)
-        .returns<KlikRij[]>(),
-    ),
+    haalKlikRijen(client, periode),
   ]);
   if (
     aanvragen === undefined ||

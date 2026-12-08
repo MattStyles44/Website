@@ -256,7 +256,11 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
 
   it("pagina: alleen de nodige kolommen, en de cijfers in tabellen", async () => {
     const html = renderToStaticMarkup(await pagina());
-    const aanvragen = client.queries.find((query) => query[0] === "aanvragen");
+    const aanvragen = client.queries.find(
+      (query) =>
+        query[0] === "aanvragen" &&
+        query.some((stap) => (stap as unknown[])[0] === "gte"),
+    );
     const logboek = client.queries.find((query) => query[0] === "logboek");
     expect(aanvragen).toContainEqual([
       "select",
@@ -270,8 +274,18 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
     ]);
     expect(logboek).toContainEqual(["not", "wie", "is", null]);
     const klikken = client.queries.find(
-      (query) => query[0] === "klik_tellingen",
+      (query) =>
+        query[0] === "klik_tellingen" &&
+        query.some((stap) => (stap as unknown[])[0] === "gte"),
     );
+    // Het begin van de cijfers: alleen het eerste tijdstip, geen andere kolommen.
+    expect(
+      client.queries.find(
+        (query) =>
+          query[0] === "aanvragen" &&
+          query.some((stap) => (stap as unknown[])[0] === "limit"),
+      ),
+    ).toContainEqual(["select", "ontvangen"]);
     expect(klikken).toContainEqual(["select", "dag, soort, plek, aantal"]);
     expect(maakServiceClient).not.toHaveBeenCalled();
     expect(html).toContain("<caption");
@@ -284,10 +298,14 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
 
   it("pagina: een kapotte periode valt terug op de laatste 12 maanden", async () => {
     await pagina({ van: "kapot", tot: "2099-99" });
-    const aanvragen = client.queries.find((query) => query[0] === "aanvragen");
-    expect(aanvragen?.some((stap) => (stap as unknown[])[0] === "gte")).toBe(
-      true,
+    const aanvragen = client.queries.filter(
+      (query) => query[0] === "aanvragen",
     );
+    expect(
+      aanvragen.some((query) =>
+        query.some((stap) => (stap as unknown[])[0] === "gte"),
+      ),
+    ).toBe(true);
   });
 
   it("export: CSV als download, zonder cache en zonder persoonsgegevens", async () => {
