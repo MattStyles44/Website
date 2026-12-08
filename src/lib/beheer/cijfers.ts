@@ -328,7 +328,10 @@ export interface Cijfers {
   /** Nieuw, in behandeling of offerte verstuurd. */
   open: number;
   reactie: ReactieCijfers;
-  /** Per aanvraag (geen spam), oudste eerst: voor de export. */
+  /**
+   * Per aanvraag (geen spam), voor de export. De export sorteert ze zelf
+   * (csv.ts), zodat de volgorde van ontvangst niet in het bestand staat.
+   */
   regels: AanvraagCijfer[];
 }
 
@@ -339,7 +342,10 @@ const openStatussen = new Set<AanvraagStatus>([
 ]);
 
 /** De volgorde van categorieën en diensten zoals op de site. */
-function dienstVolgorde(categorie: string, dienst: string | null): number {
+export function dienstVolgorde(
+  categorie: string,
+  dienst: string | null,
+): number {
   const c = categorieen.findIndex((item) => item.slug === categorie);
   const d =
     dienst === null

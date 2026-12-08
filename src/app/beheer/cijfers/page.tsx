@@ -128,9 +128,12 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
                 </div>
                 <p className="text-sm text-inkt-zacht">
                   Per aanvraag de maand, dienst, grote klus, status en
-                  reactietijd, voor {periodeTekst(live.periode)}. Zonder namen,
-                  contactgegevens of nummers. Voor Excel met Nederlandse
-                  instellingen.
+                  reactietijd in hele werkuren, voor{" "}
+                  {periodeTekst(live.periode)}. Zonder namen, contactgegevens,
+                  nummers of tijdstippen, en niet op volgorde van binnenkomst.
+                  Behandel het bestand toch als vertrouwelijk: in een rustige
+                  maand is een regel soms nog aan een klant te koppelen. Voor
+                  Excel met Nederlandse instellingen.
                 </p>
               </div>
             )}
