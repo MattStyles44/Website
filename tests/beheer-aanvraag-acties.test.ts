@@ -394,6 +394,35 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
     expect(client.rpc).toHaveBeenCalledWith("is_beheerder");
   });
 
+  it("niets gevonden en is_beheerder zelf faalt: een foutmelding, geen 'bestaat niet'", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    alsBeheerder([
+      { data: [], error: null },
+      { data: null, error: null },
+      { data: null, error: { message: "verbinding verbroken" } },
+    ]);
+    expect(
+      await doorgestuurdNaar(
+        wijzigAanvraagStatus(
+          formulier({ aanvraag, huidig: "nieuw", status: "gewonnen" }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=aanvraag-mislukt`);
+  });
+
+  it("download: bijlage niet gevonden en is_beheerder faalt: download-mislukt", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    alsBeheerder([
+      { data: null, error: null },
+      { data: null, error: { message: "verbinding verbroken" } },
+    ]);
+    const antwoord = await downloadVerzoek();
+    expect(antwoord.headers.get("location")).toBe(
+      `/beheer/aanvragen/${aanvraag}?melding=download-mislukt`,
+    );
+    expect(client.storage.from).not.toHaveBeenCalled();
+  });
+
   it("spam: vrijgeven en markeren", async () => {
     alsBeheerder([{ data: [{ id: aanvraag }], error: null }]);
     expect(
