@@ -44,6 +44,7 @@ import {
 } from "@/components/ui";
 import { getCategorie } from "@/content/diensten";
 import { site, vestiging } from "@/content/site";
+import { telefoonKlik, whatsappLink } from "@/lib/klikken";
 import type { Fouten } from "@/lib/offerte/aanvraag";
 import { honeypotVeld, invulduurVeld } from "@/lib/offerte/spam";
 import type { VerwerkResultaat } from "@/lib/offerte/verwerk";
@@ -724,10 +725,14 @@ function NietVerstuurd({
       <h2 className="text-3xl">{titel}</h2>
       <p>{bericht}</p>
       <div className="flex flex-wrap items-center gap-3">
-        <Knop href={site.whatsapp} variant="secundair">
+        <Knop href={whatsappLink("formulier")} variant="secundair">
           Stuur een WhatsApp
         </Knop>
-        <Knop href={site.telefoon.link} variant="tekst">
+        <Knop
+          href={site.telefoon.link}
+          {...telefoonKlik("formulier")}
+          variant="tekst"
+        >
           Bel {site.telefoon.weergave}
         </Knop>
       </div>
@@ -754,14 +759,18 @@ function Bevestiging({
       <p>
         Wil je nog iets aanvullen? Stuur een{" "}
         <a
-          href={site.whatsapp}
-          rel="noopener noreferrer"
+          href={whatsappLink("formulier")}
+          rel="nofollow"
           className={linkKlassen}
         >
           WhatsApp
         </a>{" "}
         of bel{" "}
-        <a href={site.telefoon.link} className={linkKlassen}>
+        <a
+          href={site.telefoon.link}
+          {...telefoonKlik("formulier")}
+          className={linkKlassen}
+        >
           {site.telefoon.weergave}
         </a>
         .

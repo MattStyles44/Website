@@ -5,6 +5,7 @@ import { MenuLink, MobielMenu } from "@/components/site-menu";
 import { Knop, Logo } from "@/components/ui";
 import { hoofdmenu, navigatieNamen, offerteKnop } from "@/content/navigatie";
 import { site } from "@/content/site";
+import { telefoonKlik, whatsappLink } from "@/lib/klikken";
 
 const whatsappKlassen =
   "inline-flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border-2 border-blauw font-semibold whitespace-nowrap text-blauw transition-colors duration-150 ease-out hover:bg-blauw hover:text-wit motion-reduce:transition-none xl:w-auto xl:px-4";
@@ -50,6 +51,7 @@ export function SiteHeader() {
         <div className="hidden shrink-0 items-center gap-2 lg:flex xl:gap-4">
           <a
             href={site.telefoon.link}
+            {...telefoonKlik("kop")}
             className="inline-flex min-h-11 items-center gap-2 rounded-full px-2 font-semibold whitespace-nowrap text-navy decoration-2 underline-offset-8 hover:text-blauw hover:underline"
           >
             <TelefoonPictogram className="text-blauw" />
@@ -69,7 +71,7 @@ export function SiteHeader() {
             items={hoofdmenu}
             offerte={offerteKnop}
             telefoon={site.telefoon}
-            whatsapp={site.whatsapp}
+            whatsapp={whatsappLink("menu")}
           />
         </div>
       </div>
@@ -80,11 +82,7 @@ export function SiteHeader() {
 /** WhatsApp-knop: op kleine schermen alleen het pictogram, met een volledige naam. */
 function WhatsAppLink() {
   return (
-    <a
-      href={site.whatsapp}
-      rel="noopener noreferrer"
-      className={whatsappKlassen}
-    >
+    <a href={whatsappLink("kop")} rel="nofollow" className={whatsappKlassen}>
       <BerichtPictogram className="size-5" />
       <span className="sr-only xl:not-sr-only">
         <span className="sr-only">Stuur een </span>WhatsApp

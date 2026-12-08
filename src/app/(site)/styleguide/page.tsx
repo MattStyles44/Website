@@ -28,6 +28,7 @@ import { merkKleuren, type MerkKleur } from "@/content/merk";
 import { offerteKnop } from "@/content/navigatie";
 import { categoriePad, paginas } from "@/content/paginas";
 import { site } from "@/content/site";
+import { whatsappLink } from "@/lib/klikken";
 import { env, isProductie } from "@/env";
 import { contrast, contrastLabel } from "@/lib/kleuren";
 
@@ -300,7 +301,7 @@ export default function Styleguide() {
           <h3 className="text-xl">Als link en uitgeschakeld</h3>
           <div className="flex flex-wrap items-center gap-3">
             <Knop href={offerteKnop.href}>{offerteKnop.label}</Knop>
-            <Knop href={site.whatsapp} variant="secundair">
+            <Knop href={whatsappLink("onbekend")} variant="secundair">
               Stuur een WhatsApp
             </Knop>
             <Knop href={site.telefoon.link} variant="tekst">
@@ -467,7 +468,7 @@ export default function Styleguide() {
               <Knop href={offerteKnop.href} variant="licht" grootte="groot">
                 {offerteKnop.label}
               </Knop>
-              <Knop href={site.whatsapp} variant="licht">
+              <Knop href={whatsappLink("onbekend")} variant="licht">
                 Stuur een WhatsApp
               </Knop>
             </div>

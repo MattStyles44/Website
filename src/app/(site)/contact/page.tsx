@@ -13,6 +13,7 @@ import {
 import { Knop, Sectie } from "@/components/ui";
 import { paginaMetadata, paginas } from "@/content/paginas";
 import { openingstijdenRegels, site, vestiging } from "@/content/site";
+import { telefoonKlik, whatsappLink } from "@/lib/klikken";
 import { routeplannerLink } from "@/lib/weergave";
 
 export const metadata: Metadata = paginaMetadata(paginas.contact);
@@ -59,14 +60,18 @@ export default function ContactPage() {
             pictogram={<BerichtPictogram />}
             gegeven={site.telefoon.weergave}
           >
-            <Knop href={site.whatsapp}>Stuur een WhatsApp</Knop>
+            <Knop href={whatsappLink("contactpagina")}>Stuur een WhatsApp</Knop>
           </Contactkaart>
           <Contactkaart
             titel="Telefoon"
             pictogram={<TelefoonPictogram />}
             gegeven={site.telefoon.weergave}
           >
-            <Knop href={site.telefoon.link} variant="secundair">
+            <Knop
+              href={site.telefoon.link}
+              {...telefoonKlik("contactpagina")}
+              variant="secundair"
+            >
               Bel ons
             </Knop>
           </Contactkaart>

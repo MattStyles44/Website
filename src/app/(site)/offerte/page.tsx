@@ -4,6 +4,7 @@ import { OfferteFormulier } from "@/components/offerte/offerte-formulier";
 import { Knop, Sectie } from "@/components/ui";
 import { paginaMetadata, paginas } from "@/content/paginas";
 import { site } from "@/content/site";
+import { telefoonKlik, whatsappLink } from "@/lib/klikken";
 
 export const metadata: Metadata = paginaMetadata(paginas.offerte);
 
@@ -101,12 +102,16 @@ export default async function OffertePage({ searchParams }: OffertePageProps) {
           </div>
           <ul className="flex flex-col items-start gap-3">
             <li>
-              <Knop href={site.whatsapp} variant="licht">
+              <Knop href={whatsappLink("offertepagina")} variant="licht">
                 Stuur een WhatsApp
               </Knop>
             </li>
             <li>
-              <Knop href={site.telefoon.link} variant="licht">
+              <Knop
+                href={site.telefoon.link}
+                {...telefoonKlik("offertepagina")}
+                variant="licht"
+              >
                 Bel {site.telefoon.weergave}
               </Knop>
             </li>

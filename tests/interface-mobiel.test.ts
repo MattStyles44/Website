@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Kruimelpad } from "@/components/kruimelpad";
 import { SnelleActies } from "@/components/snelle-acties";
 import { site } from "@/content/site";
+import { whatsappRoute } from "@/lib/klikken";
 
 describe("snelle acties op kleine schermen", () => {
   const html = renderToStaticMarkup(createElement(SnelleActies));
@@ -17,6 +18,7 @@ describe("snelle acties op kleine schermen", () => {
 
   it("toont geen tweede WhatsApp-knop: die staat al in de kop", () => {
     expect(html).not.toContain(`href="${site.whatsapp}"`);
+    expect(html).not.toContain(whatsappRoute);
   });
 
   it("geeft de knop zonder tekst een toegankelijke naam", () => {

@@ -22,7 +22,7 @@ import {
   dienstPad,
   paginas,
 } from "@/content/paginas";
-import { site } from "@/content/site";
+import { whatsappLink } from "@/lib/klikken";
 import { env } from "@/env";
 import { haalDienstTekst, haalProjecten } from "@/lib/cms";
 import { projectenMetDienst } from "@/lib/projecten";
@@ -126,7 +126,7 @@ export default async function DienstPage({ params }: DienstPageProps) {
             {offerteKnop.label}
           </Knop>
           <Knop
-            href={site.whatsapp}
+            href={whatsappLink("dienstpagina")}
             variant="secundair"
             className="w-full sm:w-auto"
           >
