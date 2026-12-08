@@ -153,17 +153,23 @@ function maat(veld: "breedte" | "hoogte") {
 
 const telefoonVorm = /^\+?\d{10,15}$/;
 
+/**
+ * Het e-mailadres van de klant. Ook het dashboard gebruikt dit (mailLink in
+ * src/lib/beheer/contact.ts): wat hier niet doorkomt, krijgt geen mailto.
+ */
+export const klantEmailSchema = z
+  .email({
+    error: (issue) =>
+      issue.input === undefined
+        ? "Vul je e-mailadres in."
+        : "Vul een geldig e-mailadres in, bijvoorbeeld naam@bedrijf.nl.",
+  })
+  .max(254, "Je e-mailadres is te lang.");
+
 const contactSchema = z.object({
   naam: verplichteTekst("Vul je naam in.", "Je naam", 2, 100),
   bedrijfsnaam: optioneleTekst("De bedrijfsnaam", 100),
-  email: z
-    .email({
-      error: (issue) =>
-        issue.input === undefined
-          ? "Vul je e-mailadres in."
-          : "Vul een geldig e-mailadres in, bijvoorbeeld naam@bedrijf.nl.",
-    })
-    .max(254, "Je e-mailadres is te lang."),
+  email: klantEmailSchema,
   telefoon: z
     .string({ error: "Vul je telefoonnummer in." })
     .refine(

@@ -47,6 +47,12 @@ describe("links", () => {
     expect(belLink("31612345678")).toBe("tel:+31612345678");
   });
 
+  it("gebruikt dezelfde controle als het offerteformulier", () => {
+    expect(mailLink("o'brien+offerte@sub.voorbeeld.nl", "x")).toBe(
+      "mailto:o'brien+offerte@sub.voorbeeld.nl?subject=x",
+    );
+  });
+
   it("maakt een mailto-link met een gecodeerd onderwerp", () => {
     expect(mailLink("fleur@voorbeeld.nl", "Je aanvraag (abc)")).toBe(
       "mailto:fleur@voorbeeld.nl?subject=Je%20aanvraag%20(abc)",
@@ -60,6 +66,12 @@ describe("links", () => {
       "a b@c.nl",
       "geen-adres",
       "a@b",
+      "a%40b@c.nl",
+      "a#x@b.nl",
+      "a@b.nl#x",
+      "a@b.nl\r\nBcc: x@y.nl",
+      "a@b.nl\n",
+      `${"a".repeat(250)}@b.nl`,
     ]) {
       expect(mailLink(adres, "x"), adres).toBeUndefined();
     }

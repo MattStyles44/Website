@@ -4,6 +4,7 @@
  * intypte (het formulier staat spaties, streepjes, haakjes en een + toe);
  * hier wordt het een internationaal nummer zonder +, zoals wa.me het wil.
  */
+import { klantEmailSchema } from "@/lib/offerte/aanvraag";
 
 /**
  * Het nummer in internationale vorm, alleen cijfers (`31612345678`), of
@@ -45,16 +46,13 @@ export function belLink(nummer: string): string {
   return `tel:+${nummer}`;
 }
 
-/** Een eenvoudig e-mailadres: geen spaties, haakjes, komma's of vraagtekens. */
-const adresVorm =
-  /^[^\s@<>()[\]",;:?&]+@[^\s@<>()[\]",;:?&]+\.[^\s@<>()[\]",;:?&]+$/;
-
 /**
- * De mailto-link met een onderwerp, of `undefined` als het adres er niet
- * uitziet als één gewoon e-mailadres (dan zou de link meer kunnen doen dan
- * een mail aan de klant beginnen).
+ * De mailto-link met een onderwerp, of `undefined` als het adres niet door
+ * dezelfde controle komt als in het offerteformulier (klantEmailSchema):
+ * dan geen knop. Zo komen er nooit tekens als ?, %, # of een regeleinde in
+ * de link, die meer zouden doen dan een mail aan de klant beginnen.
  */
 export function mailLink(email: string, onderwerp: string): string | undefined {
-  if (!adresVorm.test(email)) return undefined;
+  if (!klantEmailSchema.safeParse(email).success) return undefined;
   return `mailto:${email}?subject=${encodeURIComponent(onderwerp)}`;
 }
