@@ -6,26 +6,36 @@ import {
   conceptSleutel,
   leesConcept,
   markeerVerzonden,
+  wisAlleConcepten,
   type ConceptOpslag,
 } from "@/lib/beheer/concept";
 
-function opslag(): ConceptOpslag & { inhoud: Map<string, string> } {
+function opslag(): ConceptOpslag &
+  Pick<Storage, "length" | "key"> & { inhoud: Map<string, string> } {
   const inhoud = new Map<string, string>();
   return {
     inhoud,
+    get length() {
+      return inhoud.size;
+    },
+    key: (index) => [...inhoud.keys()][index] ?? null,
     getItem: (sleutel) => inhoud.get(sleutel) ?? null,
     setItem: (sleutel, waarde) => void inhoud.set(sleutel, waarde),
     removeItem: (sleutel) => void inhoud.delete(sleutel),
   };
 }
 
-const sleutel = conceptSleutel("aanvraag-1");
+const sleutel = conceptSleutel("gebruiker-a", "aanvraag-1");
 
 describe("notitieconcept", () => {
   it("bewaart per aanvraag en zet terug na herladen", () => {
     const o = opslag();
     bewaarConcept(o, sleutel, "Halve notitie");
-    expect(conceptSleutel("aanvraag-2")).not.toBe(sleutel);
+    expect(conceptSleutel("gebruiker-a", "aanvraag-2")).not.toBe(sleutel);
+    // Een andere beheerder in hetzelfde tabblad ziet het niet.
+    expect(
+      conceptBijLaden(o, conceptSleutel("gebruiker-b", "aanvraag-1"), false),
+    ).toBeUndefined();
     expect(conceptBijLaden(o, sleutel, false)).toBe("Halve notitie");
     // Ook na een andere melding (bijv. status gewijzigd) blijft hij staan.
     expect(conceptBijLaden(o, sleutel, false)).toBe("Halve notitie");
@@ -73,5 +83,29 @@ describe("notitieconcept", () => {
     expect(() => bewaarConcept(kapot, sleutel, "x")).not.toThrow();
     expect(() => markeerVerzonden(kapot, sleutel)).not.toThrow();
     expect(conceptBijLaden(kapot, sleutel, true)).toBeUndefined();
+  });
+});
+
+describe("wisAlleConcepten", () => {
+  it("wist bij uitloggen alle concepten, van iedereen, en verder niets", () => {
+    const o = opslag();
+    bewaarConcept(o, conceptSleutel("a", "aanvraag-1"), "een");
+    bewaarConcept(o, conceptSleutel("b", "aanvraag-2"), "twee");
+    markeerVerzonden(o, conceptSleutel("a", "aanvraag-1"));
+    o.setItem("iets-anders", "blijft");
+    wisAlleConcepten(o);
+    expect([...o.inhoud.keys()]).toEqual(["iets-anders"]);
+  });
+
+  it("gooit niet als de opslag weigert", () => {
+    expect(() =>
+      wisAlleConcepten({
+        get length(): number {
+          throw new Error("SecurityError");
+        },
+        key: () => null,
+        removeItem: () => undefined,
+      }),
+    ).not.toThrow();
   });
 });

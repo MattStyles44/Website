@@ -439,10 +439,13 @@ export function SpamFormulier({
 
 export function NotitieFormulier({
   id,
+  gebruiker,
   fout,
   gelukt,
 }: {
   id: string;
+  /** De ingelogde beheerder (voor het concept). */
+  gebruiker: string;
   fout?: string;
   /** Of de pagina net "notitie toegevoegd" meldt (wist het concept). */
   gelukt: boolean;
@@ -450,7 +453,12 @@ export function NotitieFormulier({
   return (
     <form action={voegAanvraagNotitieToe} className="flex flex-col gap-4">
       <AanvraagVeld id={id} />
-      <NotitieConcept veldId="tekst" aanvraag={id} gelukt={gelukt} />
+      <NotitieConcept
+        veldId="tekst"
+        gebruiker={gebruiker}
+        aanvraag={id}
+        gelukt={gelukt}
+      />
       <Tekstvak
         label="Nieuwe notitie"
         naam="tekst"

@@ -25,10 +25,13 @@ function sessieOpslag(): ConceptOpslag | undefined {
  */
 export function NotitieConcept({
   veldId,
+  gebruiker,
   aanvraag,
   gelukt,
 }: {
   veldId: string;
+  /** De ingelogde beheerder: elk concept hoort bij één beheerder. */
+  gebruiker: string;
   aanvraag: string;
   /** Of de pagina net "notitie toegevoegd" meldt. */
   gelukt: boolean;
@@ -37,7 +40,7 @@ export function NotitieConcept({
     const opslag = sessieOpslag();
     const veld = document.getElementById(veldId);
     if (opslag === undefined || !(veld instanceof HTMLTextAreaElement)) return;
-    const sleutel = conceptSleutel(aanvraag);
+    const sleutel = conceptSleutel(gebruiker, aanvraag);
     const concept = conceptBijLaden(opslag, sleutel, gelukt);
     if (concept !== undefined && veld.value === "") veld.value = concept;
 
@@ -49,6 +52,6 @@ export function NotitieConcept({
       veld.removeEventListener("input", bijInvoer);
       veld.form?.removeEventListener("submit", bijVersturen);
     };
-  }, [veldId, aanvraag, gelukt]);
+  }, [veldId, gebruiker, aanvraag, gelukt]);
   return null;
 }

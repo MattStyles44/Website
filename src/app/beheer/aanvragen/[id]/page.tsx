@@ -271,6 +271,7 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
         )}
         <NotitieFormulier
           id={regel.id}
+          gebruiker={toegang.beheerder.gebruikerId}
           fout={veldFout(melding, "tekst")}
           gelukt={melding === "notitie-toegevoegd"}
         />
