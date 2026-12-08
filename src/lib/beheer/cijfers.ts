@@ -288,6 +288,8 @@ export interface MaandCijfer {
   spam: number;
   gewonnen: number;
   verloren: number;
+  /** Nieuw, in behandeling of offerte verstuurd. */
+  open: number;
   /** Eerste reactie binnen 24 uur op werkdagen. */
   reactieOpTijd: number;
   /** Aanvragen waarvan vaststaat of de termijn gehaald is. */
@@ -377,6 +379,7 @@ function legeMaand(maand: string, lopend: boolean): MaandCijfer {
     spam: 0,
     gewonnen: 0,
     verloren: 0,
+    open: 0,
     reactieOpTijd: 0,
     reactieBeoordeeld: 0,
     perCategorie: {},
@@ -429,6 +432,7 @@ export function berekenCijfers(invoer: {
     if (rij.grote_klus) maand.groteKlussen += 1;
     if (rij.status === "gewonnen") maand.gewonnen += 1;
     if (rij.status === "verloren") maand.verloren += 1;
+    if (openStatussen.has(rij.status)) maand.open += 1;
     maand.perCategorie[rij.categorie] =
       (maand.perCategorie[rij.categorie] ?? 0) + 1;
     statussen[rij.status] += 1;

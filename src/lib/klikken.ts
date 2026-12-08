@@ -37,6 +37,11 @@ export const klikPlekken = [
 ] as const;
 export type KlikPlek = (typeof klikPlekken)[number];
 
+/** Of een tekst een van de vaste plekken is. */
+export function isKlikPlek(waarde: string): waarde is KlikPlek {
+  return (klikPlekken as readonly string[]).includes(waarde);
+}
+
 export const klikPlekNamen: Record<KlikPlek, string> = {
   kop: "Kop van de site",
   menu: "Menu (mobiel)",
