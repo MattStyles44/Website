@@ -6,6 +6,7 @@
 import { z } from "zod";
 
 import { aanvraagStatussen } from "@/lib/beheer/filters";
+import { aanvraagIdVorm } from "@/lib/beheer/paden";
 
 export const rollen = ["eigenaar", "medewerker"] as const;
 
@@ -186,7 +187,7 @@ export function leesVelden<const T extends string>(
 /** Het nummer van een aanvraag, zoals in de database en op schijf. */
 export const aanvraagIdSchema = z
   .string()
-  .regex(/^[A-Za-z0-9-]{8,64}$/, "Onbekende aanvraag.");
+  .regex(aanvraagIdVorm, "Onbekende aanvraag.");
 
 /** Een nieuwe status; `huidig` is de status die de pagina toonde. */
 export const statusWijzigSchema = z.object({

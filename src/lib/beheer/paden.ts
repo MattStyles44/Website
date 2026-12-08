@@ -16,6 +16,30 @@ export const beheerPaden = {
   aanvragen: "/beheer/aanvragen",
 } as const;
 
+/**
+ * De vorm van een aanvraagnummer, zoals in de database, op schijf (mapNaam)
+ * en in het formulier. Eén definitie voor de proxy, de pagina's en de
+ * acties (aanvraagIdSchema in schemas.ts).
+ */
+export const aanvraagIdVorm = /^[A-Za-z0-9-]{8,64}$/;
+
+/**
+ * Of het pad een aanvraag (of iets daaronder, zoals een bijlage) aanwijst
+ * met een nummer dat niet de vorm van een aanvraagnummer heeft. Zo'n
+ * aanvraag kan niet bestaan; de proxy antwoordt dan meteen met 404.
+ */
+export function isOngeldigAanvraagPad(pad: string): boolean {
+  const deel = /^\/beheer\/aanvragen\/([^/]+)(?:\/.*)?$/.exec(
+    normaliseerPad(pad),
+  )?.[1];
+  if (deel === undefined) return false;
+  try {
+    return !aanvraagIdVorm.test(decodeURIComponent(deel));
+  } catch {
+    return true;
+  }
+}
+
 /** De detailpagina van een aanvraag. */
 export function aanvraagPad(id: string): string {
   return `${beheerPaden.aanvragen}/${encodeURIComponent(id)}`;
