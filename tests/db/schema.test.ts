@@ -229,6 +229,7 @@ describe("RLS en rechten", () => {
       "bijlagen",
       "klik_tellingen",
       "logboek",
+      "maandcijfers",
       "mislukte_codes",
       "notities",
       "verwijderde_aanvragen",
