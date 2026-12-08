@@ -6,15 +6,18 @@
  */
 import { defineConfig, devices } from "@playwright/test";
 
-import { e2eDataDir } from "./e2e/data";
+import { maakDataDir } from "./e2e/data";
 import { lokaleSupabase } from "./e2e/doel";
 
 const poort = 3100;
 const supabase = lokaleSupabase();
+// Een eigen DATA_DIR per run (e2e/data.ts), ook voor de workers.
+const dataDir = maakDataDir();
 
 export default defineConfig({
   testDir: "e2e",
   globalSetup: "./e2e/voorbereiding.ts",
+  globalTeardown: "./e2e/opruimen.ts",
   // Eén server met limieten in het geheugen: na elkaar.
   workers: 1,
   fullyParallel: false,
@@ -25,6 +28,9 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${poort}`,
     trace: "off",
+    // Nederlandse browser: datumvelden als dd-mm-jjjj, zoals bij SignUp.
+    locale: "nl-NL",
+    timezoneId: "Europe/Amsterdam",
     screenshot: "off",
     video: "off",
   },
@@ -40,7 +46,7 @@ export default defineConfig({
       SUPABASE_PUBLISHABLE_KEY: supabase.publishable,
       SUPABASE_SECRET_KEY: supabase.geheim,
       // Aanvragen op schijf, voor het afhandelen van een mislukte mail.
-      DATA_DIR: e2eDataDir,
+      DATA_DIR: dataDir,
     },
   },
 });

@@ -109,7 +109,11 @@ export async function zetAanvraag(opties: {
 
   let map: string | undefined;
   if (opties.opSchijf) {
-    map = path.join(e2eDataDir, "aanvragen", `${ontvangen.slice(0, 10)}-${id}`);
+    map = path.join(
+      e2eDataDir(),
+      "aanvragen",
+      `${ontvangen.slice(0, 10)}-${id}`,
+    );
     mkdirSync(map, { recursive: true, mode: 0o700 });
     writeFileSync(
       path.join(map, "aanvraag.json"),
