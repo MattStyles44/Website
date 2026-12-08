@@ -7,7 +7,7 @@
  * Per aanvraag alleen maand, dienst, grote klus, status en reactietijd:
  * geen persoonsgegevens (zie src/lib/beheer/csv.ts).
  */
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 
 import {
   berekenCijfers,
@@ -32,6 +32,9 @@ function naar(adres: string): NextResponse {
 }
 
 export async function GET(request: Request): Promise<NextResponse> {
+  // Altijd per verzoek: nooit vooraf gerenderd, ook niet als het beheer bij
+  // het bouwen (nog) niet is ingesteld.
+  await connection();
   const toegang = await actieBeheerder();
   if (toegang === undefined) {
     return naar(metMelding(beheerPaden.start, "geen-toegang"));
