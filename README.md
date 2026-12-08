@@ -483,6 +483,104 @@ and a status change without JavaScript; test requests are seeded with
 `importeer_aanvraag` and the local secret key, and the test server gets its
 own `DATA_DIR`, see `e2e/data.ts`).
 
+## Admin area: figures (phase 5)
+
+`/beheer/cijfers` shows owners and `medewerkers` (same rights) figures on
+the quote requests, read-only, from the existing rows. Linked from `/beheer`
+and from the admin navigation (Start, Aanvragen, Cijfers).
+
+- **Access**: like every admin page, `paginaToegang()` first, then Supabase
+  with the admin's own JWT (RLS applies: active admin, `aal2`, session at
+  most 12 hours). Never the secret key. Only the columns the figures need
+  are fetched (`id, ontvangen, status, verdacht, grote_klus, categorie,
+dienst` and, from `logboek`, `aanvraag_id, tijd`): no names or contact
+  details. Fetched in blocks of 1000 rows (the PostgREST `max_rows`).
+- **Period**: months in Europe/Amsterdam, chosen with a GET form
+  (`?van=JJJJ-MM&tot=JJJJ-MM`, read with zod in
+  `src/lib/beheer/cijfers.ts`). Default: the last 12 months including the
+  current one. A broken value falls back to the default, a month out of
+  range becomes the limit, a reversed period is swapped.
+- **Per month**: requests (spam, i.e. `verdacht`, counted apart and not
+  included), large jobs, and the target of 15 to 25 per month from
+  `docs/brief.md` (`doelPerMaand`). The current month is shown as running,
+  not judged against the target.
+- **Per category and service**: requests, large jobs and their share.
+- **Status and conversion**: the spread over the statuses; conversion =
+  won / (won + lost), shown with n; requests still open (new, in progress,
+  quote sent) are shown apart and are not part of the conversion.
+- **Response time** ("reactie binnen 24 uur op werkdagen",
+  `docs/processen.md`):
+  - _First response_ = the first `logboek` entry by an admin (`wie` set)
+    about the request after it was received: a status change
+    (`status_gewijzigd`) or a note (`notitie_toegevoegd`). Chosen because
+    both are recorded reliably by database triggers, carry who did it, and
+    mean someone picked the request up. Marking spam or handling a failed
+    mail is not a response to the customer; changes by the server (no
+    `wie`) never count. Calling or mailing the customer without a note or
+    status change in the dashboard is not visible, so the figure is a lower
+    bound of how often the promise is kept.
+  - _24 hours on working days_ = 24 hours in which Saturday and Sunday (in
+    Dutch time) do not count. Counted per calendar day in Europe/Amsterdam,
+    so the clock change is correct (a request on Friday 20:00 is due
+    Monday 20:00; one on Saturday is due Tuesday 00:00).
+  - Shown: the share within 24 hours (of requests whose outcome is known),
+    responded late, no response and past the deadline, and apart: no
+    response yet but still within the deadline. Plus the median response
+    time (working time) of requests with a response.
+  - **Limitation: public holidays count as working days.** There is no
+    reliable, simple source for Dutch holidays in the code yet; a fixed
+    list would need yearly upkeep. Office hours (9:00 to 16:00) are not
+    used either: the promise is 24 hours, not 24 office hours.
+- **CSV export** (`/beheer/cijfers/export?van=…&tot=…`, a route handler):
+  same access as the page (`actieBeheerder()`, the admin's JWT), otherwise
+  a `303` to `/beheer?melding=geen-toegang`. `Cache-Control: private,
+no-store`, `Content-Disposition: attachment`. One row per request (not a
+  monthly summary: per row is what you want to filter and pivot in Excel,
+  the monthly totals are on the page) with only the month, category,
+  service, large job, status, response outcome and response time in working
+  hours. No request number, no exact date and time, no name, e-mail,
+  phone, place or message (data minimisation: a row cannot be traced back
+  to a customer). Spam is left out. UTF-8 with a BOM (so Excel reads é and
+  &), semicolons as separator and a decimal comma (Excel with Dutch
+  settings opens it in columns with a double click; a comma-separated file
+  ends up in one column there). Cells starting with `=`, `+`, `-`, `@`, tab
+  or CR get a leading apostrophe against formula injection, then the usual
+  quoting.
+- **Calculation**: pure TypeScript functions over the rows
+  (`src/lib/beheer/cijfers.ts`), not an RPC. Within the 12-month retention
+  it is at most a few hundred requests; the rules (working days, clock
+  change, first response) are easier to read and test in TypeScript, and
+  the page and the export share the same code.
+- **Display**: tables with a caption and `th scope`, bars in CSS with the
+  number next to them (bars are hidden from screen readers), horizontally
+  scrollable on small screens, an empty state.
+- **Limitation: at most 12 months back.** Requests are deleted after 12
+  months (retention period, phase 6), so the live figures cannot go
+  further back.
+
+Tests: `npm test` (`tests/beheer-cijfers.test.ts`: months around month and
+year boundaries and the clock change, working-day deadlines, median,
+conversion at 0, the period schema; `tests/beheer-csv.test.ts`: quoting,
+formula injection, BOM; `tests/beheer-cijfers-toegang.test.ts`: page and
+export without a session, with `aal1`, without or with an inactive admin
+row, with an expired session: no query on requests or the log and never
+the secret key), `npm run test:supabase` (`tests/supabase/cijfers.test.ts`:
+figures from real rows and log entries with the session client; `aal1`
+gets nothing, anon is refused) and `npm run test:e2e`
+(`e2e/cijfers.spec.ts`: log in, figures, choose a period, download the CSV
+and check it holds no personal data).
+
+### Open points (phase 5)
+
+- **Clicks on WhatsApp and phone, and appointment requests** are also KPIs
+  in `docs/brief.md`, but are not measured here: no analytics has been
+  chosen and appointment requests do not exist yet.
+- **Keeping monthly totals longer than 12 months** (aggregated history
+  without personal data) is a separate decision for the owner; nothing is
+  stored in this phase.
+- **Public holidays** do not count as days off in the response time (see
+  above).
+
 ## Admin area: login (phase 3)
 
 `/beheer` is only for invited admins, with e-mail + password **and** a code
