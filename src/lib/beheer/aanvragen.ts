@@ -186,6 +186,7 @@ export interface AanvraagDetail {
 export type DetailUitkomst =
   | { soort: "gelukt"; detail: AanvraagDetail }
   | { soort: "niet-gevonden" }
+  | { soort: "geen-toegang" }
   | { soort: "mislukt" };
 
 /** Eén aanvraag met bijlagen, notities, logboek en namen van beheerders. */
@@ -238,7 +239,10 @@ export async function leesAanvraag(
     return { soort: "mislukt" };
   }
   const rij = aanvraag.data;
-  if (rij === null) return { soort: "niet-gevonden" };
+  if (rij === null) {
+    const reden = await nietGevondenOfGeenToegang(client);
+    return { soort: reden };
+  }
 
   const { afspraak } = recordSchema.parse(rij.record).aanvraag;
   return {
@@ -283,17 +287,53 @@ export async function leesAanvraag(
 
 export type Wijziging =
   | "gewijzigd"
-  /** Er was niets te wijzigen: de nieuwe waarde is de huidige. */
+  /** Er was niets te wijzigen: de getoonde en de nieuwe waarde zijn de huidige. */
   | "ongewijzigd"
   /** Iemand anders wijzigde intussen: de pagina toonde een oude waarde. */
   | "conflict"
   | "niet-gevonden"
+  /** De sessie geeft geen toegang (meer), bijv. verlopen na 12 uur. */
+  | "geen-toegang"
   | "mislukt";
+
+/**
+ * Niets gevonden: bestaat de aanvraag niet, of ziet deze sessie niets (meer)?
+ * De database laat een sessie zonder toegang (verlopen, geen MFA, gedeactiveerd)
+ * geen enkele rij zien; dan is "bestaat niet" de verkeerde melding.
+ * `is_beheerder()` zegt welke van de twee het is.
+ */
+export async function nietGevondenOfGeenToegang(
+  client: SupabaseClient,
+): Promise<"niet-gevonden" | "geen-toegang" | "mislukt"> {
+  const { data, error } = await client.rpc("is_beheerder");
+  if (error) {
+    console.error(`Beheer: toegang controleren mislukte (${error.message}).`);
+    return "mislukt";
+  }
+  return data === true ? "niet-gevonden" : "geen-toegang";
+}
+
+/** Niets geraakt of gevonden met de getoonde waarde: wat is er aan de hand? */
+async function verklaarGeenRij(
+  client: SupabaseClient,
+  id: string,
+): Promise<Wijziging> {
+  const { data: rij, error } = await client
+    .from("aanvragen")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) return "mislukt";
+  return rij === null ? nietGevondenOfGeenToegang(client) : "conflict";
+}
 
 /**
  * Wijzigt één kolom (status of verdacht) alleen als hij nog de waarde heeft
  * die de pagina toonde (optimistic concurrency): zo overschrijft niemand
- * ongemerkt de wijziging van een collega die net eerder was.
+ * ongemerkt de wijziging van een collega die net eerder was. Is de nieuwe
+ * waarde gelijk aan de getoonde, dan wordt alleen gecontroleerd of dat nog
+ * klopt ("ongewijzigd"), zodat ook dan een intussen gewijzigde rij als
+ * conflict wordt gemeld.
  */
 async function wijzigAlsOngewijzigd(
   client: SupabaseClient,
@@ -302,30 +342,23 @@ async function wijzigAlsOngewijzigd(
   van: string | boolean,
   naar: string | boolean,
 ): Promise<Wijziging> {
-  if (van === naar) return "ongewijzigd";
-  const { data, error } = await client
-    .from("aanvragen")
-    .update({ [kolom]: naar })
-    .eq("id", id)
-    .eq(kolom, van)
-    .select("id");
+  const { data, error } =
+    van === naar
+      ? await client.from("aanvragen").select("id").eq("id", id).eq(kolom, van)
+      : await client
+          .from("aanvragen")
+          .update({ [kolom]: naar })
+          .eq("id", id)
+          .eq(kolom, van)
+          .select("id");
   if (error) {
     console.error(
       `Beheer: ${kolom} van ${id} wijzigen mislukte (${error.message}).`,
     );
     return "mislukt";
   }
-  if (data.length > 0) return "gewijzigd";
-
-  // Niets geraakt: bestaat hij niet (of niet zichtbaar), of had hij al een
-  // andere waarde?
-  const { data: rij, error: leesFout } = await client
-    .from("aanvragen")
-    .select("id")
-    .eq("id", id)
-    .maybeSingle();
-  if (leesFout) return "mislukt";
-  return rij === null ? "niet-gevonden" : "conflict";
+  if (data.length > 0) return van === naar ? "ongewijzigd" : "gewijzigd";
+  return verklaarGeenRij(client, id);
 }
 
 export function wijzigStatus(
@@ -348,12 +381,14 @@ export function wijzigVerdacht(
 
 /** Postgres: foreign key bestaat niet (de aanvraag is er niet). */
 const foreignKeyViolation = "23503";
+/** Postgres: geweigerd door RLS of rechten. */
+const rlsGeweigerd = "42501";
 
 /** Voegt een notitie toe, op naam van de ingelogde beheerder. */
 export async function voegNotitieToe(
   client: SupabaseClient,
   invoer: { aanvraag: string; tekst: string; auteur: string },
-): Promise<"toegevoegd" | "niet-gevonden" | "mislukt"> {
+): Promise<"toegevoegd" | "niet-gevonden" | "geen-toegang" | "mislukt"> {
   const { error } = await client.from("notities").insert({
     aanvraag_id: invoer.aanvraag,
     tekst: invoer.tekst,
@@ -361,6 +396,10 @@ export async function voegNotitieToe(
   });
   if (!error) return "toegevoegd";
   if (error.code === foreignKeyViolation) return "niet-gevonden";
+  if (error.code === rlsGeweigerd) {
+    const reden = await nietGevondenOfGeenToegang(client);
+    if (reden === "geen-toegang") return reden;
+  }
   console.error(
     `Beheer: notitie bij ${invoer.aanvraag} toevoegen mislukte (${error.message}).`,
   );
@@ -374,6 +413,7 @@ export type MailAfhandeling =
   /** Stond al als afgehandeld (bijv. door een collega); schijf ook nagekeken. */
   | "was-al-afgehandeld"
   | "niet-gevonden"
+  | "geen-toegang"
   | "mislukt"
   /** Supabase is bijgewerkt, maar de markering op schijf bleef staan. */
   | "schijf-mislukt";
@@ -414,7 +454,7 @@ export async function handelMailAf(
     );
     return "mislukt";
   }
-  if (rij === null) return "niet-gevonden";
+  if (rij === null) return nietGevondenOfGeenToegang(client);
 
   const { data: gewijzigd, error } = await client.rpc(
     "markeer_mail_afgehandeld",
@@ -481,7 +521,9 @@ export async function maakDownloadLink(
   client: SupabaseClient,
   aanvraag: string,
   bijlage: string,
-): Promise<{ url: string } | { fout: "niet-gevonden" | "mislukt" }> {
+): Promise<
+  { url: string } | { fout: "niet-gevonden" | "geen-toegang" | "mislukt" }
+> {
   const { data: rij, error } = await client
     .from("bijlagen")
     .select("naam, opslagpad")
@@ -492,7 +534,7 @@ export async function maakDownloadLink(
     console.error(`Beheer: bijlage opzoeken mislukte (${error.message}).`);
     return { fout: "mislukt" };
   }
-  if (rij === null) return { fout: "niet-gevonden" };
+  if (rij === null) return { fout: await nietGevondenOfGeenToegang(client) };
 
   const { data, error: linkFout } = await client.storage
     .from(bijlagenBucket)

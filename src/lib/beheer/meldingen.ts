@@ -119,6 +119,12 @@ export const meldingen = {
   "spam-vrijgegeven": gelukt(
     "De aanvraag is vrijgegeven en staat weer tussen de gewone aanvragen.",
   ),
+  "spam-al-gemarkeerd": gelukt(
+    "De aanvraag stond al als spam. Er is niets gewijzigd.",
+  ),
+  "spam-al-vrijgegeven": gelukt(
+    "De aanvraag stond al niet als spam. Er is niets gewijzigd.",
+  ),
   "spam-conflict": fout(
     "Iemand anders heeft dit net gewijzigd. Bekijk de aanvraag en probeer het opnieuw.",
   ),

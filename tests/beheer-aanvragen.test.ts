@@ -148,19 +148,60 @@ describe("wijzigStatus en wijzigVerdacht", () => {
     );
   });
 
-  it("meldt een onbekende aanvraag, en doet niets zonder wijziging", async () => {
-    const { client } = nepClient([
+  it("meldt een onbekende aanvraag als de sessie nog beheerder is", async () => {
+    const { client, rpc } = nepClient([
       { data: [], error: null },
       { data: null, error: null },
+      { data: true, error: null },
     ]);
     expect(await wijzigVerdacht(client, "aanvraag-1", true, false)).toBe(
       "niet-gevonden",
     );
-    const leeg = nepClient([]);
-    expect(
-      await wijzigStatus(leeg.client, "aanvraag-1", "nieuw", "nieuw"),
-    ).toBe("ongewijzigd");
-    expect(leeg.client.from).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledWith("is_beheerder");
+  });
+
+  it("meldt geen-toegang als de sessie intussen verlopen is (is_beheerder false)", async () => {
+    const { client } = nepClient([
+      { data: [], error: null },
+      { data: null, error: null },
+      { data: false, error: null },
+    ]);
+    expect(await wijzigStatus(client, "aanvraag-1", "nieuw", "gewonnen")).toBe(
+      "geen-toegang",
+    );
+  });
+
+  it("dezelfde status: alleen controleren, niets schrijven", async () => {
+    const { client, aanroepen } = nepClient([
+      { data: [{ id: "aanvraag-1" }], error: null },
+    ]);
+    expect(await wijzigStatus(client, "aanvraag-1", "nieuw", "nieuw")).toBe(
+      "ongewijzigd",
+    );
+    expect(aanroepen[0]).toEqual([
+      ["from", "aanvragen"],
+      ["select", "id"],
+      ["eq", "id", "aanvraag-1"],
+      ["eq", "status", "nieuw"],
+    ]);
+    expect(aanroepen[0]!.some(([methode]) => methode === "update")).toBe(false);
+  });
+
+  it("dezelfde status op een intussen gewijzigde rij: conflict", async () => {
+    const { client } = nepClient([
+      { data: [], error: null },
+      { data: { id: "aanvraag-1" }, error: null },
+    ]);
+    expect(await wijzigStatus(client, "aanvraag-1", "nieuw", "nieuw")).toBe(
+      "conflict",
+    );
+    const spam = nepClient([
+      { data: [], error: null },
+      { data: { id: "aanvraag-1" }, error: null },
+    ]);
+    expect(await wijzigVerdacht(spam.client, "aanvraag-1", true, true)).toBe(
+      "conflict",
+    );
   });
 });
 
@@ -185,6 +226,18 @@ describe("voegNotitieToe", () => {
     expect(
       await voegNotitieToe(client, { aanvraag: "x", tekst: "y", auteur: "u" }),
     ).toBe("niet-gevonden");
+  });
+});
+
+describe("voegNotitieToe met een verlopen sessie", () => {
+  it("geeft geen-toegang als RLS weigert en is_beheerder false is", async () => {
+    const { client } = nepClient([
+      { error: { code: "42501", message: "row-level security" } },
+      { data: false, error: null },
+    ]);
+    expect(
+      await voegNotitieToe(client, { aanvraag: "x", tekst: "y", auteur: "u" }),
+    ).toBe("geen-toegang");
   });
 });
 
@@ -243,7 +296,10 @@ describe("downloads", () => {
   });
 
   it("geeft niet-gevonden voor een bijlage van een andere aanvraag", async () => {
-    const { client, storage } = nepClient([{ data: null, error: null }]);
+    const { client, storage } = nepClient([
+      { data: null, error: null },
+      { data: true, error: null },
+    ]);
     expect(await maakDownloadLink(client, "aanvraag-1", "b-9")).toEqual({
       fout: "niet-gevonden",
     });
@@ -380,10 +436,30 @@ describe("handelMailAf", () => {
     ).toBe("afgehandeld");
     expect(wis).not.toHaveBeenCalled();
 
-    const onbekend = nepClient([{ data: null, error: null }]);
+    const onbekend = nepClient([
+      { data: null, error: null },
+      { data: true, error: null },
+    ]);
     expect(
       await handelMailAf(onbekend.client, id, { dataDir: "/data", wis }),
     ).toBe("niet-gevonden");
-    expect(onbekend.rpc).not.toHaveBeenCalled();
+    expect(onbekend.rpc).toHaveBeenCalledTimes(1);
+    expect(onbekend.rpc).toHaveBeenCalledWith("is_beheerder");
+  });
+
+  it("met een verlopen sessie: geen-toegang, niets afgehandeld", async () => {
+    const wis = vi.fn();
+    const verlopen = nepClient([
+      { data: null, error: null },
+      { data: false, error: null },
+    ]);
+    expect(
+      await handelMailAf(verlopen.client, id, { dataDir: "/data", wis }),
+    ).toBe("geen-toegang");
+    expect(verlopen.rpc).not.toHaveBeenCalledWith(
+      "markeer_mail_afgehandeld",
+      expect.anything(),
+    );
+    expect(wis).not.toHaveBeenCalled();
   });
 });

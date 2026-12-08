@@ -52,7 +52,9 @@ export async function GET(
     return naar(
       link.fout === "niet-gevonden"
         ? metMelding(beheerPaden.aanvragen, "aanvraag-onbekend")
-        : metMelding(aanvraagPad(adres.data.id), "download-mislukt"),
+        : link.fout === "geen-toegang"
+          ? metMelding(beheerPaden.start, "geen-toegang")
+          : metMelding(aanvraagPad(adres.data.id), "download-mislukt"),
     );
   }
   return naar(link.url);

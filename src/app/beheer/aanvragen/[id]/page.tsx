@@ -78,6 +78,9 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
   if (!id.success) notFound();
   const uitkomst = await leesAanvraag(toegang.client, id.data);
   if (uitkomst.soort === "niet-gevonden") notFound();
+  if (uitkomst.soort === "geen-toegang") {
+    return <Geweigerd email={toegang.beheerder.email} />;
+  }
   const { melding } = await searchParams;
 
   if (uitkomst.soort === "mislukt") {

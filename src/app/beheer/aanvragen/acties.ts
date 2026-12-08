@@ -47,31 +47,38 @@ function terug(aanvraag: unknown, code: MeldingCode): never {
 
 async function beheerder() {
   const toegang = await actieBeheerder();
-  if (toegang === undefined) {
-    redirect(metMelding(beheerPaden.start, "geen-toegang"));
-  }
+  if (toegang === undefined) geenToegang();
   return toegang;
+}
+
+/** Terug naar de start: de sessie geeft geen toegang (meer). */
+function geenToegang(): never {
+  redirect(metMelding(beheerPaden.start, "geen-toegang"));
+}
+
+/** De meldingen bij één soort wijziging (status of spam). */
+interface Meldingen {
+  gelukt: MeldingCode;
+  ongewijzigd: MeldingCode;
+  conflict: MeldingCode;
 }
 
 function naWijziging(
   aanvraag: string,
   uitkomst: Wijziging,
-  codes: { gelukt: MeldingCode; conflict: MeldingCode },
+  codes: Meldingen,
 ): never {
   switch (uitkomst) {
     case "gewijzigd":
       terug(aanvraag, codes.gelukt);
     case "ongewijzigd":
-      terug(
-        aanvraag,
-        codes.gelukt === "status-gewijzigd"
-          ? "status-ongewijzigd"
-          : codes.gelukt,
-      );
+      terug(aanvraag, codes.ongewijzigd);
     case "conflict":
       terug(aanvraag, codes.conflict);
     case "niet-gevonden":
       redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+    case "geen-toegang":
+      geenToegang();
     case "mislukt":
       terug(aanvraag, "aanvraag-mislukt");
   }
@@ -85,6 +92,7 @@ export async function wijzigAanvraagStatus(formData: FormData): Promise<void> {
   const { aanvraag, huidig, status } = invoer.data;
   naWijziging(aanvraag, await wijzigStatus(client, aanvraag, huidig, status), {
     gelukt: "status-gewijzigd",
+    ongewijzigd: "status-ongewijzigd",
     conflict: "status-conflict",
   });
 }
@@ -100,10 +108,17 @@ export async function wijzigAanvraagVerdacht(
   naWijziging(
     aanvraag,
     await wijzigVerdacht(client, aanvraag, huidig, verdacht),
-    {
-      gelukt: verdacht ? "spam-gemarkeerd" : "spam-vrijgegeven",
-      conflict: "spam-conflict",
-    },
+    verdacht
+      ? {
+          gelukt: "spam-gemarkeerd",
+          ongewijzigd: "spam-al-gemarkeerd",
+          conflict: "spam-conflict",
+        }
+      : {
+          gelukt: "spam-vrijgegeven",
+          ongewijzigd: "spam-al-vrijgegeven",
+          conflict: "spam-conflict",
+        },
   );
 }
 
@@ -127,6 +142,7 @@ export async function voegAanvraagNotitieToe(
   if (uitkomst === "niet-gevonden") {
     redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
   }
+  if (uitkomst === "geen-toegang") geenToegang();
   terug(
     invoer.data.aanvraag,
     uitkomst === "toegevoegd" ? "notitie-toegevoegd" : "aanvraag-mislukt",
@@ -151,6 +167,8 @@ export async function handelAanvraagMailAf(formData: FormData): Promise<void> {
       terug(aanvraag, "mail-schijf-mislukt");
     case "niet-gevonden":
       redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+    case "geen-toegang":
+      geenToegang();
     case "mislukt":
       terug(aanvraag, "aanvraag-mislukt");
   }

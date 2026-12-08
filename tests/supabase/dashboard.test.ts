@@ -332,6 +332,9 @@ describe("detail en wijzigingen", () => {
       "mail_mislukt",
     );
     expect((await leesAanvraag(zonderCode, vloot.id)).soort).toBe(
+      "geen-toegang",
+    );
+    expect((await leesAanvraag(alsEigenaar, "bestaat-niet-1234")).soort).toBe(
       "niet-gevonden",
     );
   });
@@ -351,10 +354,28 @@ describe("detail en wijzigingen", () => {
     expect(
       await wijzigStatus(alsEigenaar, "bestaat-niet-1234", "nieuw", "verloren"),
     ).toBe("niet-gevonden");
-    // Zonder code: alsof de aanvraag niet bestaat (RLS), niets gewijzigd.
+    // Zonder code (zoals een verlopen sessie): de database toont niets, en
+    // is_beheerder() zegt waarom. Niets gewijzigd.
     expect(
       await wijzigStatus(zonderCode, gevel.id, "in_behandeling", "gewonnen"),
-    ).toBe("niet-gevonden");
+    ).toBe("geen-toegang");
+  });
+
+  it("dezelfde status: niets schrijven, maar wel een intussen gewijzigde rij melden", async () => {
+    const voor = await laatsteLog(gevel.id, "status_gewijzigd");
+    expect(
+      await wijzigStatus(
+        alsEigenaar,
+        gevel.id,
+        "in_behandeling",
+        "in_behandeling",
+      ),
+    ).toBe("ongewijzigd");
+    expect(await laatsteLog(gevel.id, "status_gewijzigd")).toEqual(voor);
+    // De pagina toonde nog "nieuw"; intussen is het "in behandeling".
+    expect(await wijzigStatus(alsEigenaar, gevel.id, "nieuw", "nieuw")).toBe(
+      "conflict",
+    );
   });
 
   it("geeft spam vrij en markeert opnieuw", async () => {
@@ -398,7 +419,7 @@ describe("detail en wijzigingen", () => {
         tekst: "Zonder code",
         auteur: medewerker.id,
       }),
-    ).toBe("mislukt");
+    ).toBe("geen-toegang");
   });
 });
 
@@ -436,7 +457,7 @@ describe("downloads", () => {
   it("geeft zonder code of zonder login geen link, ook niet rechtstreeks bij de opslag", async () => {
     expect(
       await maakDownloadLink(zonderCode, vloot.id, await bijlageId()),
-    ).toEqual({ fout: "niet-gevonden" });
+    ).toEqual({ fout: "geen-toegang" });
     for (const client of [zonderCode, anoniem]) {
       const { data, error } = await client.storage
         .from("bijlagen")
@@ -474,7 +495,7 @@ describe("mislukte mail afhandelen", () => {
   it("doet niets zonder code: de database weigert, de schijf blijft", async () => {
     const { map, markering } = await dataDir();
     expect(await handelMailAf(zonderCode, vloot.id, { dataDir: map })).toBe(
-      "niet-gevonden",
+      "geen-toegang",
     );
     expect(await bestaat(markering)).toBe(true);
     const { error } = await zonderCode.rpc("markeer_mail_afgehandeld", {

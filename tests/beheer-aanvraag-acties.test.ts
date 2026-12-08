@@ -73,6 +73,8 @@ interface Opties {
   beheerder: { rol: "eigenaar" | "medewerker"; actief: boolean } | null;
   /** Wat elke query op een gegevenstabel oplevert. */
   resultaten?: unknown[];
+  /** Hoe lang geleden het inloggen was (standaard een minuut). */
+  ingelogdSecondenGeleden?: number;
 }
 
 /** Een nep-client met sessie; legt vast welke tabellen en functies worden gebruikt. */
@@ -142,7 +144,12 @@ function maakClient(opties: Opties) {
           claims: {
             sub: ik,
             aal: opties.aal,
-            amr: [{ method: "password", timestamp: nu - 60 }],
+            amr: [
+              {
+                method: "password",
+                timestamp: nu - (opties.ingelogdSecondenGeleden ?? 60),
+              },
+            ],
           },
         },
         error: null,
@@ -223,6 +230,14 @@ describe.each([
   [
     "als gedeactiveerde beheerder",
     { aal: "aal2", beheerder: { rol: "medewerker", actief: false } },
+  ],
+  [
+    "met een verlopen sessie (ruim 12 uur na inloggen)",
+    {
+      aal: "aal2",
+      beheerder: { rol: "eigenaar", actief: true },
+      ingelogdSecondenGeleden: 12 * 60 * 60 + 60,
+    },
   ],
 ] as const)("%s", (_naam, opties) => {
   beforeEach(() => {
@@ -310,6 +325,73 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
       ),
     ).toBe("/beheer/aanvragen?melding=aanvraag-onbekend");
     expect(raakteGegevens()).toBe(false);
+  });
+
+  it("status: dezelfde status kiezen wijzigt niets en zegt dat", async () => {
+    alsBeheerder([{ data: [{ id: aanvraag }], error: null }]);
+    expect(
+      await doorgestuurdNaar(
+        wijzigAanvraagStatus(
+          formulier({
+            aanvraag,
+            huidig: "offerte_verstuurd",
+            status: "offerte_verstuurd",
+          }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=status-ongewijzigd`);
+    expect(client.queries.at(-1)).not.toContainEqual(
+      expect.arrayContaining(["update"]),
+    );
+  });
+
+  it("status: dezelfde status op een intussen gewijzigde rij is een conflict", async () => {
+    alsBeheerder([
+      { data: [], error: null },
+      { data: { id: aanvraag }, error: null },
+    ]);
+    expect(
+      await doorgestuurdNaar(
+        wijzigAanvraagStatus(
+          formulier({ aanvraag, huidig: "nieuw", status: "nieuw" }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=status-conflict`);
+  });
+
+  it("spam: nogmaals markeren zegt dat er niets gebeurde", async () => {
+    alsBeheerder([{ data: [{ id: aanvraag }], error: null }]);
+    expect(
+      await doorgestuurdNaar(
+        wijzigAanvraagVerdacht(
+          formulier({ aanvraag, huidig: "ja", verdacht: "ja" }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=spam-al-gemarkeerd`);
+    alsBeheerder([{ data: [{ id: aanvraag }], error: null }]);
+    expect(
+      await doorgestuurdNaar(
+        wijzigAanvraagVerdacht(
+          formulier({ aanvraag, huidig: "nee", verdacht: "nee" }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=spam-al-vrijgegeven`);
+  });
+
+  it("niets gevonden en de database ziet geen beheerder meer: opnieuw inloggen", async () => {
+    alsBeheerder([
+      { data: [], error: null },
+      { data: null, error: null },
+      { data: false, error: null },
+    ]);
+    expect(
+      await doorgestuurdNaar(
+        wijzigAanvraagStatus(
+          formulier({ aanvraag, huidig: "nieuw", status: "gewonnen" }),
+        ),
+      ),
+    ).toBe("/beheer?melding=geen-toegang");
+    expect(client.rpc).toHaveBeenCalledWith("is_beheerder");
   });
 
   it("spam: vrijgeven en markeren", async () => {
