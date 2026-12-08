@@ -1,6 +1,7 @@
 /**
  * End-to-end: /beheer/cijfers. Inloggen, de cijfers van geseede aanvragen
  * zien, een periode kiezen en de CSV downloaden (zonder persoonsgegevens).
+ * Ook de klikteller: een klik op WhatsApp of het telefoonnummer telt.
  * Zie playwright.config.ts.
  */
 import { readFile } from "node:fs/promises";
@@ -12,6 +13,7 @@ import {
   logVolledigIn,
   maakAccount,
   ruimAccountsOp,
+  service,
   type Account,
 } from "./hulp";
 
@@ -131,4 +133,50 @@ test("cijfers bekijken, periode kiezen en de CSV downloaden", async ({
   ]) {
     expect(tekst).not.toContain(persoonsgegeven);
   }
+});
+
+/** Het aantal klikken van vandaag (alle dagen samen) voor soort en plek. */
+async function klikken(soort: string, plek: string): Promise<number> {
+  const { data, error } = await service
+    .from("klik_tellingen")
+    .select("aantal")
+    .eq("soort", soort)
+    .eq("plek", plek);
+  if (error) throw error;
+  return data.reduce((som, rij) => som + Number(rij.aantal), 0);
+}
+
+test("een klik op WhatsApp telt en gaat door naar wa.me", async ({ page }) => {
+  // wa.me zelf niet echt openen (in de test is er geen internet nodig).
+  await page.route("https://wa.me/**", (route) => route.abort());
+  const voor = await klikken("whatsapp", "footer");
+  await page.goto("/contact");
+  const link = page
+    .getByRole("contentinfo")
+    .getByRole("link", { name: "Stuur een WhatsApp" });
+  await expect(link).toHaveAttribute("href", "/contact/whatsapp?plek=footer");
+  const antwoord = page.waitForResponse((verzoek) =>
+    verzoek.url().endsWith("/contact/whatsapp?plek=footer"),
+  );
+  await link.click();
+  const doorsturen = await antwoord;
+  expect(doorsturen.status()).toBe(302);
+  expect(doorsturen.headers().location).toBe("https://wa.me/31651556433");
+  await expect.poll(() => klikken("whatsapp", "footer")).toBe(voor + 1);
+});
+
+test("een klik op het telefoonnummer telt (met JavaScript)", async ({
+  page,
+}) => {
+  const voor = await klikken("telefoon", "contactpagina");
+  await page.goto("/contact");
+  const link = page.getByRole("link", { name: "Bel ons" });
+  await expect(link).toHaveAttribute("href", "tel:+31651556433");
+  // Niet echt bellen: de navigatie naar tel: tegenhouden, de klik wel laten
+  // doorgaan naar de luisteraar van de klikteller.
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault());
+  });
+  await link.click();
+  await expect.poll(() => klikken("telefoon", "contactpagina")).toBe(voor + 1);
 });

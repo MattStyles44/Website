@@ -79,13 +79,11 @@ async function maakBeheerder(): Promise<{
     code: code(geheim),
   });
   if (bevestiging.error) throw bevestiging.error;
-  const rij = await service
-    .from("beheerders")
-    .insert({
-      user_id: data.user.id,
-      naam: "Proef Cijfers",
-      rol: "medewerker",
-    });
+  const rij = await service.from("beheerders").insert({
+    user_id: data.user.id,
+    naam: "Proef Cijfers",
+    rol: "medewerker",
+  });
   if (rij.error) throw rij.error;
   return { id: data.user.id, email, geheim };
 }
@@ -276,7 +274,12 @@ describe("cijfers uit echte rijen", () => {
 
   it("geeft een sessie zonder code (aal1) niets", async () => {
     const gegevens = await haalCijferGegevens(zonderCode, periode);
-    expect(gegevens).toEqual({ soort: "gelukt", aanvragen: [], reacties: [] });
+    expect(gegevens).toEqual({
+      soort: "gelukt",
+      aanvragen: [],
+      reacties: [],
+      klikken: [],
+    });
   });
 
   it("weigert anon (geen leesrecht)", async () => {

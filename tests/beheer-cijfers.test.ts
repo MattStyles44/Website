@@ -11,6 +11,7 @@ import {
   amsterdamDatum,
   beoordeelReactie,
   berekenCijfers,
+  berekenKlikken,
   conversie,
   doelPerMaand,
   eersteReacties,
@@ -436,5 +437,35 @@ describe("berekenCijfers", () => {
       ],
     );
     expect(eerste.get(a.id)?.toISOString()).toBe("2026-11-02T09:00:00.000Z");
+  });
+});
+
+describe("berekenKlikken", () => {
+  it("telt per maand en per plek, binnen de periode", () => {
+    const klikken = berekenKlikken(
+      [
+        { dag: "2026-10-31", soort: "whatsapp", plek: "kop", aantal: 2 },
+        { dag: "2026-11-01", soort: "whatsapp", plek: "kop", aantal: 3 },
+        { dag: "2026-11-15", soort: "telefoon", plek: "footer", aantal: 1 },
+        {
+          dag: "2026-11-20",
+          soort: "whatsapp",
+          plek: "contactpagina",
+          aantal: 3,
+        },
+        { dag: "2027-01-01", soort: "whatsapp", plek: "kop", aantal: 9 },
+      ],
+      ["2026-11", "2026-12"],
+    );
+    expect(klikken.maanden).toEqual([
+      { maand: "2026-11", whatsapp: 6, telefoon: 1 },
+      { maand: "2026-12", whatsapp: 0, telefoon: 0 },
+    ]);
+    expect(klikken.totaal).toEqual({ whatsapp: 6, telefoon: 1 });
+    expect(klikken.plekken).toEqual([
+      { soort: "whatsapp", plek: "contactpagina", aantal: 3 },
+      { soort: "whatsapp", plek: "kop", aantal: 3 },
+      { soort: "telefoon", plek: "footer", aantal: 1 },
+    ]);
   });
 });

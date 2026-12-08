@@ -15,6 +15,7 @@
 import { z } from "zod";
 
 import { categorieen } from "@/content/diensten";
+import type { KlikPlek, KlikSoort } from "@/lib/klikken";
 import {
   aanvraagStatussen,
   dagBeginAmsterdam,
@@ -576,4 +577,68 @@ export function leesPeriode(
 /** De zoekparameters van een periode (voor links en de export). */
 export function periodeZoekParams(periode: Periode): string {
   return new URLSearchParams({ van: periode.van, tot: periode.tot }).toString();
+}
+
+// Klikken op WhatsApp en telefoon ---------------------------------------------
+
+/** Een rij uit klik_tellingen: per dag (Nederlandse tijd), soort en plek. */
+export interface KlikRij {
+  dag: string;
+  soort: KlikSoort;
+  plek: KlikPlek;
+  aantal: number;
+}
+
+export const klikKolommen = "dag, soort, plek, aantal";
+
+export interface KlikMaand {
+  maand: string;
+  whatsapp: number;
+  telefoon: number;
+}
+
+export interface KlikCijfers {
+  maanden: KlikMaand[];
+  /** Per soort en plek, de meeste klikken eerst. */
+  plekken: { soort: KlikSoort; plek: KlikPlek; aantal: number }[];
+  totaal: Record<KlikSoort, number>;
+}
+
+/** De klikken in `maanden` (oplopend), per maand en per plek. */
+export function berekenKlikken(
+  rijen: readonly KlikRij[],
+  maanden: readonly string[],
+): KlikCijfers {
+  const perMaand = new Map(
+    maanden.map((maand) => [maand, { maand, whatsapp: 0, telefoon: 0 }]),
+  );
+  const plekken = new Map<
+    string,
+    { soort: KlikSoort; plek: KlikPlek; aantal: number }
+  >();
+  const totaal: Record<KlikSoort, number> = { whatsapp: 0, telefoon: 0 };
+  for (const rij of rijen) {
+    const maand = perMaand.get(rij.dag.slice(0, 7));
+    if (maand === undefined) continue;
+    maand[rij.soort] += rij.aantal;
+    totaal[rij.soort] += rij.aantal;
+    const sleutel = `${rij.soort}/${rij.plek}`;
+    const plek = plekken.get(sleutel) ?? {
+      soort: rij.soort,
+      plek: rij.plek,
+      aantal: 0,
+    };
+    plek.aantal += rij.aantal;
+    plekken.set(sleutel, plek);
+  }
+  return {
+    maanden: [...perMaand.values()],
+    plekken: [...plekken.values()].sort(
+      (a, b) =>
+        b.aantal - a.aantal ||
+        a.soort.localeCompare(b.soort) ||
+        a.plek.localeCompare(b.plek),
+    ),
+    totaal,
+  };
 }

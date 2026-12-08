@@ -12,11 +12,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   cijferAanvraagKolommen,
   cijferReactieKolommen,
+  klikKolommen,
   maandBegin,
   maandEinde,
+  maandPlus,
   reactieActies,
   type CijferAanvraag,
   type CijferReactie,
+  type KlikRij,
   type Periode,
 } from "@/lib/beheer/cijfers";
 
@@ -56,6 +59,7 @@ export type CijferGegevens =
       soort: "gelukt";
       aanvragen: CijferAanvraag[];
       reacties: CijferReactie[];
+      klikken: KlikRij[];
     }
   | { soort: "mislukt" };
 
@@ -63,7 +67,7 @@ export type CijferGegevens =
  * De aanvragen die in de periode (maanden in Nederlandse tijd) zijn
  * ontvangen, ook spam, en de logregels van beheerders die als reactie
  * tellen (statuswijziging of notitie, met een `wie`) vanaf het begin van de
- * periode.
+ * periode. Plus de klikken op WhatsApp en telefoon in de periode.
  */
 export async function haalCijferGegevens(
   client: SupabaseClient,
@@ -71,7 +75,7 @@ export async function haalCijferGegevens(
 ): Promise<CijferGegevens> {
   const begin = maandBegin(periode.van).toISOString();
   const einde = maandEinde(periode.tot).toISOString();
-  const [aanvragen, reacties] = await Promise.all([
+  const [aanvragen, reacties, klikken] = await Promise.all([
     alleRijen<CijferAanvraag>((van, tot) =>
       client
         .from("aanvragen")
@@ -95,9 +99,25 @@ export async function haalCijferGegevens(
         .range(van, tot)
         .returns<CijferReactie[]>(),
     ),
+    alleRijen<KlikRij>((van, tot) =>
+      client
+        .from("klik_tellingen")
+        .select(klikKolommen)
+        .gte("dag", `${periode.van}-01`)
+        .lt("dag", `${maandPlus(periode.tot, 1)}-01`)
+        .order("dag", { ascending: true })
+        .order("soort", { ascending: true })
+        .order("plek", { ascending: true })
+        .range(van, tot)
+        .returns<KlikRij[]>(),
+    ),
   ]);
-  if (aanvragen === undefined || reacties === undefined) {
+  if (
+    aanvragen === undefined ||
+    reacties === undefined ||
+    klikken === undefined
+  ) {
     return { soort: "mislukt" };
   }
-  return { soort: "gelukt", aanvragen, reacties };
+  return { soort: "gelukt", aanvragen, reacties, klikken };
 }

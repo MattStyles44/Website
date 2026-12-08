@@ -241,6 +241,9 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
       },
     ],
     logboek: [],
+    klik_tellingen: [
+      { dag: "2026-11-02", soort: "whatsapp", plek: "kop", aantal: 4 },
+    ],
   };
 
   beforeEach(() => {
@@ -266,12 +269,17 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
       ["status_gewijzigd", "notitie_toegevoegd"],
     ]);
     expect(logboek).toContainEqual(["not", "wie", "is", null]);
+    const klikken = client.queries.find(
+      (query) => query[0] === "klik_tellingen",
+    );
+    expect(klikken).toContainEqual(["select", "dag, soort, plek, aantal"]);
     expect(maakServiceClient).not.toHaveBeenCalled();
     expect(html).toContain("<caption");
     expect(html).toContain('scope="row"');
     expect(html).toContain("Aanvragen per maand");
     expect(html).toContain('aria-current="page"');
     expect(html).toContain("/beheer/cijfers/export?van=");
+    expect(html).toContain("Klikken per maand");
   });
 
   it("pagina: een kapotte periode valt terug op de laatste 12 maanden", async () => {

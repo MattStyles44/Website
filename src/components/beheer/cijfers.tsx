@@ -16,6 +16,7 @@ import {
   vergelijkMetDoel,
   type Cijfers,
   type DienstCijfer,
+  type KlikCijfers,
   type MaandCijfer,
   type Periode,
   type ReactieCijfers,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/beheer/cijfer-weergave";
 import { aanvraagStatussen, statusNamen } from "@/lib/beheer/filters";
 import { beheerPaden } from "@/lib/beheer/paden";
+import { klikPlekNamen, klikSoortNamen } from "@/lib/klikken";
 import { cn } from "@/lib/utils";
 
 /** Een horizontale balk; de waarde staat ernaast als tekst. */
@@ -425,6 +427,102 @@ export function ReactieOverzicht({ reactie }: { reactie: ReactieCijfers }) {
       <p className="text-inkt-zacht">
         Eerste reactie: de eerste statuswijziging of notitie van een beheerder
         na ontvangst. Zaterdag en zondag tellen niet mee; feestdagen wel.
+      </p>
+    </div>
+  );
+}
+
+// Klikken ---------------------------------------------------------------------
+
+export function KlikOverzicht({ klikken }: { klikken: KlikCijfers }) {
+  const max = Math.max(
+    1,
+    ...klikken.maanden.flatMap((maand) => [maand.whatsapp, maand.telefoon]),
+  );
+  return (
+    <div className="flex flex-col gap-6">
+      <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
+        <dt className="font-semibold">WhatsApp</dt>
+        <dd>{klikken.totaal.whatsapp}</dd>
+        <dt className="font-semibold">Telefoon</dt>
+        <dd>{klikken.totaal.telefoon}</dd>
+      </dl>
+      <TabelVlak label="Klikken per maand">
+        <table className={tabelKlassen}>
+          <Caption>Klikken per maand</Caption>
+          <thead>
+            <tr>
+              <th scope="col" className={kopKlassen}>
+                Maand
+              </th>
+              <th scope="col" className={cn(kopKlassen, "min-w-48")}>
+                WhatsApp
+              </th>
+              <th scope="col" className={cn(kopKlassen, "min-w-48")}>
+                Telefoon
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...klikken.maanden].reverse().map((maand) => (
+              <tr key={maand.maand}>
+                <th scope="row" className={cn(celKlassen, "font-semibold")}>
+                  {maandNaam(maand.maand)}
+                </th>
+                <td className={celKlassen}>
+                  <Balk waarde={maand.whatsapp} max={max}>
+                    {maand.whatsapp}
+                  </Balk>
+                </td>
+                <td className={celKlassen}>
+                  <Balk waarde={maand.telefoon} max={max}>
+                    {maand.telefoon}
+                  </Balk>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TabelVlak>
+      {klikken.plekken.length === 0 ? (
+        <p>Nog geen klikken in deze periode.</p>
+      ) : (
+        <TabelVlak label="Klikken per plek">
+          <table className={tabelKlassen}>
+            <Caption>Per plek op de site</Caption>
+            <thead>
+              <tr>
+                <th scope="col" className={kopKlassen}>
+                  Plek
+                </th>
+                <th scope="col" className={kopKlassen}>
+                  Soort
+                </th>
+                <th scope="col" className={kopKlassen}>
+                  Klikken
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {klikken.plekken.map((regel) => (
+                <tr key={`${regel.soort}/${regel.plek}`}>
+                  <th scope="row" className={cn(celKlassen, "font-semibold")}>
+                    {klikPlekNamen[regel.plek] ?? regel.plek}
+                  </th>
+                  <td className={celKlassen}>{klikSoortNamen[regel.soort]}</td>
+                  <td className={cn(celKlassen, "tabular-nums")}>
+                    {regel.aantal}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TabelVlak>
+      )}
+      <p className="text-inkt-zacht">
+        Geteld zonder cookies en zonder gegevens van de bezoeker, alleen een
+        aantal per dag en plek. Telefoon telt alleen met JavaScript; bots,
+        vooraf geladen links en veel klikken achter elkaar tellen niet.
       </p>
     </div>
   );

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import {
   DienstTabel,
+  KlikOverzicht,
   MaandTabel,
   PeriodeFormulier,
   ReactieOverzicht,
@@ -17,6 +18,7 @@ import {
 import { knopKlassen } from "@/components/ui";
 import {
   berekenCijfers,
+  berekenKlikken,
   doelPerMaand,
   kiesbareMaanden,
   leesPeriode,
@@ -56,14 +58,19 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
   const bereik = kiesbareMaanden(nu);
   const periode = leesPeriode(zoekParams, bereik);
   const gegevens = await haalCijferGegevens(toegang.client, periode);
+  const maanden = maandenTussen(periode.van, periode.tot);
   const cijfers =
     gegevens.soort === "gelukt"
       ? berekenCijfers({
           aanvragen: gegevens.aanvragen,
           reacties: gegevens.reacties,
-          maanden: maandenTussen(periode.van, periode.tot),
+          maanden,
           nu,
         })
+      : undefined;
+  const klikken =
+    gegevens.soort === "gelukt"
+      ? berekenKlikken(gegevens.klikken, maanden)
       : undefined;
   const periodeTekst =
     periode.van === periode.tot
@@ -156,6 +163,12 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
                 <ReactieOverzicht reactie={cijfers.reactie} />
               </BeheerVlak>
             </>
+          )}
+          {klikken === undefined ? null : (
+            <BeheerVlak label="Klikken op WhatsApp en telefoon">
+              <h2 className="text-2xl">Klikken op WhatsApp en telefoon</h2>
+              <KlikOverzicht klikken={klikken} />
+            </BeheerVlak>
           )}
         </>
       )}
