@@ -20,6 +20,7 @@ import {
   readFile,
   rename,
   rm,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -277,6 +278,35 @@ export function schijfOpslag(map: string): AanvraagOpslag {
       return aantal;
     },
   };
+}
+
+/**
+ * Haalt de markering van een mislukte interne mail (`mailMisluktBestand`)
+ * weg bij de aanvraag met dit nummer en deze ontvangsttijd, in
+ * `<map>/aanvragen`. Voor het dashboard, als een beheerder de mislukte mail
+ * heeft afgehandeld: zo stopt ook het alarm van /api/health/aanvragen.
+ * Geeft `geen` als er geen markering (of geen map) was; gooit bij een
+ * andere fout. Een ongeldig nummer gooit (mapNaam), dus geen pad buiten de
+ * opslag.
+ */
+export async function wisMailMisluktMarkering(
+  map: string,
+  id: string,
+  ontvangen: Date,
+): Promise<"verwijderd" | "geen"> {
+  const bestand = path.join(
+    map,
+    opslagMappen.aanvragen,
+    mapNaam(id, ontvangen),
+    mailMisluktBestand,
+  );
+  try {
+    await unlink(bestand);
+    return "verwijderd";
+  } catch (fout) {
+    if ((fout as NodeJS.ErrnoException).code === "ENOENT") return "geen";
+    throw fout;
+  }
 }
 
 /** De mappen in de opslag; leeg als er nog niets is. */
