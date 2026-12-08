@@ -29,7 +29,7 @@ async function voegToe(id: string, ontvangen: string, record?: string) {
   const { rows } = await db.query<{ bewaren_tot: Date; status: string }>(
     `insert into public.aanvragen
        (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
-     values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)
+     values ($1, $2, 'interieur', 'x', 'x', 'x', 'x', $3)
      returning bewaren_tot, status`,
     [id, ontvangen, record ?? aanvraagRij(id).record],
   );

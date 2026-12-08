@@ -291,7 +291,7 @@ describe("een bestaande aanvraag gaat voor (bestond)", () => {
       await db.query(
         `insert into public.aanvragen
            (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
-         values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)`,
+         values ($1, $2, 'interieur', 'x', 'x', 'x', 'x', $3)`,
         [id, ontvangen, JSON.stringify(oud.record)],
       );
       await db.query("set local role service_role");
@@ -360,7 +360,7 @@ describe("aantal_mail_mislukt (service_role)", () => {
         `insert into public.aanvragen
            (id, ontvangen, mail_mislukt, categorie, naam, email, telefoon, plaats, record)
          values ('verlopen-aanvraag-01', now() - interval '13 months', true,
-           'x', 'x', 'x', 'x', 'x',
+           'interieur', 'x', 'x', 'x', 'x',
            jsonb_build_object('versie', 1, 'id', 'verlopen-aanvraag-01'))`,
       );
       expect(await tel([])).toBe((voor ?? 0) + 1);
