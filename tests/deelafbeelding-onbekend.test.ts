@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import DienstAfbeelding from "@/app/diensten/[categorie]/[dienst]/opengraph-image";
-import CategorieAfbeelding from "@/app/diensten/[categorie]/opengraph-image";
+import DienstAfbeelding from "@/app/(site)/diensten/[categorie]/[dienst]/opengraph-image";
+import CategorieAfbeelding from "@/app/(site)/diensten/[categorie]/opengraph-image";
 
 // De afbeelding zelf tekenen is hier niet nodig; alleen of en met welke titel.
 const { maakDeelafbeelding } = vi.hoisted(() => ({

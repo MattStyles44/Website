@@ -118,7 +118,7 @@ describe("LogoBol", () => {
 
 describe("logo-bol op de homepage", () => {
   it("staat klein in de eindbanner, niet als eigen vlak", () => {
-    const pagina = lees("src/app/page.tsx");
+    const pagina = lees("src/app/(site)/page.tsx");
     expect(pagina).not.toContain("<LogoBol");
     expect(pagina).toContain("<OfferteCta metBol />");
     const met = renderToStaticMarkup(

@@ -12,6 +12,7 @@ import {
   aantal,
   als,
   gebruikers,
+  jwtClaims,
   openTestbestand,
   sluitTestbestand,
   terug,
@@ -445,11 +446,7 @@ describe("markeer_mail_mislukt (service_role)", () => {
       await db.query("reset role");
       await db.query("set local role authenticated");
       await db.query("select set_config('request.jwt.claims', $1, true)", [
-        JSON.stringify({
-          sub: gebruikers.medewerker,
-          role: "authenticated",
-          aal: "aal2",
-        }),
+        JSON.stringify(jwtClaims(gebruikers.medewerker, "authenticated")),
       ]);
       await db.query("select public.markeer_mail_afgehandeld($1)", [id]);
       await db.query("reset role");

@@ -143,23 +143,42 @@ export async function zetTestgegevensKlaar(client: Client): Promise<void> {
   );
 }
 
+/** De claims van een ingelogde gebruiker, zoals Supabase ze in de JWT zet. */
+export function jwtClaims(
+  gebruiker: string,
+  rol: Rol,
+  {
+    aal = "aal2",
+    ingelogdSecondenGeleden = 60,
+  }: { aal?: "aal1" | "aal2"; ingelogdSecondenGeleden?: number } = {},
+): Record<string, unknown> {
+  const ingelogd = Math.floor(Date.now() / 1000) - ingelogdSecondenGeleden;
+  const amr: { method: string; timestamp: number }[] = [
+    { method: "password", timestamp: ingelogd },
+  ];
+  if (aal === "aal2") amr.push({ method: "totp", timestamp: ingelogd + 10 });
+  return { sub: gebruiker, role: rol, aal, amr };
+}
+
 /**
  * Voert `werk` uit als `rol`, ingelogd als `gebruiker` (of anoniem), binnen
  * een savepoint dat altijd wordt teruggedraaid. `aal` is het niveau van de
  * login: aal2 is met MFA (standaard), aal1 alleen met wachtwoord.
+ * `ingelogdSecondenGeleden` bepaalt de tijdstempels in amr (standaard een
+ * minuut geleden).
  */
 export async function als<T>(
   client: Client,
   rol: Rol,
   gebruiker: string | undefined,
   werk: () => Promise<T>,
-  { aal = "aal2" }: { aal?: "aal1" | "aal2" } = {},
+  opties: { aal?: "aal1" | "aal2"; ingelogdSecondenGeleden?: number } = {},
 ): Promise<T> {
   await client.query("savepoint als");
   try {
     await client.query(`set local role ${rol}`);
     const claims = gebruiker
-      ? { sub: gebruiker, role: rol, aal }
+      ? jwtClaims(gebruiker, rol, opties)
       : { role: rol };
     await client.query("select set_config('request.jwt.claims', $1, true)", [
       JSON.stringify(claims),

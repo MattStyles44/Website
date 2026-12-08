@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import Home, { metadata } from "@/app/page";
+import Home, { metadata } from "@/app/(site)/page";
 import { categorieen, getDienst } from "@/content/diensten";
 import {
   homeIntro,

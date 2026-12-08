@@ -2,8 +2,8 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import DienstPage from "@/app/diensten/[categorie]/[dienst]/page";
-import CategoriePage from "@/app/diensten/[categorie]/page";
+import DienstPage from "@/app/(site)/diensten/[categorie]/[dienst]/page";
+import CategoriePage from "@/app/(site)/diensten/[categorie]/page";
 import type { ProjectKaart } from "@/lib/cms";
 
 // De pagina's halen hun gegevens alleen via "@/lib/cms"; hier zonder Sanity.

@@ -11,14 +11,27 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
+import { createClient } from "@supabase/supabase-js";
 import type { TestProject } from "vitest/node";
 
-import { kiesLokaleSupabase, leesCliStatus } from "../db/doel";
+import {
+  isGehosteSupabase,
+  isLokaal,
+  kiesLokaleSupabase,
+  leesCliStatus,
+} from "../db/doel";
+import { wachtOpSjablonen } from "./mailpit";
 
 declare module "vitest" {
   export interface ProvidedContext {
     supabaseUrl: string;
     supabaseSleutel: string;
+    /** De publishable key van de lokale stack, voor de inlogtests. */
+    supabasePublishableKey: string;
+    /** Mailpit van de lokale stack (uitnodigingsmails), of "" zonder. */
+    mailpitUrl: string;
+    /** De database van de lokale stack, om testaccounts op te ruimen. */
+    supabaseDbUrl: string;
   }
 }
 
@@ -40,8 +53,9 @@ function cliStatus(): Record<string, string> | undefined {
 }
 
 export default async function setup(project: TestProject) {
+  const status = cliStatus();
   const keuze = kiesLokaleSupabase({
-    status: cliStatus(),
+    status,
     url: process.env.TEST_SUPABASE_URL?.trim() || undefined,
     sleutel: process.env.TEST_SUPABASE_SECRET_KEY?.trim() || undefined,
     lokaalSupabaseGekozen: process.env.TEST_SUPABASE_LOKAAL?.trim() === "1",
@@ -65,6 +79,29 @@ export default async function setup(project: TestProject) {
         "Zijn de migraties toegepast (supabase start / supabase db reset)?",
     );
   }
+  const publishable = status?.PUBLISHABLE_KEY || status?.ANON_KEY;
+  if (!publishable) {
+    throw new Error("supabase status gaf geen PUBLISHABLE_KEY of ANON_KEY.");
+  }
+  const dbUrl = status?.DB_URL;
+  if (!dbUrl || !isLokaal(dbUrl) || isGehosteSupabase(dbUrl)) {
+    throw new Error("supabase status gaf geen lokale DB_URL.");
+  }
+  project.provide("supabaseDbUrl", dbUrl);
+  const mailpit = status?.MAILPIT_URL ?? status?.INBUCKET_URL;
+  if (mailpit) {
+    await wachtOpSjablonen(
+      createClient(url, sleutel, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }),
+      mailpit,
+    );
+  }
   project.provide("supabaseUrl", url);
   project.provide("supabaseSleutel", sleutel);
+  project.provide("supabasePublishableKey", publishable);
+  project.provide(
+    "mailpitUrl",
+    status?.MAILPIT_URL ?? status?.INBUCKET_URL ?? "",
+  );
 }

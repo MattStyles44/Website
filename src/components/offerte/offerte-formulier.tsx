@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from "react";
 
-import { verstuurOfferte } from "@/app/offerte/actions";
+import { verstuurOfferte } from "@/app/(site)/offerte/actions";
 import {
   bestandenAccept,
   bestandenHint,

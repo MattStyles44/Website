@@ -58,6 +58,14 @@ describe("robots", () => {
     expect(result.rules).toMatchObject({ userAgent: "*", allow: "/" });
   });
 
+  it("sluit de beheeromgeving en de API ook op de productiesite uit", () => {
+    const result = maakRobots({
+      NODE_ENV: "production",
+      APP_URL: "https://www.sign-up.nl",
+    });
+    expect(result.rules).toMatchObject({ disallow: ["/api/", "/beheer"] });
+  });
+
   it("weert zoekmachines van previews en testservers, zonder sitemap", () => {
     for (const instellingen of [
       { NODE_ENV: "production", APP_URL: "https://signup-reclame.vercel.app" },

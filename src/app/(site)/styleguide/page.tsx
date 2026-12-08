@@ -9,7 +9,7 @@ import {
   Kleurstaal,
   kleurUitleg,
   OnderdeelKop,
-} from "@/app/styleguide/onderdelen";
+} from "@/app/(site)/styleguide/onderdelen";
 import {
   Invoer,
   Kaart,

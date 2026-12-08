@@ -1,0 +1,69 @@
+/**
+ * De adressen van de beheeromgeving, en welke daarvan veilig zijn om na het
+ * inloggen naartoe te sturen. Zonder afhankelijkheden: de proxy, de pagina's
+ * en de tests gebruiken dit allemaal.
+ */
+
+export const beheerPaden = {
+  start: "/beheer",
+  inloggen: "/beheer/inloggen",
+  mfa: "/beheer/mfa",
+  wachtwoord: "/beheer/wachtwoord",
+  wachtwoordVergeten: "/beheer/wachtwoord-vergeten",
+  bevestigen: "/beheer/bevestigen",
+  bevestigenControle: "/beheer/bevestigen/controle",
+  beheerders: "/beheer/beheerders",
+} as const;
+
+/** Bereikbaar zonder sessie: inloggen, wachtwoord vergeten en de mail-links. */
+const openPaden = new Set<string>([
+  beheerPaden.inloggen,
+  beheerPaden.wachtwoordVergeten,
+  beheerPaden.bevestigen,
+  beheerPaden.bevestigenControle,
+]);
+
+/**
+ * Stappen van het inloggen zelf. Daar sturen we na het inloggen nooit naartoe
+ * (dat zou een kringetje geven).
+ */
+const inlogStappen = new Set<string>([...openPaden, beheerPaden.mfa]);
+
+/** Het pad zonder slash aan het eind (behalve de root). */
+export function normaliseerPad(pad: string): string {
+  return pad.length > 1 ? pad.replace(/\/+$/, "") : pad;
+}
+
+/** Of het pad onder /beheer valt. */
+export function isBeheerPad(pad: string): boolean {
+  const schoon = normaliseerPad(pad);
+  return schoon === beheerPaden.start || schoon.startsWith("/beheer/");
+}
+
+export function isOpenPad(pad: string): boolean {
+  return openPaden.has(normaliseerPad(pad));
+}
+
+/**
+ * Een veilig doel voor na het inloggen, of `undefined`. Alleen een pad binnen
+ * /beheer van kleine letters, cijfers en streepjes, zonder query, host,
+ * protocol, `//`, backslash of `..`. Zo is een open redirect (bijvoorbeeld
+ * `?volgende=//kwaadaardig.nl`) onmogelijk.
+ */
+export function veiligVolgende(waarde: unknown): string | undefined {
+  if (typeof waarde !== "string" || waarde.length > 200) return undefined;
+  if (!/^\/beheer(\/[a-z0-9-]+)*$/.test(waarde)) return undefined;
+  return inlogStappen.has(waarde) ? undefined : waarde;
+}
+
+/** Een pad met `?volgende=…`, als het doel veilig is en niet de start. */
+export function metVolgende(pad: string, volgende: string | undefined): string {
+  const doel = veiligVolgende(volgende);
+  if (doel === undefined || doel === beheerPaden.start) return pad;
+  return `${pad}?${new URLSearchParams({ volgende: doel }).toString()}`;
+}
+
+/** De props van een pagina met zoekparameters (zoals `?volgende=`). */
+export interface MetZoekParams {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}

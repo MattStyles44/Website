@@ -1,0 +1,143 @@
+/**
+ * Meldingen in /beheer na een formulier. De Server Actions sturen na het
+ * verwerken altijd door (Post/Redirect/Get) met een vaste code in de URL
+ * (`?melding=…`); de pagina toont de bijbehorende tekst. Zo werken alle
+ * formulieren ook zonder JavaScript: met Cache Components komt het antwoord
+ * van een actie (useActionState) zonder JavaScript niet in de HTML, omdat de
+ * pagina dan vanuit de voorgerenderde shell wordt hervat.
+ *
+ * In de URL staan alleen deze codes, nooit ingevulde gegevens.
+ */
+
+export interface Melding {
+  soort: "gelukt" | "fout";
+  tekst: string;
+  /** Het formulierveld waar de fout bij hoort (aria-invalid en -describedby). */
+  veld?: string;
+}
+
+const fout = (tekst: string, veld?: string): Melding =>
+  veld === undefined
+    ? { soort: "fout", tekst }
+    : { soort: "fout", tekst, veld };
+const gelukt = (tekst: string): Melding => ({ soort: "gelukt", tekst });
+
+export const meldingen = {
+  // Inloggen en code
+  "inloggen-mislukt": fout(
+    "Inloggen lukte niet. Controleer je e-mailadres en wachtwoord en probeer het opnieuw.",
+  ),
+  "te-vaak": fout(
+    "Te veel pogingen achter elkaar. Wacht een kwartier en probeer het dan opnieuw.",
+  ),
+  "code-onjuist": fout(
+    "Deze code klopt niet of is verlopen. Vul de code in die nu in je code-app staat.",
+    "code",
+  ),
+  "code-vorm": fout(
+    "De code bestaat uit zes cijfers. Kijk in je code-app.",
+    "code",
+  ),
+  "code-geblokkeerd": fout(
+    "Te veel verkeerde codes. Je bent op al je apparaten uitgelogd en krijgt een mail. Probeer het later opnieuw.",
+  ),
+  "koppelen-mislukt": fout(
+    "Het koppelen lukte niet of duurde te lang. Begin opnieuw.",
+  ),
+  "niet-ingesteld": fout("Het beheer is op deze server niet ingesteld."),
+  uitgelogd: gelukt("Je bent uitgelogd."),
+  "overal-uitgelogd": gelukt("Je bent op al je apparaten uitgelogd."),
+  "link-ongeldig": fout(
+    "Deze link werkt niet (meer). Een link werkt één keer en is een uur geldig. Vraag een nieuwe aan via 'Wachtwoord vergeten', of vraag een eigenaar om een nieuwe uitnodiging.",
+  ),
+  // Wachtwoord
+  "wachtwoord-eisen": fout(
+    "Dit wachtwoord voldoet niet aan de eisen. Gebruik minstens 12 tekens met letters en cijfers, niet steeds hetzelfde teken, zonder je e-mailadres en zonder spatie aan begin of eind.",
+    "wachtwoord",
+  ),
+  "wachtwoord-ongelijk": fout(
+    "De twee wachtwoorden zijn niet gelijk.",
+    "herhaling",
+  ),
+  "wachtwoord-zelfde": fout(
+    "Kies een ander wachtwoord dan je huidige.",
+    "wachtwoord",
+  ),
+  "wachtwoord-mislukt": fout(
+    "Het wachtwoord kon niet worden opgeslagen. Probeer het opnieuw.",
+  ),
+  "wachtwoord-gewijzigd": gelukt("Je nieuwe wachtwoord is opgeslagen."),
+  // Wachtwoord vergeten
+  "email-ongeldig": fout("Vul een geldig e-mailadres in.", "email"),
+  "herstel-verstuurd": gelukt(
+    "Hoort dit e-mailadres bij een beheerder? Dan krijg je binnen een paar minuten een mail met een link. Kijk ook in je map met ongewenste mail.",
+  ),
+  "herstel-te-vaak": fout(
+    "Te veel aanvragen achter elkaar. Probeer het over een uur opnieuw.",
+  ),
+  // Beheerders
+  "geen-eigenaar": fout("Alleen een eigenaar kan beheerders beheren."),
+  "uitnodigen-naam": fout("Vul een naam in van hooguit 200 tekens.", "naam"),
+  "uitnodigen-email": fout("Vul een geldig e-mailadres in.", "email"),
+  "uitnodigen-rol": fout("Kies een rol.", "rol"),
+  "uitnodigen-bestaat": fout(
+    "Er is al een account met dit e-mailadres. Staat de persoon niet in de lijst? Neem dan contact op met de ontwikkelaar.",
+  ),
+  "uitnodigen-mislukt": fout("De uitnodiging kon niet worden verstuurd."),
+  "uitnodigen-geen-sleutel": fout(
+    "Uitnodigen kan pas als SUPABASE_SECRET_KEY op de server is ingesteld.",
+  ),
+  "uitnodigen-mail-mislukt": fout(
+    "De beheerder is toegevoegd, maar de uitnodigingsmail kon niet worden verstuurd. Nodig dezelfde persoon opnieuw uit om de mail nog eens te sturen.",
+  ),
+  uitgenodigd: gelukt(
+    "De uitnodiging is verstuurd. De link in de mail is een uur geldig.",
+  ),
+  "opnieuw-verstuurd": gelukt("De uitnodiging is opnieuw verstuurd."),
+  "rol-gewijzigd": gelukt("De rol is gewijzigd."),
+  geactiveerd: gelukt("De beheerder is weer actief."),
+  gedeactiveerd: gelukt(
+    "De beheerder is gedeactiveerd en heeft geen toegang meer.",
+  ),
+  "laatste-eigenaar": fout("Er moet minstens één actieve eigenaar blijven."),
+  "bevestig-eigen-wijziging": fout(
+    "Je wijzigt je eigen account. Vink aan dat je weet dat je dan geen eigenaar meer bent of geen toegang meer hebt, en probeer het opnieuw.",
+  ),
+  "wijzigen-mislukt": fout("Dat lukte niet. Probeer het opnieuw."),
+} as const satisfies Record<string, Melding>;
+
+export type MeldingCode = keyof typeof meldingen;
+
+/** De melding bij een code uit de URL; onbekende codes tonen niets. */
+export function leesMelding(waarde: unknown): Melding | undefined {
+  return typeof waarde === "string" && Object.hasOwn(meldingen, waarde)
+    ? meldingen[waarde as MeldingCode]
+    : undefined;
+}
+
+/** Een pad met `?melding=code`, met behoud van een `volgende` als die er is. */
+export function metMelding(
+  pad: string,
+  code: MeldingCode,
+  volgende?: string,
+): string {
+  const query = new URLSearchParams({ melding: code });
+  if (volgende !== undefined) query.set("volgende", volgende);
+  return `${pad}?${query.toString()}`;
+}
+
+/** De fouttekst voor een veld, als de melding bij dat veld hoort. */
+export function veldFout(code: unknown, veld: string): string | undefined {
+  const melding = leesMelding(code);
+  return melding?.soort === "fout" && melding.veld === veld
+    ? melding.tekst
+    : undefined;
+}
+
+/**
+ * De paginatitel, met "Fout: " ervoor als er een foutmelding is: na het
+ * versturen leest een schermlezer eerst de titel van de nieuwe pagina.
+ */
+export function titelMetMelding(titel: string, code: unknown): string {
+  return leesMelding(code)?.soort === "fout" ? `Fout: ${titel}` : titel;
+}
