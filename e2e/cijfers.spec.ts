@@ -8,7 +8,9 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
 
+import { verwijderMaandcijfers } from "../tests/supabase/opruimen";
 import { ruimAanvragenOp, zetAanvraag } from "./aanvragen";
+import { lokaleSupabase } from "./doel";
 import {
   logVolledigIn,
   maakAccount,
@@ -179,4 +181,45 @@ test("een klik op het telefoonnummer telt (met JavaScript)", async ({
   });
   await link.click();
   await expect.poll(() => klikken("telefoon", "contactpagina")).toBe(voor + 1);
+});
+
+test("maanden van vóór de bewaartermijn komen uit de maandcijfers", async ({
+  page,
+}) => {
+  const oud = maand(14);
+  const { error } = await service.from("maandcijfers").upsert({
+    maand: `${oud}-01`,
+    aanvragen: 21,
+    grote_klussen: 6,
+    spam: 3,
+    gewonnen: 4,
+    verloren: 2,
+    open: 15,
+    reactie_op_tijd: 18,
+    reactie_beoordeeld: 20,
+    per_categorie: { voertuigreclame: 21 },
+    klikken: { whatsapp: { kop: 7 } },
+  });
+  if (error) throw error;
+  try {
+    await logVolledigIn(page, eigenaar);
+    await page.goto(`/beheer/cijfers?van=${oud}&tot=${maand(0)}`);
+    const perMaand = page.getByRole("table", { name: "Aanvragen per maand" });
+    await expect(perMaand.locator("tbody tr")).toHaveCount(15);
+    const rij = perMaand.locator("tbody tr").last();
+    await expect(rij).toContainText("vastgelegd");
+    await expect(rij).toContainText("21");
+    await expect(rij).toContainText("Binnen het doel");
+    await expect(rij).toContainText("18 van 20");
+    // Maanden ertussen zonder vastgelegde cijfers.
+    await expect(perMaand.getByText("niet bewaard").first()).toBeVisible();
+    await expect(
+      page
+        .getByRole("table", { name: "Klikken per maand" })
+        .locator("tbody tr")
+        .last(),
+    ).toContainText("7");
+  } finally {
+    await verwijderMaandcijfers(lokaleSupabase().db, [`${oud}-01`]);
+  }
 });
