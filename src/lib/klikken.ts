@@ -6,7 +6,8 @@
  * - WhatsApp: elke link op de site wijst naar `/contact/whatsapp?plek=…`.
  *   Die route telt en stuurt door naar de vaste wa.me-link uit
  *   src/content/site.ts. De bestemming komt nooit uit de URL (geen open
- *   redirect). Werkt zonder JavaScript.
+ *   redirect). Werkt zonder JavaScript. Alleen een echte navigatie op de
+ *   eigen site telt (isKlikNavigatie); doorsturen gebeurt altijd.
  * - Telefoon: een tel:-link houdt zijn href. Met JavaScript meldt de browser
  *   de klik met `navigator.sendBeacon` aan `/contact/telefoon` (een kleine
  *   clientcomponent, KlikTeller). Zonder JavaScript telt een klik niet.
@@ -84,15 +85,21 @@ export function telefoonKlik(plek: KlikPlek): { "data-klik-plek": KlikPlek } {
 }
 
 /**
+ * Herkenningstekens van bots, linkvoorbeelden en scripts in de user agent.
+ * "bot" alleen als los woord of met een versie ("Googlebot/2.1"): een
+ * telefoon als de Cubot telt gewoon mee.
+ */
+const botPatroon =
+  /\bbot\b|bot\/|crawl|spider|slurp|preview|\bfetch|curl|wget|python|httpclient|go-http-client|okhttp|axios|java\/|libwww|scrapy|headless|phantomjs|lighthouse|externalhit|externalagent|whatsapp|telegram|slack|discord|skype|embedly|quora|pinterest|vkshare|petalbot|pingdom/i;
+
+/**
  * Of het verzoek van een bot of linkvoorbeeld komt (zoekmachines, previews
  * in chat-apps). Eenvoudig, op de user agent: wie zich als browser voordoet,
  * telt mee. De user agent wordt nergens bewaard.
  */
 export function isBot(userAgent: string | null): boolean {
   if (userAgent === null || userAgent.trim() === "") return true;
-  return /bot|crawl|spider|slurp|preview|fetch|curl|wget|python|httpclient|headless|lighthouse|facebookexternalhit|whatsapp|telegram|slack|discord|skype|embedly|quora|pinterest|vkshare|bingpreview/i.test(
-    userAgent,
-  );
+  return botPatroon.test(userAgent);
 }
 
 /**
@@ -105,5 +112,78 @@ export function isVoorladen(koppen: Pick<Headers, "get">): boolean {
     koppen.get("rsc") !== null ||
     koppen.get("purpose") === "prefetch" ||
     koppen.get("sec-purpose")?.includes("prefetch") === true
+  );
+}
+
+/** Of de browser Fetch Metadata (Sec-Fetch-*) meestuurt. */
+function heeftFetchMetadata(koppen: Pick<Headers, "get">): boolean {
+  return (
+    koppen.get("sec-fetch-site") !== null ||
+    koppen.get("sec-fetch-mode") !== null ||
+    koppen.get("sec-fetch-dest") !== null
+  );
+}
+
+/** Of een adres (Referer of Origin) bij een van de eigen origins hoort. */
+export function isEigenAdres(
+  adres: string | null,
+  eigenOrigins: readonly string[],
+): boolean {
+  if (adres === null || adres === "" || adres === "null") return false;
+  try {
+    return eigenOrigins.includes(new URL(adres).origin);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Of een verzoek naar de WhatsApp-teller een echte klik op de site is: een
+ * GET (HEAD nooit) die de browser als navigatie van een document op de
+ * eigen site doet.
+ *
+ * - Met Fetch Metadata (alle gangbare browsers): Sec-Fetch-Mode `navigate`,
+ *   Sec-Fetch-Dest `document` en Sec-Fetch-Site `same-origin`. Zo tellen
+ *   een `<img>`, een `fetch` (no-cors), een iframe, een link op een andere
+ *   site of in een mail en een getypt adres of bladwijzer (`none`) niet:
+ *   de KPI gaat over klikken óp de site.
+ * - Zonder Fetch Metadata (oude browsers): alleen met een Referer van de
+ *   eigen site. De site stuurt de standaard Referrer-Policy
+ *   (strict-origin-when-cross-origin), dus een klik op de eigen site heeft
+ *   die altijd; zonder Referer is niet te zien waar de klik vandaan kwam,
+ *   en dan liever een klik te weinig dan een te veel.
+ */
+export function isKlikNavigatie(
+  verzoek: { methode: string; koppen: Pick<Headers, "get"> },
+  eigenOrigins: readonly string[],
+): boolean {
+  if (verzoek.methode !== "GET") return false;
+  const { koppen } = verzoek;
+  if (heeftFetchMetadata(koppen)) {
+    return (
+      koppen.get("sec-fetch-mode") === "navigate" &&
+      koppen.get("sec-fetch-dest") === "document" &&
+      koppen.get("sec-fetch-site") === "same-origin"
+    );
+  }
+  return isEigenAdres(koppen.get("referer"), eigenOrigins);
+}
+
+/**
+ * Of een melding van een telefoonklik (sendBeacon, een POST) van de eigen
+ * site komt: Sec-Fetch-Site `same-origin` als de browser die stuurt, anders
+ * een Origin of Referer van de eigen site.
+ */
+export function isEigenMelding(
+  verzoek: { methode: string; koppen: Pick<Headers, "get"> },
+  eigenOrigins: readonly string[],
+): boolean {
+  if (verzoek.methode !== "POST") return false;
+  const { koppen } = verzoek;
+  const herkomst = koppen.get("sec-fetch-site");
+  if (herkomst !== null) return herkomst === "same-origin";
+  return (
+    isEigenAdres(koppen.get("origin"), eigenOrigins) ||
+    isEigenAdres(koppen.get("referer"), eigenOrigins)
   );
 }

@@ -4,8 +4,9 @@
  * `navigator.sendBeacon` (POST, formulierdata met alleen `plek`). Zonder
  * JavaScript telt een klik niet.
  *
- * Alleen van de eigen site (Sec-Fetch-Site same-origin, als de browser die
- * stuurt), niet van bots of te vaak van één IP-adres. Antwoordt altijd 204,
+ * Alleen van de eigen site (Sec-Fetch-Site same-origin, of zonder Fetch
+ * Metadata een Origin of Referer van de eigen site: isEigenMelding in
+ * src/lib/klikken.ts), niet van bots of te vaak van één IP-adres. Antwoordt altijd 204,
  * zodat een aanroeper niet kan zien of er geteld is.
  */
 import { after, NextResponse } from "next/server";
@@ -59,7 +60,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return leeg();
   }
   const plek = leesKlikPlek(plekWaarde);
-  if (beoordeelKlik(request.headers) === "tellen") {
+  if (beoordeelKlik(request, "telefoon") === "tellen") {
     after(() => telKlik("telefoon", plek));
   }
   return leeg();
