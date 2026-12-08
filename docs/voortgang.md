@@ -1,27 +1,73 @@
 # Voortgang en volgende stap
 
-Laatst bijgewerkt: 28 november 2026. Lees dit na `brief.md`, `merk.md` en `processen.md`.
+Laatst bijgewerkt: 8 december 2026. Lees dit na `brief.md`, `merk.md` en `processen.md`.
 
-## Gedaan in de laatste sessie (controle van de preview-site en de offerte-mail)
+## Gedaan in de laatste sessie (2 tot en met 8 december 2026)
 
-- **Site gecontroleerd** op `signup-reclame.vercel.app`: alle 18 pagina's geven 200, een onbekende pagina geeft 404, `robots.txt` en `sitemap.xml` bestaan, en structured data (LocalBusiness) staat erin.
-- **Lighthouse:** desktop 100 op alles; mobiel prestaties 90 (home) en 93 (`/offerte`), de rest 100. Enige zwakte: Total Blocking Time op mobiel (310–410 ms), door één groot JavaScript-chunk.
-- **Offerteformulier getest:** validatie en foutmeldingen werken (leeg, ongeldig e-mailadres en telefoonnummer, extra verplichte velden per categorie). Een testaanvraag met een bijlage van 3 MB werd door de server geaccepteerd en toonde de bedankmelding.
-- **Oorzaak van de ontbrekende mail gevonden:** zonder `RESEND_API_KEY` en `MAIL_FROM` logde de site de mail alleen, terwijl het formulier "verstuurd" meldde. Er is dus nooit een mail naar `info@sign-up.nl` gegaan.
-- **Fix gemerged** (PR #15): in productie geeft het mailtransport nu een duidelijke fout als die twee variabelen ontbreken. De bezoeker ziet dan de melding met WhatsApp en telefoon, en de fout staat in het Vercel-log. In ontwikkeling en test blijft het loggen.
+De site is kritisch beoordeeld door vier reviewers. Daaruit kwam een stappenplan in fases (fase 1, de inhoud, volgt later). Elke fase is gebouwd door een worker, nagekeken door een judge en pas gemerged als de checks slaagden.
+
+### Website (PR #18 tot en met #26)
+
+- **Omgeving (#18):** alleen `https://www.sign-up.nl` op de eigen server geldt als productie. Alles anders (ook Vercel) krijgt `noindex`. Een productiebuild zonder `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR` of `IP_HEADER` wordt geweigerd.
+- **Aanvragen (#19, #20, #21):**
+  - Elke aanvraag wordt eerst op de server bewaard in `DATA_DIR`, met de bijlagen. Daarna wordt gemaild, met nieuwe pogingen als dat mislukt. Aanvragen blijven 12 maanden bewaard.
+  - Mislukt alleen de bevestigingsmail, dan krijgt de bezoeker geen foutmelding.
+  - Een aanvraag zonder bijlage wordt niet meer geweigerd.
+- **Misbruik (#22):** honeypot, minimale invulduur en een limiet per IP (via `IP_HEADER` van de eigen reverse proxy) en per e-mailadres.
+- **Formulier (#23):** de vakvragen zijn optioneel, er mag tot 20 MB worden meegestuurd en grote foto's worden verkleind.
+- **Veiligheid (#24):** CSP en beveiligingsheaders, `/api/health/aanvragen` voor mislukte mails, en opruimen na 12 maanden.
+- **SEO en snelheid (#26):** zoektitels, werkgebied in de omschrijvingen, één formulier op `/offerte` en een lichtere pagina. Openingstijden (ma–vr 9:00–16:00) en coördinaten staan in de structured data en op de contactpagina.
+- **Merk en UX (#25):** compacte logo-bol, WhatsApp in de kop, een rustigere homepage en footer.
+- Daarmee zijn open punten 3 tot en met 7 van 28 november opgelost: waarschuwing bij te grote bestanden, de juiste melding bij bestanden, `noindex` op previews, canonical per pagina en mobiele snelheid.
+
+### Beheeromgeving (PR #27 tot en met #29)
+
+Besluit 5 december 2026: een eigen beheeromgeving op `/beheer` met Supabase Cloud in Frankfurt (zie `processen.md`). Stappenplan in 7 fases; fase 1 tot en met 3 zijn klaar.
+
+- **Fase 1, database (#27):**
+  - Tabellen voor aanvragen, bijlagen, notities, beheerders en een logboek dat niet te wijzigen is. Er is een afgeschermde opslag voor bijlagen.
+  - Toegang alleen voor actieve beheerders met een tweede inlogstap (aal2) en een sessie van hooguit 12 uur. Dat wordt in de database zelf afgedwongen.
+  - Het logboek bewaart 24 maanden, aanvragen 12 maanden.
+- **Fase 2, formulier koppelen (#28):**
+  - Elke aanvraag gaat eerst naar de eigen server, dan de mail, dan het antwoord. Daarna volgt een kopie naar Supabase.
+  - Een synchronisatie bij het starten en elke 10 minuten haalt gemiste aanvragen in. Verwijderde aanvragen komen niet terug.
+  - `/api/health/aanvragen` meldt problemen met Supabase.
+- **Fase 3, inloggen (#29):**
+  - Inloggen alleen op uitnodiging, met wachtwoord plus een code uit een code-app (TOTP). Daarnaast wachtwoord instellen en vergeten.
+  - De eigenaar beheert beheerders op `/beheer/beheerders`.
+  - Limieten op inlogpogingen en codes. Na 5 foute codes wordt de beheerder gewaarschuwd en worden alle sessies afgemeld.
+- **Tests:** in CI draaien de databasetests, tests tegen een echte lokale Supabase en inlogtests in de browser (Playwright).
+- **Projectregel:** `process.env.NEXT_RUNTIME` mag direct gelezen worden in `src/instrumentation.ts` (zie AGENTS.md).
 
 ## Nog open
 
 1. **Mail instellen** (blokkeert de eerste echte aanvraag):
-   - Domein `sign-up.nl` verifiëren in Resend (SPF en DKIM bij TransIP). MX-records van MXroute en het bestaande SPF-record niet vervangen: Resend toevoegen aan het SPF-record, geen tweede record maken.
-   - In de nieuwe host `RESEND_API_KEY` en `MAIL_FROM` zetten (bijvoorbeeld `SignUp Reclame <offerte@sign-up.nl>`), voor productie en preview, en opnieuw uitrollen.
-2. **Testaanvraag** doen na de overstap naar de andere host: één aanvraag met bijlage, controleren dat de interne mail bij `info@sign-up.nl` en de bevestiging bij de klant aankomt. Bij de eerste test zijn de testgegevens "TEST Negeren" gebruikt; die aanvraag is nooit aangekomen.
-3. **Bestanden boven de limiet:** de pagina toont geen waarschuwing als je een bestand kiest dat samen boven 4 MB uitkomt (de server wijst het wel af). Waarschuwing vóór het versturen toevoegen.
-4. **Foutmelding bij bestanden:** "Had je bestanden gekozen? Kies ze dan opnieuw" verschijnt ook als er geen bestand was gekozen. Alleen tonen als er echt een bestand was.
-5. **Indexering van previews:** niet-productie-omgevingen op `noindex` zetten, zodat de preview-URL niet naast `www.sign-up.nl` in Google komt.
-6. **Canonical op subpagina's** controleren: elke pagina moet naar zichzelf wijzen, niet naar de homepage.
-7. **Mobiele snelheid** (optioneel): zware client-componenten (formulier, menu) met `next/dynamic` later laden.
+   - Domein `sign-up.nl` verifiëren in Resend (SPF en DKIM bij TransIP). De MX-records van MXroute en het bestaande SPF-record niet vervangen: Resend toevoegen aan het SPF-record, geen tweede record maken.
+   - `RESEND_API_KEY` en `MAIL_FROM` instellen (bijvoorbeeld `SignUp Reclame <offerte@sign-up.nl>`).
+2. **Eigen server inrichten:** `DATA_DIR` (met backup), `IP_HEADER` van de reverse proxy en `APP_URL` op `https://www.sign-up.nl`. Bouw per omgeving, met `APP_URL` al gezet tijdens de build. Stappen staan in de README.
+3. **Supabase Cloud** (Frankfurt), volgens de README:
+   - project aanmaken en de migraties toepassen;
+   - signups uit en MFA aan;
+   - Site URL en redirect-URL's instellen;
+   - Nederlandse mailsjablonen en eigen SMTP via Resend;
+   - Rate Limits verhogen;
+   - de eerste eigenaar aanmaken.
+   - Daarna `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` en `SUPABASE_SECRET_KEY` op de server zetten.
+4. **Afzender voor de inlogmails** op sign-up.nl kiezen.
+5. **Privacy:**
+   - verwerkersovereenkomst met Supabase;
+   - privacyverklaring met Resend, hosting en Supabase als verwerkers, plus de bewaartermijnen (aanvragen 12 maanden, logboek 24 maanden);
+   - het KvK-nummer is nog nodig.
+6. **Zonder JavaScript:** het offerteformulier toont na verzenden waarschijnlijk geen foutmeldingen en geen bevestiging. Met Cache Components komt het antwoord van een actie niet in de HTML. Het beheer lost dit op met Post/Redirect/Get; het formulier nog niet.
+7. **Oude URL's:** de 301-redirects voor de oude pagina's (signing, groot formaat) controleren tegen de huidige site.
+8. **PR #14** (rustige animaties) staat nog open en is niet beoordeeld.
 
 ## Volgende stap
 
-**Overzetten van de website naar de andere host.** Daarbij: alleen het A- en `www`-record wijzigen, de MX-records van MXroute laten staan, alle oude URL's doorsturen (301), `APP_URL` op `https://www.sign-up.nl` zetten (canonical, sitemap en robots), de mailvariabelen opnieuw instellen, en daarna de testaanvraag uit punt 2 doen.
+**Fase 4 van de beheeromgeving: het dashboard op `/beheer`.**
+
+- Een lijst van aanvragen met filters op status, dienst, grote klus en datum, en een zoekfunctie.
+- Per aanvraag een detailpagina met bijlagen (tijdelijke, beveiligde links), statussen (nieuw, in behandeling, offerte verstuurd, gewonnen, verloren), notities, het vrijgeven van spam en het afhandelen van mislukte mails.
+- Zie "Notes for later phases" in de README. Functies die `is_beheerder()` controleren, roep je aan met de JWT van de beheerder, nooit met de geheime sleutel. Het afhandelen van een mislukte mail geeft ook de markering op schijf vrij.
+
+Daarna volgen fase 5 (cijfers en KPI's), fase 6 (opruimen, beveiliging en privacy) en fase 7 (livegang). Los daarvan kan de overstap naar de eigen server (open punten 1 tot en met 3) al eerder.
