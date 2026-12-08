@@ -1,8 +1,8 @@
 "use server";
 
 /**
- * Server Actions bij een aanvraag: status, spam, notitie en een mislukte
- * mail afhandelen. Voor elke actieve beheerder met code-app (eigenaar en
+ * Server Actions bij een aanvraag: status, spam, notitie, contact met de
+ * klant vastleggen en een mislukte mail afhandelen. Voor elke actieve beheerder met code-app (eigenaar en
  * medewerker hebben dezelfde rechten op aanvragen). Elke actie:
  *
  * 1. controleert eerst zelf de beheerder (actieBeheerder), vóór er iets met
@@ -18,6 +18,7 @@ import { redirect } from "next/navigation";
 import { env } from "@/env";
 import {
   handelMailAf,
+  markeerKlantGecontacteerd,
   voegNotitieToe,
   wijzigStatus,
   wijzigVerdacht,
@@ -27,6 +28,7 @@ import { metMelding, type MeldingCode } from "@/lib/beheer/meldingen";
 import { aanvraagPad, beheerPaden } from "@/lib/beheer/paden";
 import {
   aanvraagIdSchema,
+  klantContactSchema,
   leesVelden,
   mailAfhandelSchema,
   notitieSchema,
@@ -147,6 +149,31 @@ export async function voegAanvraagNotitieToe(
     invoer.data.aanvraag,
     uitkomst === "toegevoegd" ? "notitie-toegevoegd" : "aanvraag-mislukt",
   );
+}
+
+/**
+ * Vastleggen dat de klant is gesproken (telefoon, e-mail, WhatsApp of op
+ * locatie). Nooit automatisch: alleen met deze knop, zodat een klik op
+ * "Bellen" zonder gesprek niet als reactie telt.
+ */
+export async function markeerAanvraagKlantGecontacteerd(
+  formData: FormData,
+): Promise<void> {
+  const { client } = await beheerder();
+  const velden = leesVelden(formData, ["aanvraag", "kanaal"]);
+  const invoer = klantContactSchema.safeParse(velden);
+  if (!invoer.success) terug(velden.aanvraag, "contact-kanaal");
+  const { aanvraag, kanaal } = invoer.data;
+  switch (await markeerKlantGecontacteerd(client, aanvraag, kanaal)) {
+    case "vastgelegd":
+      terug(aanvraag, "contact-vastgelegd");
+    case "niet-gevonden":
+      redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+    case "geen-toegang":
+      geenToegang();
+    case "mislukt":
+      terug(aanvraag, "aanvraag-mislukt");
+  }
 }
 
 export async function handelAanvraagMailAf(formData: FormData): Promise<void> {

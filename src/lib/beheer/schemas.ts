@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 
+import { contactKanalen } from "@/lib/beheer/contact";
 import { aanvraagStatussen } from "@/lib/beheer/filters";
 import { aanvraagIdVorm } from "@/lib/beheer/paden";
 
@@ -216,6 +217,12 @@ export const notitieSchema = z.object({
 });
 
 export const mailAfhandelSchema = z.object({ aanvraag: aanvraagIdSchema });
+
+/** Contact met de klant vastleggen: de aanvraag en het kanaal. */
+export const klantContactSchema = z.object({
+  aanvraag: aanvraagIdSchema,
+  kanaal: z.enum(contactKanalen),
+});
 
 /** De adresdelen van een download: aanvraag en bijlage (uuid). */
 export const downloadSchema = z.object({

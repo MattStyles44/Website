@@ -134,6 +134,10 @@ export const meldingen = {
     "Een notitie mag hooguit 10.000 tekens hebben.",
     "tekst",
   ),
+  "contact-vastgelegd": gelukt(
+    "Het contact met de klant is vastgelegd. Het eerste contact telt voor de reactietijd.",
+  ),
+  "contact-kanaal": fout("Kies hoe je contact had met de klant.", "kanaal"),
   "mail-afgehandeld": gelukt("De mislukte mail is afgehandeld."),
   "mail-al-afgehandeld": gelukt(
     "Deze mail was al afgehandeld, bijvoorbeeld door een collega.",

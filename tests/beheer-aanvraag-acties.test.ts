@@ -54,6 +54,7 @@ vi.mock("@/lib/offerte/opslag", async (origineel) => ({
 
 import {
   handelAanvraagMailAf,
+  markeerAanvraagKlantGecontacteerd,
   voegAanvraagNotitieToe,
   wijzigAanvraagStatus,
   wijzigAanvraagVerdacht,
@@ -212,6 +213,13 @@ const acties = [
     () => voegAanvraagNotitieToe(formulier({ aanvraag, tekst: "Gebeld." })),
   ],
   ["mail", () => handelAanvraagMailAf(formulier({ aanvraag }))],
+  [
+    "klant gecontacteerd",
+    () =>
+      markeerAanvraagKlantGecontacteerd(
+        formulier({ aanvraag, kanaal: "telefoon" }),
+      ),
+  ],
 ] as const;
 
 beforeEach(() => {
@@ -463,6 +471,74 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
       "insert",
       { aanvraag_id: aanvraag, tekst: "Gebeld.", auteur: ik },
     ]);
+  });
+
+  it("klant gecontacteerd: met de JWT van de beheerder, en een melding", async () => {
+    alsBeheerder([{ data: "2026-12-08T10:00:00Z", error: null }]);
+    expect(
+      await doorgestuurdNaar(
+        markeerAanvraagKlantGecontacteerd(
+          formulier({ aanvraag, kanaal: "whatsapp" }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=contact-vastgelegd`);
+    expect(client.rpc).toHaveBeenCalledExactlyOnceWith(
+      "markeer_klant_gecontacteerd",
+      { aanvraag_id: aanvraag, kanaal: "whatsapp" },
+    );
+    expect(maakServiceClient).not.toHaveBeenCalled();
+  });
+
+  it("klant gecontacteerd: weigert een onbekend of leeg kanaal zonder aanroep", async () => {
+    alsBeheerder();
+    for (const kanaal of ["", "fax", "Telefoon"]) {
+      expect(
+        await doorgestuurdNaar(
+          markeerAanvraagKlantGecontacteerd(formulier({ aanvraag, kanaal })),
+        ),
+      ).toBe(`/beheer/aanvragen/${aanvraag}?melding=contact-kanaal`);
+    }
+    expect(
+      await doorgestuurdNaar(
+        markeerAanvraagKlantGecontacteerd(
+          formulier({ aanvraag: "../x", kanaal: "telefoon" }),
+        ),
+      ),
+    ).toBe("/beheer/aanvragen?melding=aanvraag-onbekend");
+    expect(raakteGegevens()).toBe(false);
+  });
+
+  it("klant gecontacteerd: een onbekende aanvraag of een fout", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    alsBeheerder([
+      { data: null, error: { code: "P0002", message: "bestaat niet" } },
+    ]);
+    expect(
+      await doorgestuurdNaar(
+        markeerAanvraagKlantGecontacteerd(
+          formulier({ aanvraag, kanaal: "telefoon" }),
+        ),
+      ),
+    ).toBe("/beheer/aanvragen?melding=aanvraag-onbekend");
+    alsBeheerder([
+      { data: null, error: { code: "42501", message: "geen beheerder" } },
+      { data: false, error: null },
+    ]);
+    expect(
+      await doorgestuurdNaar(
+        markeerAanvraagKlantGecontacteerd(
+          formulier({ aanvraag, kanaal: "telefoon" }),
+        ),
+      ),
+    ).toBe("/beheer?melding=geen-toegang");
+    alsBeheerder([{ data: null, error: { code: "XX000", message: "stuk" } }]);
+    expect(
+      await doorgestuurdNaar(
+        markeerAanvraagKlantGecontacteerd(
+          formulier({ aanvraag, kanaal: "telefoon" }),
+        ),
+      ),
+    ).toBe(`/beheer/aanvragen/${aanvraag}?melding=aanvraag-mislukt`);
   });
 
   it("mail: database met de JWT, daarna de markering in DATA_DIR", async () => {

@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 
 import {
   handelAanvraagMailAf,
+  markeerAanvraagKlantGecontacteerd,
   voegAanvraagNotitieToe,
   wijzigAanvraagStatus,
   wijzigAanvraagVerdacht,
@@ -23,6 +24,7 @@ import {
   veldKlassen,
 } from "@/components/ui/velden";
 import { getCategorie, getDienst } from "@/content/diensten";
+import { contactKanaalNamen, contactKanalen } from "@/lib/beheer/contact";
 import type { AanvraagRegel } from "@/lib/beheer/aanvragen";
 import {
   aanvraagStatussen,
@@ -470,6 +472,46 @@ export function NotitieFormulier({
       />
       <div>
         <VerzendKnop>Notitie toevoegen</VerzendKnop>
+      </div>
+    </form>
+  );
+}
+
+const kanaalOpties = contactKanalen.map((kanaal) => ({
+  waarde: kanaal,
+  label: contactKanaalNamen[kanaal],
+}));
+
+/**
+ * Vastleggen dat de klant is gesproken. Nooit automatisch (een klik op
+ * Bellen of Mailen is nog geen gesprek); het eerste contact telt voor de
+ * reactietijd op /beheer/cijfers. Werkt zonder JavaScript.
+ */
+export function KlantContactFormulier({
+  id,
+  fout,
+}: {
+  id: string;
+  fout?: string;
+}) {
+  return (
+    <form
+      action={markeerAanvraagKlantGecontacteerd}
+      aria-label="Contact met de klant vastleggen"
+      className="flex flex-col gap-4"
+    >
+      <AanvraagVeld id={id} />
+      <Keuzelijst
+        label="Hoe had je contact?"
+        naam="kanaal"
+        opties={kanaalOpties}
+        leeg="Kies hoe"
+        verplicht
+        fout={fout}
+        hint="Leg het vast zodra je de klant echt hebt gesproken of een antwoord hebt gestuurd. Het eerste contact telt voor de reactietijd."
+      />
+      <div>
+        <VerzendKnop>Klant gecontacteerd</VerzendKnop>
       </div>
     </form>
   );

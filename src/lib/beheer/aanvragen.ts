@@ -19,6 +19,7 @@ import {
   type AanvraagStatus,
   type Filters,
 } from "@/lib/beheer/filters";
+import type { ContactKanaal } from "@/lib/beheer/contact";
 import type { Logregel } from "@/lib/beheer/weergave";
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
 import { wisMailMisluktMarkering } from "@/lib/offerte/opslag";
@@ -402,6 +403,38 @@ export async function voegNotitieToe(
   }
   console.error(
     `Beheer: notitie bij ${invoer.aanvraag} toevoegen mislukte (${error.message}).`,
+  );
+  return "mislukt";
+}
+
+// Contact met de klant ---------------------------------------------------------
+
+/** Postgres: geen rij gevonden (de aanvraag bestaat niet). */
+const geenGegevens = "P0002";
+
+/**
+ * Legt vast dat de beheerder de klant heeft gesproken
+ * (markeer_klant_gecontacteerd, met de JWT van de beheerder: de database
+ * controleert zelf of het een actieve beheerder met MFA is, en de trigger
+ * zet `wie`). Vaker mag; het eerste contact telt voor de reactietijd.
+ */
+export async function markeerKlantGecontacteerd(
+  client: SupabaseClient,
+  id: string,
+  kanaal: ContactKanaal,
+): Promise<"vastgelegd" | "niet-gevonden" | "geen-toegang" | "mislukt"> {
+  const { error } = await client.rpc("markeer_klant_gecontacteerd", {
+    aanvraag_id: id,
+    kanaal,
+  });
+  if (!error) return "vastgelegd";
+  if (error.code === geenGegevens) return "niet-gevonden";
+  if (error.code === rlsGeweigerd) {
+    const reden = await nietGevondenOfGeenToegang(client);
+    if (reden !== "mislukt") return "geen-toegang";
+  }
+  console.error(
+    `Beheer: contact bij ${id} vastleggen mislukte (${error.message}).`,
   );
   return "mislukt";
 }
