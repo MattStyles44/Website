@@ -297,7 +297,7 @@ export function dagBeginAmsterdam(datum: string): Date {
 }
 
 /** De dag na `datum` (JJJJ-MM-DD). */
-function volgendeDag(datum: string): string {
+export function volgendeDag(datum: string): string {
   const [jaar, maand, dag] = datum.split("-").map(Number);
   return new Date(Date.UTC(jaar ?? 0, (maand ?? 1) - 1, (dag ?? 1) + 1))
     .toISOString()
