@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { AnchorHTMLAttributes } from "react";
 
+import { isTellerLink } from "@/lib/klikken";
+
 export type MerkLinkProps = Omit<
   AnchorHTMLAttributes<HTMLAnchorElement>,
   "href"
@@ -9,8 +11,17 @@ export type MerkLinkProps = Omit<
 /**
  * Een link die zelf kiest hoe hij rendert: een pad op de site (`/…`) wordt een
  * `next/link`, elk ander adres een gewone `<a>` met `rel="noopener noreferrer"`.
+ * Een link naar de klikteller (WhatsApp) is een gewone `<a>` met `nofollow`:
+ * die mag de router niet vooraf ophalen (src/lib/klikken.ts).
  */
 export function MerkLink({ href, rel, children, ...rest }: MerkLinkProps) {
+  if (isTellerLink(href)) {
+    return (
+      <a href={href} rel={rel ?? "nofollow"} {...rest}>
+        {children}
+      </a>
+    );
+  }
   if (isInterneLink(href)) {
     return (
       <Link href={href} rel={rel} {...rest}>

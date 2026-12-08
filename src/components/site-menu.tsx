@@ -20,6 +20,7 @@ import {
 } from "@/components/pictogrammen";
 import { Knop } from "@/components/ui/knop";
 import type { NavItem } from "@/content/navigatie";
+import { telefoonKlik } from "@/lib/klikken";
 import { huidigeLink } from "@/lib/weergave";
 
 /** Het id van het uitklapmenu, voor `aria-controls` op de menuknop. */
@@ -177,7 +178,12 @@ export function MobielMenu({
               {offerte.label}
             </Knop>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Knop href={telefoon.link} variant="secundair" onClick={sluit}>
+              <Knop
+                href={telefoon.link}
+                {...telefoonKlik("menu")}
+                variant="secundair"
+                onClick={sluit}
+              >
                 <TelefoonPictogram />
                 Bel {telefoon.weergave}
               </Knop>

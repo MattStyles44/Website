@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { JsonLdScript } from "@/components/json-ld";
+import { KlikTeller } from "@/components/klik-teller";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { SnelleActies } from "@/components/snelle-acties";
@@ -28,6 +29,7 @@ export function SiteOmlijsting({ children }: { children: ReactNode }) {
       </main>
       <SiteFooter />
       <SnelleActies />
+      <KlikTeller />
     </>
   );
 }

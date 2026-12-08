@@ -6,6 +6,7 @@ import { OfferteFormulier } from "@/components/offerte/offerte-formulier";
 import { categorieen } from "@/content/diensten";
 import { site } from "@/content/site";
 import type { VerwerkResultaat } from "@/lib/offerte/verwerk";
+import { whatsappLink } from "@/lib/klikken";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 
@@ -249,7 +250,7 @@ describe("na het versturen", () => {
     expect(markup).toMatch(/role="alert"/);
     expect(veld(markup, "naam")).toBeDefined();
     expect(veld(markup, "breedteCm")).toBeDefined();
-    expect(markup).toContain(`href="${site.whatsapp}"`);
+    expect(markup).toContain(`href="${whatsappLink("formulier")}"`);
     expect(markup).toContain(`href="${site.telefoon.link}"`);
   });
 

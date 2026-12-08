@@ -20,6 +20,7 @@ import { hoofdmenu } from "@/content/navigatie";
 import { categoriePad } from "@/content/paginas";
 import { site } from "@/content/site";
 import type { Foto, ProjectKaart } from "@/lib/cms";
+import { whatsappLink } from "@/lib/klikken";
 
 // De pagina's halen hun gegevens alleen via "@/lib/cms"; hier zonder Sanity.
 const cms = vi.hoisted(() => ({
@@ -105,7 +106,7 @@ function eindigtMetOfferte(markup: string) {
   expect(cta, "OfferteCta").toBeGreaterThan(0);
   expect(markup.slice(cta).match(/<h[1-6]\b/g)).toBeNull();
   const naCta = markup.slice(cta);
-  expect(naCta).toContain(`href="${site.whatsapp}"`);
+  expect(naCta).toContain(`href="${whatsappLink("offerte-blok")}"`);
   expect(naCta).toContain(`href="${site.telefoon.link}"`);
 }
 
@@ -132,7 +133,7 @@ describe("kop van de site", () => {
       expect(breed).toContain(`href="${item.href}"`);
       expect(paneel).toContain(`href="${item.href}"`);
     }
-    expect(paneel).toContain(`href="${site.whatsapp}"`);
+    expect(paneel).toContain(`href="${whatsappLink("menu")}"`);
     expect(paneel).toContain(`href="${site.telefoon.link}"`);
     expect(paneel).toContain('href="/offerte"');
   });
@@ -142,7 +143,7 @@ describe("kop van de site", () => {
     const links = [
       ...buiten.matchAll(
         new RegExp(
-          `<a\\b[^>]*href="${site.whatsapp}"[^>]*>([\\s\\S]*?)</a>`,
+          `<a\\b[^>]*href="${whatsappLink("kop").replace("?", "\\?")}"[^>]*>([\\s\\S]*?)</a>`,
           "g",
         ),
       ),

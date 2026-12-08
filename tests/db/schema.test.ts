@@ -227,7 +227,9 @@ describe("RLS en rechten", () => {
       "aanvragen",
       "beheerders",
       "bijlagen",
+      "klik_tellingen",
       "logboek",
+      "maandcijfers",
       "mislukte_codes",
       "notities",
       "verwijderde_aanvragen",
@@ -287,6 +289,7 @@ describe("RLS en rechten", () => {
       "markeer_mail_afgehandeld",
       "registreer_mislukte_code",
       "ruim_logboek_op",
+      "tel_klik",
       "wis_mislukte_codes",
       "zoek_account",
     ]);

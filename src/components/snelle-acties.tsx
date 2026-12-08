@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { TelefoonPictogram } from "@/components/pictogrammen";
 import { offerteKnop } from "@/content/navigatie";
 import { site } from "@/content/site";
+import { telefoonKlik } from "@/lib/klikken";
 
 const offerteKlassen =
   "inline-flex min-h-11 flex-1 items-center justify-center rounded-full bg-blauw px-4 font-semibold whitespace-nowrap text-wit transition-colors duration-150 ease-out hover:bg-navy focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--kleur-focus) motion-reduce:transition-none";
@@ -37,6 +38,7 @@ export function SnelleActies() {
           </Link>
           <a
             href={site.telefoon.link}
+            {...telefoonKlik("snelle-acties")}
             aria-label={`Bel ${site.telefoon.weergave}`}
             className={pictogramKnop}
           >

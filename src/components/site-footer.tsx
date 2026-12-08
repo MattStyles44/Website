@@ -11,6 +11,7 @@ import { categorieen } from "@/content/diensten";
 import { footermenu } from "@/content/navigatie";
 import { categoriePad } from "@/content/paginas";
 import { site, vestiging } from "@/content/site";
+import { telefoonKlik, whatsappLink } from "@/lib/klikken";
 
 const linkKlassen =
   "inline-flex min-h-11 items-center gap-3 font-medium underline decoration-1 underline-offset-4 hover:decoration-2";
@@ -43,7 +44,11 @@ export function SiteFooter() {
             </p>
             <ul aria-labelledby="voet-contact" className="flex flex-col">
               <li>
-                <a href={site.telefoon.link} className={linkKlassen}>
+                <a
+                  href={site.telefoon.link}
+                  {...telefoonKlik("footer")}
+                  className={linkKlassen}
+                >
                   <TelefoonPictogram />
                   <span>
                     <span className="sr-only">Bel </span>
@@ -53,8 +58,8 @@ export function SiteFooter() {
               </li>
               <li>
                 <a
-                  href={site.whatsapp}
-                  rel="noopener noreferrer"
+                  href={whatsappLink("footer")}
+                  rel="nofollow"
                   className={linkKlassen}
                 >
                   <BerichtPictogram />

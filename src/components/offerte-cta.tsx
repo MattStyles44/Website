@@ -7,6 +7,7 @@ import { LogoBol } from "@/components/logo-bol";
 import { Knop, Sectie } from "@/components/ui";
 import { offerteKnop } from "@/content/navigatie";
 import { site } from "@/content/site";
+import { telefoonKlik, whatsappLink } from "@/lib/klikken";
 import { cn } from "@/lib/utils";
 
 const linkKlassen =
@@ -85,14 +86,18 @@ function Acties({ href, links = false }: { href: string; links?: boolean }) {
         )}
       >
         <a
-          href={site.whatsapp}
-          rel="noopener noreferrer"
+          href={whatsappLink("offerte-blok")}
+          rel="nofollow"
           className={linkKlassen}
         >
           <BerichtPictogram />
           Stuur een WhatsApp
         </a>
-        <a href={site.telefoon.link} className={linkKlassen}>
+        <a
+          href={site.telefoon.link}
+          {...telefoonKlik("offerte-blok")}
+          className={linkKlassen}
+        >
           <TelefoonPictogram />
           Bel {site.telefoon.weergave}
         </a>

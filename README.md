@@ -236,7 +236,8 @@ for the dashboard. The form never fails because of Supabase.
   ```
 
   Use the same command once for the requests stored before phase 2. It is
-  safe to run any time.
+  safe to run any time. Afterwards it also records the monthly totals
+  (`maandcijfers`, see "Admin area: figures (phase 5)").
 
 - **One sync at a time:** one per process, and a lock file
   `DATA_DIR/.supabase-sync.lock` between processes (also on other hosts
@@ -298,7 +299,10 @@ for the dashboard. The form never fails because of Supabase.
   does both in one action (done in phase 4, see "Admin area: dashboard"). Requests past the retention period are not counted
   by `aantal_mail_mislukt()`, so a row waiting for the phase 6 clean-up
   never keeps the health check at 503.
-- **Clean-up (phase 6):** delete a request only with
+- **Clean-up (phase 6):** first record the monthly totals
+  (`legMaandcijfersVast()`, see "Monthly totals beyond 12 months"): a
+  month must be in `maandcijfers` before its first request is deleted.
+  Delete a request only with
   `verwijder_aanvraag(id)` (also for an early deletion on request, e.g.
   under the GDPR): it writes the tombstone and deletes the request (and its
   `bijlagen` rows and notes, by cascade) in one transaction, so the sync
@@ -482,6 +486,205 @@ on disk) and `npm run test:e2e` (`e2e/aanvragen.spec.ts`: owner and
 and a status change without JavaScript; test requests are seeded with
 `importeer_aanvraag` and the local secret key, and the test server gets its
 own `DATA_DIR`, see `e2e/data.ts`).
+
+## Admin area: figures (phase 5)
+
+`/beheer/cijfers` shows owners and `medewerkers` (same rights) figures on
+the quote requests, read-only, from the existing rows. Linked from `/beheer`
+and from the admin navigation (Start, Aanvragen, Cijfers).
+
+- **Access**: like every admin page, `paginaToegang()` first, then Supabase
+  with the admin's own JWT (RLS applies: active admin, `aal2`, session at
+  most 12 hours). Never the secret key. Only the columns the figures need
+  are fetched (`id, ontvangen, status, verdacht, grote_klus, categorie,
+dienst` and, from `logboek`, `aanvraag_id, tijd`): no names or contact
+  details. Fetched in blocks of 1000 rows (the PostgREST `max_rows`).
+- **Period**: months in Europe/Amsterdam, chosen with a GET form
+  (`?van=JJJJ-MM&tot=JJJJ-MM`, read with zod in
+  `src/lib/beheer/cijfers.ts`). Default: the last 12 months including the
+  current one. A broken value falls back to the default, a month out of
+  range becomes the limit, a reversed period is swapped.
+- **Per month**: requests (spam, i.e. `verdacht`, counted apart and not
+  included), large jobs, and the target of 15 to 25 per month from
+  `docs/brief.md` (`doelPerMaand`). The current month is shown as running,
+  not judged against the target.
+- **Per category and service**: requests, large jobs and their share.
+- **Status and conversion**: the spread over the statuses; conversion =
+  won / (won + lost), shown with n; requests still open (new, in progress,
+  quote sent) are shown apart and are not part of the conversion.
+- **Response time** ("reactie binnen 24 uur op werkdagen",
+  `docs/processen.md`):
+  - _First response_ = the first `logboek` entry by an admin (`wie` set)
+    about the request after it was received: a status change
+    (`status_gewijzigd`) or a note (`notitie_toegevoegd`). Chosen because
+    both are recorded reliably by database triggers, carry who did it, and
+    mean someone picked the request up. Marking spam or handling a failed
+    mail is not a response to the customer; changes by the server (no
+    `wie`) never count. Calling or mailing the customer without a note or
+    status change in the dashboard is not visible, so the figure is a lower
+    bound of how often the promise is kept.
+  - _24 hours on working days_ = 24 hours in which Saturday and Sunday (in
+    Dutch time) do not count. Counted per calendar day in Europe/Amsterdam,
+    so the clock change is correct (a request on Friday 20:00 is due
+    Monday 20:00; one on Saturday is due Tuesday 00:00).
+  - Shown: the share within 24 hours (of requests whose outcome is known),
+    responded late, no response and past the deadline, and apart: no
+    response yet but still within the deadline. Plus the median response
+    time (working time) of requests with a response.
+  - **Limitation: public holidays count as working days.** There is no
+    reliable, simple source for Dutch holidays in the code yet; a fixed
+    list would need yearly upkeep. Office hours (9:00 to 16:00) are not
+    used either: the promise is 24 hours, not 24 office hours.
+- **CSV export** (`/beheer/cijfers/export?van=…&tot=…`, a route handler):
+  same access as the page (`actieBeheerder()`, the admin's JWT), otherwise
+  a `303` to `/beheer?melding=geen-toegang`. `Cache-Control: private,
+no-store`, `Content-Disposition: attachment`. One row per request (not a
+  monthly summary: per row is what you want to filter and pivot in Excel,
+  the monthly totals are on the page) with only the month, category,
+  service, large job, status, response outcome and response time in working
+  hours. No request number, no exact date and time, no name, e-mail,
+  phone, place or message (data minimisation: a row cannot be traced back
+  to a customer). Spam is left out. UTF-8 with a BOM (so Excel reads é and
+  &), semicolons as separator and a decimal comma (Excel with Dutch
+  settings opens it in columns with a double click; a comma-separated file
+  ends up in one column there). Cells starting with `=`, `+`, `-`, `@`, tab
+  or CR get a leading apostrophe against formula injection, then the usual
+  quoting.
+- **Calculation**: pure TypeScript functions over the rows
+  (`src/lib/beheer/cijfers.ts`), not an RPC. Within the 12-month retention
+  it is at most a few hundred requests; the rules (working days, clock
+  change, first response) are easier to read and test in TypeScript, and
+  the page and the export share the same code.
+- **Display**: tables with a caption and `th scope`, bars in CSS with the
+  number next to them (bars are hidden from screen readers), horizontally
+  scrollable on small screens, an empty state.
+- **Limitation: details at most 12 months back.** Requests are deleted
+  after 12 months (retention period, phase 6). Per service, status,
+  conversion, response time and the CSV export are therefore only for the
+  months whose requests still exist. Older months show the monthly totals
+  that were recorded (see "Monthly totals beyond 12 months" below).
+
+### Clicks on WhatsApp and phone
+
+Counted by the site itself (decision of the owner, 8 December 2026),
+**without cookies and without personal data**: table `klik_tellingen`
+(migration `…_klik_tellingen.sql`) holds only a number per day (Dutch
+time), kind (`whatsapp` or `telefoon`) and place on the site (a fixed list:
+`kop`, `menu`, `snelle-acties`, `footer`, `contactpagina`, `dienstpagina`,
+`offerte-blok`, `offertepagina`, `formulier`, `foutpagina`, `onbekend`; kept
+equal to `klikPlekken` in `src/lib/klikken.ts` by a test). No IP address,
+no user agent, no page address, nothing finer than the day, so no consent
+is needed and no retention period applies. **The privacy statement must
+mention this counter briefly** (what is counted, that it uses no cookies
+and stores no personal data).
+
+- **Counting** only through `tel_klik(soort, plek)` (security definer,
+  `search_path ''`, atomic `insert … on conflict do update`, executable only
+  by `service_role`). Nobody can write the table directly, not even the
+  server; active admins with MFA read it (RLS, `is_beheerder()`).
+- **WhatsApp**: every WhatsApp link on the public site points to
+  `/contact/whatsapp?plek=…` (a route handler), which counts and answers
+  `302` to the fixed `wa.me` link from `src/content/site.ts`. The
+  destination never comes from the query (no open redirect); `plek` is
+  read with zod and anything unknown becomes `onbekend`. Works without
+  JavaScript. The link is a plain `<a rel="nofollow">`, never `next/link`
+  (`MerkLink` checks `isTellerLink`): the router would otherwise prefetch
+  it or first try it as an RSC request. The confirmation mail still links
+  to `wa.me` directly.
+- **Phone**: `tel:` links keep their `href` and get `data-klik-plek`. A
+  small client component (`KlikTeller`, one click listener for the page)
+  sends `navigator.sendBeacon("/contact/telefoon", "plek=…")`. Without
+  JavaScript a phone click is **not counted** (the call itself works).
+  The POST route only counts same-origin requests (`Sec-Fetch-Site`, when
+  sent), reads at most 200 bytes and always answers `204`.
+- **Abuse**: not counted for bots and link previews (a simple user-agent
+  check; a bot posing as a browser is counted, a known limitation), for
+  prefetches and router requests (`Next-Router-Prefetch`, `RSC`,
+  `Sec-Purpose`), and after 20 counted clicks per IP address (or IPv6 /64)
+  per hour. The IP comes only from `IP_HEADER` and stays in the memory of
+  the process (like the form's limits); it is never stored. Without
+  `IP_HEADER` all visitors share one limit. `robots.txt` disallows both
+  routes. The counting happens after the response (`after()`), so the
+  visitor never waits for Supabase. Without Supabase settings nothing is
+  counted and the redirect still works.
+- **On `/beheer/cijfers`**: clicks per month and kind, and per place.
+
+### Monthly totals beyond 12 months
+
+Decision of the owner (8 December 2026): keep monthly totals longer than
+the requests, **without personal data**. Table `maandcijfers` (migration
+`…_maandcijfers.sql`): one row per month (`maand`, the 1st) with
+`aanvragen`, `grote_klussen`, `spam`, `gewonnen`, `verloren`, `open`,
+`reactie_op_tijd`, `reactie_beoordeeld`, `per_categorie` (jsonb:
+category → count) and `klikken` (jsonb: kind → place → count). The jsonb
+columns make it easy to add something later. No request numbers, so no
+retention period. Only `service_role` writes (insert and update, no
+delete); active admins with MFA read it (RLS).
+
+- **Same calculation as the page**: `legMaandcijfersVast()`
+  (`src/lib/beheer/maandcijfers.ts`) fetches the rows with
+  `haalCijferGegevens()` and computes with `berekenCijfers()` and the
+  click rows, exactly like `/beheer/cijfers`, then upserts on `maand`. One
+  TypeScript implementation (no SQL copy that could drift apart); a test
+  against the local Supabase checks that a stored month equals the live
+  calculation.
+- **Which months**: the closed months whose requests all still exist (the
+  last 11 closed months). They are re-recorded every day, so later status
+  changes and responses are included. A month whose clean-up has started
+  (older than that) is never overwritten: it keeps its last values.
+- **When**: at server start and every 24 hours (`startMaandcijfers` in
+  `src/instrumentation-node.ts`, with `SUPABASE_URL` and
+  `SUPABASE_SECRET_KEY`; no `DATA_DIR` needed), and by hand with
+  `npm run supabase:sync` (after the sync of requests).
+- **On `/beheer/cijfers`**: the period can go back to the earliest
+  recorded month. Months before the retention period come from
+  `maandcijfers` (marked "vastgelegd"; "niet bewaard" when none was
+  recorded), newer months live from the requests. Per service, status,
+  response time and the CSV cover only the live months.
+- **Requirement for phase 6 (clean-up)**: a month must be recorded in
+  `maandcijfers` **before** the first request of that month is deleted.
+  Call `legMaandcijfersVast()` (or `npm run supabase:sync`) right before the
+  clean-up job deletes requests, and stop the clean-up if it fails.
+
+### Appointment requests
+
+Appointment requests (a KPI in `docs/brief.md`) are **not** part of this
+phase. They will be a separate step: a form following
+`docs/processen.md` (preferred day, part of the day, on location or in the
+workshop, address). The KPI follows once that form exists.
+
+Tests: `npm test` (`tests/beheer-cijfers.test.ts`: months around month and
+year boundaries and the clock change, working-day deadlines, median,
+conversion at 0, the period schema; `tests/beheer-csv.test.ts`: quoting,
+formula injection, BOM; `tests/beheer-cijfers-toegang.test.ts`: page and
+export without a session, with `aal1`, without or with an inactive admin
+row, with an expired session: no query on requests or the log and never
+the secret key), `npm run test:supabase` (`tests/supabase/cijfers.test.ts`:
+figures from real rows and log entries with the session client; `aal1`
+gets nothing, anon is refused) and `npm run test:e2e`
+(`e2e/cijfers.spec.ts`: log in, figures, choose a period, download the CSV
+and check it holds no personal data).
+
+For the clicks and the monthly totals: `npm test` (`tests/klikken.test.ts`:
+fixed destination, places, bots, prefetches, the IP limit, both routes;
+`tests/beheer-maandcijfers.test.ts`: which months, the row both ways,
+combining stored and live months, recording with a fake client),
+`npm run test:db` (`tests/db/klikken.test.ts`, `tests/db/maandcijfers.test.ts`:
+who may count, write and read), `npm run test:supabase`
+(`tests/supabase/klikken.test.ts`, `tests/supabase/maandcijfers.test.ts`)
+and `npm run test:e2e` (a WhatsApp click redirects to `wa.me` and counts,
+a phone click counts with JavaScript, an old month comes from
+`maandcijfers`).
+
+### Open points (phase 5)
+
+- **Appointment requests** are a KPI but not measured yet (see above).
+- **Privacy statement**: mention the click counter (no cookies, no
+  personal data) and the monthly totals.
+- **Phone clicks without JavaScript** are not counted; bots that pose as a
+  browser are.
+- **Public holidays** do not count as days off in the response time (see
+  above).
 
 ## Admin area: login (phase 3)
 

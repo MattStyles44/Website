@@ -77,7 +77,7 @@ export default async function BeheerStart({ searchParams }: MetZoekParams) {
   const aandacht = await telAandacht(toegang.client);
 
   return (
-    <BeheerPagina titel={`Welkom, ${beheerder.naam}`}>
+    <BeheerPagina titel={`Welkom, ${beheerder.naam}`} navigatie="start">
       <PaginaMelding code={melding} />
       <BeheerVlak label="Je account">
         <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
@@ -115,6 +115,18 @@ export default async function BeheerStart({ searchParams }: MetZoekParams) {
         )}
         <div>
           <Knop href={beheerPaden.aanvragen}>Alle aanvragen</Knop>
+        </div>
+      </BeheerVlak>
+      <BeheerVlak label="Cijfers">
+        <h2 className="text-2xl">Cijfers</h2>
+        <p>
+          Aanvragen per maand tegenover het doel, per dienst, de conversie en
+          hoe vaak de reactie binnen 24 uur op werkdagen lukt.
+        </p>
+        <div>
+          <Knop href={beheerPaden.cijfers} variant="secundair">
+            Bekijk de cijfers
+          </Knop>
         </div>
       </BeheerVlak>
       <UitlogKnoppen overal />

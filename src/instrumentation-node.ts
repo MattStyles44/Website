@@ -11,7 +11,8 @@
  *
  * Met Supabase (adres en geheime sleutel) controleert het ook, op de
  * achtergrond, of de databasefuncties van het beheer er zijn
- * (src/lib/beheer/migratie.ts).
+ * (src/lib/beheer/migratie.ts), en legt het elke dag de maandcijfers vast
+ * (src/lib/beheer/maandcijfers-taak.ts).
  */
 import {
   appUrlAfwijking,
@@ -20,6 +21,7 @@ import {
   isBuildFase,
   productieProbleem,
 } from "@/env";
+import { startMaandcijfers } from "@/lib/beheer/maandcijfers-taak";
 import { controleerBeheerMigratie } from "@/lib/beheer/migratie";
 import { controleerOpslagMap } from "@/lib/offerte/opslag";
 import { startSupabaseSync } from "@/lib/offerte/kies-opslag";
@@ -42,5 +44,6 @@ export async function registreerNode(): Promise<void> {
     void controleerBeheerMigratie(supabaseKoppeling(env)).then((probleem) => {
       if (probleem !== undefined) console.error(`LET OP: ${probleem}`);
     });
+    startMaandcijfers(env);
   }
 }

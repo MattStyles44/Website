@@ -43,3 +43,27 @@ export async function verwijderAccounts(
     await client.end();
   }
 }
+
+/**
+ * Verwijdert vastgelegde maandcijfers van een testrun uit de lokale database
+ * (de server zelf mag ze niet verwijderen). Maanden als JJJJ-MM-01.
+ */
+export async function verwijderMaandcijfers(
+  dbUrl: string,
+  maanden: readonly string[],
+): Promise<void> {
+  if (maanden.length === 0) return;
+  if (!isLokaal(dbUrl) || isGehosteSupabase(dbUrl)) {
+    throw new Error(`Opruimen geweigerd: ${dbUrl} is niet de lokale database.`);
+  }
+  const client = new pg.Client({ connectionString: dbUrl });
+  await client.connect();
+  try {
+    await client.query(
+      "delete from public.maandcijfers where maand = any($1::date[])",
+      [[...maanden]],
+    );
+  } finally {
+    await client.end();
+  }
+}
