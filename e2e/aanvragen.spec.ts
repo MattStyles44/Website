@@ -133,6 +133,10 @@ test("eigenaar: lijst, filters, detail, status, notitie, download en mislukte ma
   ).toContainText("Grote klus");
   await expect(lijst).not.toContainText("Snelle Invuller");
 
+  // De overige filters staan dicht zolang er geen actief is.
+  const filters = page.locator("details", { hasText: "Filters" });
+  await expect(filters).not.toHaveAttribute("open");
+  await filters.locator("summary").click();
   // Filters: grote klus en een dienst.
   await page.getByLabel("Grote klussen").check();
   await page
@@ -142,6 +146,8 @@ test("eigenaar: lijst, filters, detail, status, notitie, download en mislukte ma
   await expect(page).toHaveURL(/groot=ja/);
   await expect(titels).toHaveText([new RegExp(`Bram de Boer ${run}`)]);
   await expect(page.getByLabel("Grote klussen")).toBeChecked();
+  // Met een actief filter staat het blok open (ook zonder JavaScript).
+  await expect(filters).toHaveAttribute("open", "");
 
   // Alleen spam.
   await zoek(page, { spam: "alleen" });
@@ -324,14 +330,54 @@ test("zonder sessie: lijst, detail en download gaan naar inloggen", async ({
   }
 });
 
-test("een onbekende aanvraag geeft een nette pagina", async ({ page }) => {
+test("een onbekende aanvraag: ongeldig nummer 404, onbekend nummer een nette pagina", async ({
+  page,
+}) => {
   await logVolledigIn(page, eigenaar);
-  // Met Cache Components begint het antwoord al met 200 (de shell); de
-  // pagina zelf meldt het, en /beheer wordt nooit geïndexeerd.
+  for (const pad of [
+    "/beheer/aanvragen/kort",
+    "/beheer/aanvragen/geen.nummer.12345",
+    "/beheer/aanvragen/kort/bijlagen/00000000-0000-4000-8000-000000000000",
+  ]) {
+    const antwoord = await page.goto(pad);
+    expect(antwoord?.status(), pad).toBe(404);
+    expect(antwoord?.headers()["cache-control"]).toContain("no-store");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Aanvraag niet gevonden",
+    );
+  }
+  // Een geldig maar onbekend nummer: met Cache Components begint het
+  // antwoord al met 200 (de shell); de pagina meldt het, met noindex.
   await page.goto("/beheer/aanvragen/bestaat-niet-12345");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Aanvraag niet gevonden",
   );
+  await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute(
+    "content",
+    /noindex/,
+  );
+});
+
+test("een notitieconcept blijft bewaard na herladen en verdwijnt na toevoegen", async ({
+  page,
+}) => {
+  await logVolledigIn(page, eigenaar);
+  await page.goto(`/beheer/aanvragen/${gevel.id}`);
+  const veld = page.getByLabel("Nieuwe notitie");
+  await veld.fill("Nog navragen: hoogte van de gevel.");
+  await page.reload();
+  await expect(veld).toHaveValue("Nog navragen: hoogte van de gevel.");
+  // Een andere actie op de pagina laat het concept ook staan.
+  await page.getByRole("button", { name: "Status opslaan" }).click();
+  await expect(page.getByRole("status")).toBeVisible();
+  await expect(veld).toHaveValue("Nog navragen: hoogte van de gevel.");
+  await page.getByRole("button", { name: "Notitie toevoegen" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Je notitie is toegevoegd.",
+  );
+  await expect(veld).toHaveValue("");
+  await page.reload();
+  await expect(veld).toHaveValue("");
 });
 
 test.describe("zonder JavaScript", () => {
@@ -341,6 +387,7 @@ test.describe("zonder JavaScript", () => {
     await logVolledigIn(page, eigenaar);
     await page.goto("/beheer/aanvragen");
     await page.getByRole("searchbox", { name: "Zoeken" }).fill(run);
+    await page.locator("details summary", { hasText: "Filters" }).click();
     await page.getByRole("combobox", { name: "Spam" }).selectOption("alle");
     await page.getByRole("button", { name: "Filteren" }).click();
     await expect(page).toHaveURL(/spam=alle/);
