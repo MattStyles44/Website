@@ -5,6 +5,7 @@ import { uitloggen, uitloggenOveral } from "@/app/beheer/acties";
 import { WisConceptenBijUitloggen } from "@/components/beheer/wis-concepten";
 import { Knop, Logo } from "@/components/ui";
 import { beheerPaden } from "@/lib/beheer/paden";
+import { cn } from "@/lib/utils";
 
 /** De kop van de beheeromgeving: logo en het woord "Beheer", geen menu. */
 export function BeheerKop() {
@@ -29,18 +30,62 @@ export function BeheerKop() {
   );
 }
 
+const navigatieItems = [
+  { sleutel: "start", label: "Start", href: beheerPaden.start },
+  { sleutel: "aanvragen", label: "Aanvragen", href: beheerPaden.aanvragen },
+  { sleutel: "cijfers", label: "Cijfers", href: beheerPaden.cijfers },
+] as const;
+
+export type NavigatieItem = (typeof navigatieItems)[number]["sleutel"];
+
+/**
+ * De navigatie van het beheer, alleen op pagina's voor een ingelogde
+ * beheerder. Het huidige onderdeel krijgt `aria-current`.
+ */
+export function BeheerNavigatie({ huidig }: { huidig: NavigatieItem }) {
+  return (
+    <nav aria-label="Beheer">
+      <ul className="flex flex-wrap gap-x-2 gap-y-1">
+        {navigatieItems.map((item) => (
+          <li key={item.sleutel}>
+            <Link
+              href={item.href}
+              aria-current={item.sleutel === huidig ? "page" : undefined}
+              className="inline-flex min-h-11 items-center rounded-full px-4 font-semibold text-blauw underline-offset-4 hover:text-navy hover:underline aria-[current=page]:bg-vlak aria-[current=page]:text-navy"
+            >
+              {item.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 /** Eén pagina in /beheer: de enige h1, en de inhoud eronder. */
 export function BeheerPagina({
   titel,
   intro,
+  navigatie,
+  breed = false,
   children,
 }: {
   titel: string;
   intro?: ReactNode;
+  /** Met navigatie: het huidige onderdeel (alleen voor beheerders). */
+  navigatie?: NavigatieItem;
+  /** Een bredere pagina, voor tabellen. */
+  breed?: boolean;
   children?: ReactNode;
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-10 sm:px-6 sm:py-14">
+    <div
+      className={cn(
+        "mx-auto flex w-full flex-col gap-8 px-4 py-10 sm:px-6 sm:py-14",
+        breed ? "max-w-5xl" : "max-w-3xl",
+      )}
+    >
+      {navigatie ? <BeheerNavigatie huidig={navigatie} /> : null}
       <div className="flex flex-col gap-3">
         <h1 className="text-4xl leading-kop tracking-tight sm:text-5xl">
           {titel}

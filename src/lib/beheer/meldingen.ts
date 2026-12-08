@@ -147,6 +147,10 @@ export const meldingen = {
   "download-mislukt": fout(
     "Het bestand kon niet worden opgehaald. Probeer het opnieuw.",
   ),
+  // Cijfers
+  "export-mislukt": fout(
+    "De export kon niet worden gemaakt. Probeer het opnieuw.",
+  ),
 } as const satisfies Record<string, Melding>;
 
 export type MeldingCode = keyof typeof meldingen;

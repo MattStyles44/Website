@@ -14,6 +14,8 @@ export const beheerPaden = {
   bevestigenControle: "/beheer/bevestigen/controle",
   beheerders: "/beheer/beheerders",
   aanvragen: "/beheer/aanvragen",
+  cijfers: "/beheer/cijfers",
+  cijfersExport: "/beheer/cijfers/export",
 } as const;
 
 /**

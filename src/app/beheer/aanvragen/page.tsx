@@ -48,6 +48,7 @@ export default async function AanvragenPagina({ searchParams }: MetZoekParams) {
   return (
     <BeheerPagina
       titel="Aanvragen"
+      navigatie="aanvragen"
       intro="Nieuwste eerst. Verdachte aanvragen (spam) staan er standaard niet bij."
     >
       <PaginaMelding code={zoekParams.melding} />

@@ -85,7 +85,7 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
 
   if (uitkomst.soort === "mislukt") {
     return (
-      <BeheerPagina titel="Aanvraag">
+      <BeheerPagina titel="Aanvraag" navigatie="aanvragen">
         <Mislukt>
           De aanvraag kon niet worden opgehaald. Laad de pagina opnieuw.
         </Mislukt>
@@ -109,6 +109,7 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
   return (
     <BeheerPagina
       titel={regel.naam}
+      navigatie="aanvragen"
       intro={
         <div className="flex flex-col gap-3">
           <p>
