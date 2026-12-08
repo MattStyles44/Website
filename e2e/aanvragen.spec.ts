@@ -345,6 +345,9 @@ test("een onbekende aanvraag: ongeldig nummer 404, onbekend nummer een nette pag
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Aanvraag niet gevonden",
     );
+    await expect(
+      page.getByRole("link", { name: "Naar de aanvragen" }),
+    ).toHaveAttribute("href", "/beheer/aanvragen");
   }
   // Een geldig maar onbekend nummer: met Cache Components begint het
   // antwoord al met 200 (de shell); de pagina meldt het, met noindex.
@@ -377,6 +380,49 @@ test("een notitieconcept blijft bewaard na herladen en verdwijnt na toevoegen", 
   );
   await expect(veld).toHaveValue("");
   await page.reload();
+  await expect(veld).toHaveValue("");
+});
+
+test("een concept is per beheerder, en uitloggen wist alle concepten", async ({
+  page,
+  context,
+}) => {
+  const concepten = () =>
+    page.evaluate(() =>
+      Object.keys(sessionStorage).filter((sleutel) =>
+        sleutel.startsWith("beheer-notitie:"),
+      ),
+    );
+  await logVolledigIn(page, eigenaar);
+  await page.goto(`/beheer/aanvragen/${losse.id}`);
+  const veld = page.getByLabel("Nieuwe notitie");
+  await veld.fill("Concept van de eigenaar.");
+  expect(await concepten()).toEqual([
+    `beheer-notitie:${eigenaar.id}:${losse.id}`,
+  ]);
+
+  // Een ander logt in hetzelfde tabblad in (sessie weg, opslag blijft).
+  await context.clearCookies();
+  await logVolledigIn(page, medewerker);
+  await page.goto(`/beheer/aanvragen/${losse.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(veld).toHaveValue("");
+  await veld.fill("Concept van de medewerker.");
+  expect((await concepten()).sort()).toEqual(
+    [
+      `beheer-notitie:${eigenaar.id}:${losse.id}`,
+      `beheer-notitie:${medewerker.id}:${losse.id}`,
+    ].sort(),
+  );
+
+  // Uitloggen wist alle concepten in dit tabblad.
+  await page.goto("/beheer");
+  await page.getByRole("button", { name: "Uitloggen", exact: true }).click();
+  await expect(page).toHaveURL("/beheer/inloggen?melding=uitgelogd");
+  expect(await concepten()).toEqual([]);
+  await logVolledigIn(page, eigenaar);
+  await page.goto(`/beheer/aanvragen/${losse.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(veld).toHaveValue("");
 });
 
