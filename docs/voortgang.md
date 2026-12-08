@@ -20,9 +20,9 @@ De site is kritisch beoordeeld door vier reviewers. Daaruit kwam een stappenplan
 - **Merk en UX (#25):** compacte logo-bol, WhatsApp in de kop, een rustigere homepage en footer.
 - Daarmee zijn open punten 3 tot en met 7 van 28 november opgelost: waarschuwing bij te grote bestanden, de juiste melding bij bestanden, `noindex` op previews, canonical per pagina en mobiele snelheid.
 
-### Beheeromgeving (PR #27 tot en met #29)
+### Beheeromgeving (PR #27 tot en met #31)
 
-Besluit 5 december 2026: een eigen beheeromgeving op `/beheer` met Supabase Cloud in Frankfurt (zie `processen.md`). Stappenplan in 7 fases; fase 1 tot en met 3 zijn klaar.
+Besluit 5 december 2026: een eigen beheeromgeving op `/beheer` met Supabase Cloud in Frankfurt (zie `processen.md`). Stappenplan in 7 fases; fase 1 tot en met 4 zijn klaar.
 
 - **Fase 1, database (#27):**
   - Tabellen voor aanvragen, bijlagen, notities, beheerders en een logboek dat niet te wijzigen is. Er is een afgeschermde opslag voor bijlagen.
@@ -36,6 +36,13 @@ Besluit 5 december 2026: een eigen beheeromgeving op `/beheer` met Supabase Clou
   - Inloggen alleen op uitnodiging, met wachtwoord plus een code uit een code-app (TOTP). Daarnaast wachtwoord instellen en vergeten.
   - De eigenaar beheert beheerders op `/beheer/beheerders`.
   - Limieten op inlogpogingen en codes. Na 5 foute codes wordt de beheerder gewaarschuwd en worden alle sessies afgemeld.
+- **Fase 4, dashboard (#31):**
+  - `/beheer` toont wat aandacht vraagt: nieuwe aanvragen, mislukte mails en nieuwe spam.
+  - `/beheer/aanvragen`: lijst met filters (status, dienst, grote klus, mislukte mail, periode, spam), zoeken op naam, bedrijf, e-mail, plaats en nummer, 25 per pagina.
+  - `/beheer/aanvragen/[id]`: alle velden met vakvragen, bijlagen via een tijdelijke downloadlink, status wijzigen, notities, spam markeren of vrijgeven, mislukte mail afhandelen (ook de markering op schijf), tijdlijn uit het logboek, knoppen voor mail, bellen en WhatsApp.
+  - Wijzigt een collega intussen de status, dan krijg je een melding in plaats van een stille overschrijving. Alles werkt zonder JavaScript.
+  - Besluiten 8 december 2026: geen mail naar de klant bij een statuswijziging; medewerkers hebben dezelfde rechten op aanvragen als de eigenaar.
+  - De site moet als één instantie met `DATA_DIR` draaien (zie README).
 - **Tests:** in CI draaien de databasetests, tests tegen een echte lokale Supabase en inlogtests in de browser (Playwright).
 - **Projectregel:** `process.env.NEXT_RUNTIME` mag direct gelezen worden in `src/instrumentation.ts` (zie AGENTS.md).
 
@@ -61,13 +68,14 @@ Besluit 5 december 2026: een eigen beheeromgeving op `/beheer` met Supabase Clou
 6. **Zonder JavaScript:** het offerteformulier toont na verzenden waarschijnlijk geen foutmeldingen en geen bevestiging. Met Cache Components komt het antwoord van een actie niet in de HTML. Het beheer lost dit op met Post/Redirect/Get; het formulier nog niet.
 7. **Oude URL's:** de 301-redirects voor de oude pagina's (signing, groot formaat) controleren tegen de huidige site.
 8. **PR #14** (rustige animaties) staat nog open en is niet beoordeeld.
+9. **Zoeken in het beheer** negeert geen accenten en zoekt niet op telefoonnummer.
 
 ## Volgende stap
 
-**Fase 4 van de beheeromgeving: het dashboard op `/beheer`.**
+**Fase 5 van de beheeromgeving: cijfers en KPI's** (zie de KPI's in `brief.md`).
 
-- Een lijst van aanvragen met filters op status, dienst, grote klus en datum, en een zoekfunctie.
-- Per aanvraag een detailpagina met bijlagen (tijdelijke, beveiligde links), statussen (nieuw, in behandeling, offerte verstuurd, gewonnen, verloren), notities, het vrijgeven van spam en het afhandelen van mislukte mails.
-- Zie "Notes for later phases" in de README. Functies die `is_beheerder()` controleren, roep je aan met de JWT van de beheerder, nooit met de geheime sleutel. Het afhandelen van een mislukte mail geeft ook de markering op schijf vrij.
+- Aanvragen per week en per dienst, het aandeel grote klussen en de conversie (gewonnen tegenover verloren).
+- Hoe vaak de belofte "reactie binnen 24 uur op werkdagen" gehaald wordt, op basis van de eerste statuswijziging of notitie in het logboek.
+- Eventueel een export naar CSV.
 
-Daarna volgen fase 5 (cijfers en KPI's), fase 6 (opruimen, beveiliging en privacy) en fase 7 (livegang). Los daarvan kan de overstap naar de eigen server (open punten 1 tot en met 3) al eerder.
+Daarna volgen fase 6 (opruimen, beveiliging en privacy) en fase 7 (livegang). Los daarvan kan de overstap naar de eigen server (open punten 1 tot en met 3) al eerder.
