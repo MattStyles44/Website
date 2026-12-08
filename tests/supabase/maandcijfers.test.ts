@@ -20,6 +20,7 @@ import {
 import { haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
 import {
   haalMaandcijfers,
+  haalStartMaand,
   legMaandcijfersVast,
   naarMaandcijferRij,
   vastTeLeggen,
@@ -135,8 +136,23 @@ describe("maandcijfers", () => {
     const uitkomst = await legMaandcijfersVast(service, nu);
     expect(uitkomst).toMatchObject({ soort: "gelukt" });
     if (uitkomst.soort !== "gelukt") return;
-    expect(uitkomst.maanden).toHaveLength(11);
+    // Alleen vanaf de eerste aanvraag of klik: geen nullen vóór de livegang.
+    const start = await haalStartMaand(service);
+    if (start.soort !== "gelukt" || start.maand === undefined) {
+      throw new Error("geen begin");
+    }
+    expect(start.maand <= vorige).toBe(true);
     expect(uitkomst.maanden.at(-1)).toBe(vorige);
+    expect(uitkomst.maanden.every((maand) => maand >= start.maand!)).toBe(true);
+    const eerste = vastTeLeggen(nu).van;
+    if (eerste < start.maand) {
+      const ervoor = await haalMaandcijfers(
+        beheerder,
+        eerste,
+        maandPlus(start.maand, -1),
+      );
+      expect(ervoor).toEqual({ soort: "gelukt", rijen: [] });
+    }
 
     const opgeslagen = await haalMaandcijfers(beheerder, vorige, vorige);
     if (opgeslagen.soort !== "gelukt") throw new Error("mislukt");
