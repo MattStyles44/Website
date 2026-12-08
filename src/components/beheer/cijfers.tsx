@@ -27,6 +27,7 @@ import {
   procentTekst,
 } from "@/lib/beheer/cijfer-weergave";
 import { aanvraagStatussen, statusNamen } from "@/lib/beheer/filters";
+import type { MaandRegel } from "@/lib/beheer/overzicht";
 import { beheerPaden } from "@/lib/beheer/paden";
 import { klikPlekNamen, klikSoortNamen } from "@/lib/klikken";
 import { cn } from "@/lib/utils";
@@ -168,10 +169,10 @@ function DoelTekst({ maand }: { maand: MaandCijfer }) {
   );
 }
 
-export function MaandTabel({ maanden }: { maanden: readonly MaandCijfer[] }) {
+export function MaandTabel({ maanden }: { maanden: readonly MaandRegel[] }) {
   const max = Math.max(
     doelPerMaand.max + 5,
-    ...maanden.map((maand) => maand.aanvragen),
+    ...maanden.map((regel) => regel.cijfer?.aanvragen ?? 0),
   );
   return (
     <TabelVlak label="Aanvragen per maand">
@@ -195,32 +196,55 @@ export function MaandTabel({ maanden }: { maanden: readonly MaandCijfer[] }) {
               Doel ({doelPerMaand.min}–{doelPerMaand.max})
             </th>
             <th scope="col" className={kopKlassen}>
+              Reactie binnen 24 uur
+            </th>
+            <th scope="col" className={kopKlassen}>
               Spam (apart)
             </th>
           </tr>
         </thead>
         <tbody>
-          {[...maanden].reverse().map((maand) => (
-            <tr key={maand.maand}>
-              <th scope="row" className={cn(celKlassen, "font-semibold")}>
-                {maandNaam(maand.maand)}
+          {[...maanden].reverse().map(({ maand, bron, cijfer }) => (
+            <tr key={maand}>
+              <th scope="row" className={cn(celKlassen, "font-normal")}>
+                <span className="block font-semibold">{maandNaam(maand)}</span>
+                {bron === "live" ? null : (
+                  <span className="block text-sm text-inkt-zacht">
+                    {bron === "vastgelegd" ? "vastgelegd" : "niet bewaard"}
+                  </span>
+                )}
               </th>
-              <td className={celKlassen}>
-                <Balk
-                  waarde={maand.aanvragen}
-                  max={max}
-                  markeringen={[doelPerMaand.min, doelPerMaand.max]}
-                >
-                  {maand.aanvragen}
-                </Balk>
-              </td>
-              <td className={cn(celKlassen, "tabular-nums")}>
-                {maand.groteKlussen}
-              </td>
-              <td className={celKlassen}>
-                <DoelTekst maand={maand} />
-              </td>
-              <td className={cn(celKlassen, "tabular-nums")}>{maand.spam}</td>
+              {cijfer === undefined ? (
+                <td colSpan={5} className={cn(celKlassen, "text-inkt-zacht")}>
+                  Geen cijfers: deze maand is niet vastgelegd.
+                </td>
+              ) : (
+                <>
+                  <td className={celKlassen}>
+                    <Balk
+                      waarde={cijfer.aanvragen}
+                      max={max}
+                      markeringen={[doelPerMaand.min, doelPerMaand.max]}
+                    >
+                      {cijfer.aanvragen}
+                    </Balk>
+                  </td>
+                  <td className={cn(celKlassen, "tabular-nums")}>
+                    {cijfer.groteKlussen}
+                  </td>
+                  <td className={celKlassen}>
+                    <DoelTekst maand={cijfer} />
+                  </td>
+                  <td className={cn(celKlassen, "tabular-nums")}>
+                    {cijfer.reactieBeoordeeld === 0
+                      ? "–"
+                      : `${cijfer.reactieOpTijd} van ${cijfer.reactieBeoordeeld}`}
+                  </td>
+                  <td className={cn(celKlassen, "tabular-nums")}>
+                    {cijfer.spam}
+                  </td>
+                </>
+              )}
             </tr>
           ))}
         </tbody>
