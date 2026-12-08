@@ -13,6 +13,7 @@ import {
   wijzigAanvraagStatus,
   wijzigAanvraagVerdacht,
 } from "@/app/beheer/aanvragen/acties";
+import { NotitieConcept } from "@/components/beheer/notitie-concept";
 import { VerzendKnop } from "@/components/beheer/verzend-knop";
 import { Knop } from "@/components/ui";
 import {
@@ -436,10 +437,20 @@ export function SpamFormulier({
   );
 }
 
-export function NotitieFormulier({ id, fout }: { id: string; fout?: string }) {
+export function NotitieFormulier({
+  id,
+  fout,
+  gelukt,
+}: {
+  id: string;
+  fout?: string;
+  /** Of de pagina net "notitie toegevoegd" meldt (wist het concept). */
+  gelukt: boolean;
+}) {
   return (
     <form action={voegAanvraagNotitieToe} className="flex flex-col gap-4">
       <AanvraagVeld id={id} />
+      <NotitieConcept veldId="tekst" aanvraag={id} gelukt={gelukt} />
       <Tekstvak
         label="Nieuwe notitie"
         naam="tekst"

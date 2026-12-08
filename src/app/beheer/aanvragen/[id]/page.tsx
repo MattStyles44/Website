@@ -269,7 +269,11 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
             ))}
           </ol>
         )}
-        <NotitieFormulier id={regel.id} fout={veldFout(melding, "tekst")} />
+        <NotitieFormulier
+          id={regel.id}
+          fout={veldFout(melding, "tekst")}
+          gelukt={melding === "notitie-toegevoegd"}
+        />
       </BeheerVlak>
 
       <BeheerVlak label="Tijdlijn">
