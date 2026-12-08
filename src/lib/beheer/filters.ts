@@ -186,6 +186,16 @@ export function dienstKeuze(filters: Filters): string {
     : `${filters.categorie}/${filters.dienst}`;
 }
 
+/**
+ * Korte tekst voor "alle diensten in deze categorie", zodat hij ook op een
+ * telefoon in de keuzelijst past: het eerste deel van de naam
+ * ("Voertuigreclame & carwrapping" wordt "Alle voertuigreclame").
+ */
+export function alleInCategorie(naam: string): string {
+  const eerste = naam.split(/\s*[&,]\s*/)[0]?.trim() || naam;
+  return `Alle ${eerste.toLowerCase()}`;
+}
+
 /** De keuzes van de keuzelijst Dienst, per categorie. */
 export function dienstGroepen(): {
   label: string;
@@ -194,7 +204,7 @@ export function dienstGroepen(): {
   return categorieen.map((categorie) => ({
     label: categorie.naam,
     opties: [
-      { waarde: categorie.slug, label: `Alles in ${categorie.naam}` },
+      { waarde: categorie.slug, label: alleInCategorie(categorie.naam) },
       ...categorie.diensten.map((dienst) => ({
         waarde: `${categorie.slug}/${dienst.slug}`,
         label: dienst.naam,

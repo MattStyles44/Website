@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   dagBeginAmsterdam,
+  dienstGroepen,
   dienstKeuze,
   escapeLike,
   filterStappen,
@@ -222,5 +223,20 @@ describe("dagBeginAmsterdam", () => {
     expect(dagBeginAmsterdam("2026-10-26").toISOString()).toBe(
       "2026-10-25T23:00:00.000Z",
     );
+  });
+});
+
+describe("dienstGroepen", () => {
+  it("geeft per categorie een korte keuze voor alles daarin", () => {
+    const labels = dienstGroepen().map((groep) => groep.opties[0]?.label);
+    expect(labels).toEqual([
+      "Alle voertuigreclame",
+      "Alle gevelreclame",
+      "Alle buitenreclame",
+      "Alle interieurdecoratie",
+      "Alle raamfolies",
+      "Alle ontwerp",
+    ]);
+    for (const label of labels) expect(label!.length).toBeLessThanOrEqual(25);
   });
 });
