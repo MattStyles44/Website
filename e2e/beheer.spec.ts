@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import {
   bekendeMails,
+  fouteTotpCode,
   linkUitMail,
   logVolledigIn,
   maakAccount,
@@ -98,7 +99,7 @@ test("eigenaar: wachtwoord, code, startpagina, beheerders en uitloggen", async (
 
   await page
     .getByLabel("Code uit je code-app")
-    .fill(totpCode(eigenaar.geheim!));
+    .fill(await totpCode(eigenaar.geheim!));
   await page.getByRole("button", { name: "Controleren" }).click();
   await expect(page).toHaveURL(/\/beheer$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
@@ -253,9 +254,7 @@ test("eerste keer: met alleen een wachtwoord eerst een mail-link, dan de code-ap
 
   // Eerst een foute code: het formulier blijft staan, met de QR-code en de
   // fout bij het veld.
-  await page
-    .getByLabel("Code uit je code-app")
-    .fill(totpCode(geheim) === "000000" ? "111111" : "000000");
+  await page.getByLabel("Code uit je code-app").fill(fouteTotpCode(geheim));
   await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
   await expect(fout(page)).toContainText("Niet alles is goed ingevuld");
   await expect(page.locator("#code-fout")).toContainText("klopt niet");
@@ -266,7 +265,7 @@ test("eerste keer: met alleen een wachtwoord eerst een mail-link, dan de code-ap
   );
   await expect(qr).toBeVisible();
 
-  await page.getByLabel("Code uit je code-app").fill(totpCode(geheim));
+  await page.getByLabel("Code uit je code-app").fill(await totpCode(geheim));
   await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
   await expect(page).toHaveURL(/\/beheer$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
@@ -281,14 +280,16 @@ test.describe("zonder JavaScript", () => {
     await page.goto("/beheer/inloggen");
     await vulInlog(page, medewerker.email);
     await expect(page).toHaveURL(/\/beheer\/mfa$/);
-    await page.getByLabel("Code uit je code-app").fill("000000");
+    await page
+      .getByLabel("Code uit je code-app")
+      .fill(fouteTotpCode(medewerker.geheim!));
     await page.getByRole("button", { name: "Controleren" }).click();
     await expect(fout(page)).toContainText("Niet alles is goed ingevuld");
     await expect(page.locator("#code-fout")).toContainText("klopt niet");
     await expect(page).toHaveURL(/melding=code-onjuist/);
     await page
       .getByLabel("Code uit je code-app")
-      .fill(totpCode(medewerker.geheim!));
+      .fill(await totpCode(medewerker.geheim!));
     await page.getByRole("button", { name: "Controleren" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Welkom, Mo Medewerker",
@@ -313,13 +314,13 @@ test.describe("zonder JavaScript", () => {
     await page.getByRole("button", { name: "Code-app koppelen" }).click();
     await expect(page.getByRole("img", { name: /QR-code/ })).toBeVisible();
     const geheim = (await page.locator("code").innerText()).trim();
-    await page.getByLabel("Code uit je code-app").fill("000000");
+    await page.getByLabel("Code uit je code-app").fill(fouteTotpCode(geheim));
     await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
     await expect(fout(page)).toContainText("Niet alles is goed ingevuld");
     await expect(page.locator("#code-fout")).toContainText("klopt niet");
     // Dezelfde sleutel blijft staan.
     expect((await page.locator("code").innerText()).trim()).toBe(geheim);
-    await page.getByLabel("Code uit je code-app").fill(totpCode(geheim));
+    await page.getByLabel("Code uit je code-app").fill(await totpCode(geheim));
     await page.getByRole("button", { name: "Koppelen bevestigen" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Welkom, Kees Kaal",
@@ -408,7 +409,7 @@ test("uitnodiging: van mail tot eerste keer inloggen", async ({
 
   await tab.getByRole("button", { name: "Code-app koppelen" }).click();
   const geheim = (await tab.locator("code").innerText()).trim();
-  await tab.getByLabel("Code uit je code-app").fill(totpCode(geheim));
+  await tab.getByLabel("Code uit je code-app").fill(await totpCode(geheim));
   await tab.getByRole("button", { name: "Koppelen bevestigen" }).click();
   await expect(tab.getByRole("heading", { level: 1 })).toHaveText(
     "Welkom, Ugo Uitgenodigd",
@@ -449,7 +450,7 @@ test("wachtwoord vergeten: dezelfde melding, en de link vraagt eerst de code", a
   await expect(page).toHaveURL("/beheer/mfa?volgende=%2Fbeheer%2Fwachtwoord");
   await page
     .getByLabel("Code uit je code-app")
-    .fill(totpCode(vergeetachtig.geheim!));
+    .fill(await totpCode(vergeetachtig.geheim!));
   await page.getByRole("button", { name: "Controleren" }).click();
   await expect(page).toHaveURL(/\/beheer\/wachtwoord$/);
   await page.getByLabel("Nieuw wachtwoord").fill("Vera haar nieuwe 9 stoelen");
