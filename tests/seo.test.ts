@@ -63,7 +63,9 @@ describe("robots", () => {
       NODE_ENV: "production",
       APP_URL: "https://www.sign-up.nl",
     });
-    expect(result.rules).toMatchObject({ disallow: ["/api/", "/beheer"] });
+    expect(result.rules).toMatchObject({
+      disallow: ["/api/", "/beheer", "/contact/whatsapp", "/contact/telefoon"],
+    });
   });
 
   it("weert zoekmachines van previews en testservers, zonder sitemap", () => {
