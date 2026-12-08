@@ -435,7 +435,16 @@ owners.
 - **Draft notes** are kept in `sessionStorage` of the tab by a small client
   component (`src/lib/beheer/concept.ts`), restored after a reload and
   cleared after the note was added. Only in that tab, gone when it closes;
-  without JavaScript the form works as before (Post/Redirect/Get).
+  without JavaScript the form works as before (Post/Redirect/Get). A draft
+  belongs to one admin and one request (`beheer-notitie:<user>:<request>`),
+  so someone else logging in in the same tab never sees it. Logging out
+  (also "on all devices") removes every draft from the tab, via a small
+  client part in the log-out form: drafts only exist with JavaScript, so
+  that always covers them. `Clear-Site-Data: "storage"` was not used: a
+  Server Action cannot set it on its redirect, it would also wipe storage
+  of the public site on the same origin, and browsers differ in whether it
+  clears `sessionStorage`. When the session expires (12 hours) the draft
+  stays, so the admin can continue after logging in again.
 - **Attachments**: the link points to a route handler
   (`/beheer/aanvragen/<id>/bijlagen/<bijlage>`) that, only on click, checks
   the admin and asks Supabase Storage for a signed URL with the admin's
@@ -452,7 +461,9 @@ attachment`, so a customer's file is never rendered in the browser. The
   (no `'use cache'`), and the proxy sets `Cache-Control: private, no-store`
   on all of `/beheer`. An id that cannot be a request id (the shared
   `aanvraagIdVorm` in `src/lib/beheer/paden.ts`) gets a real `404` from the
-  proxy, after the session check. A well-formed but unknown id is answered
+  proxy, after the session check, as fixed HTML in the house style
+  (`src/lib/beheer/niet-gevonden.ts`, colours from `src/content/merk.ts`):
+  a rewrite to an app page loses the `404` (Next.js then answers `200`). A well-formed but unknown id is answered
   by the page: with Cache Components that response starts with `200` (the
   shell is sent first, so `notFound()` cannot change the status); the page
   shows "not found" with `noindex`, and `/beheer` is never indexed anyway. The server log names only ids and
