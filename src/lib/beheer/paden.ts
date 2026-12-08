@@ -13,7 +13,18 @@ export const beheerPaden = {
   bevestigen: "/beheer/bevestigen",
   bevestigenControle: "/beheer/bevestigen/controle",
   beheerders: "/beheer/beheerders",
+  aanvragen: "/beheer/aanvragen",
 } as const;
+
+/** De detailpagina van een aanvraag. */
+export function aanvraagPad(id: string): string {
+  return `${beheerPaden.aanvragen}/${encodeURIComponent(id)}`;
+}
+
+/** Downloaden van een bijlage (route handler: maakt dan pas de link). */
+export function downloadPad(id: string, bijlage: string): string {
+  return `${aanvraagPad(id)}/bijlagen/${encodeURIComponent(bijlage)}`;
+}
 
 /** Bereikbaar zonder sessie: inloggen, wachtwoord vergeten en de mail-links. */
 const openPaden = new Set<string>([

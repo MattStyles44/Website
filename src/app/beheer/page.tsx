@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
-import { titelMetMelding } from "@/lib/beheer/meldingen";
-
-import { PaginaMelding } from "@/components/beheer/meldingen";
+import { Mislukt, PaginaMelding } from "@/components/beheer/meldingen";
 import {
   BeheerPagina,
   BeheerVlak,
@@ -11,6 +10,9 @@ import {
   UitlogKnoppen,
 } from "@/components/beheer/omlijsting";
 import { Knop } from "@/components/ui";
+import { telAandacht, type Aandacht } from "@/lib/beheer/aanvragen";
+import { lijstAdres } from "@/lib/beheer/filters";
+import { titelMetMelding } from "@/lib/beheer/meldingen";
 import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
 import { paginaToegang } from "@/lib/beheer/sessie";
 import { magBeheerdersBeheren, rolNamen } from "@/lib/beheer/toegang";
@@ -21,12 +23,58 @@ export async function generateMetadata({
   return { title: titelMetMelding("Start", (await searchParams).melding) };
 }
 
+function aantal(getal: number, een: string, meer: string): string {
+  return getal === 1 ? `1 ${een}` : `${getal} ${meer}`;
+}
+
+/** Wat aandacht vraagt, met een link naar de lijst met dat filter. */
+function aandachtRegels(aandacht: Aandacht): { tekst: string; href: string }[] {
+  const lijst = beheerPaden.aanvragen;
+  return [
+    {
+      tekst: aantal(aandacht.nieuw, "nieuwe aanvraag", "nieuwe aanvragen"),
+      href: lijstAdres(lijst, { status: "nieuw" }),
+    },
+    ...(aandacht.mailMislukt > 0
+      ? [
+          {
+            tekst: aantal(
+              aandacht.mailMislukt,
+              "aanvraag waarvan de mail niet aankwam",
+              "aanvragen waarvan de mail niet aankwam",
+            ),
+            href: lijstAdres(lijst, { mail: true, spam: "alle" }),
+          },
+        ]
+      : []),
+    ...(aandacht.verdacht > 0
+      ? [
+          {
+            tekst: aantal(
+              aandacht.verdacht,
+              "nieuwe aanvraag verdacht als spam",
+              "nieuwe aanvragen verdacht als spam",
+            ),
+            href: lijstAdres(lijst, { status: "nieuw", spam: "alleen" }),
+          },
+        ]
+      : []),
+  ];
+}
+
 export default async function BeheerStart({ searchParams }: MetZoekParams) {
   const toegang = await paginaToegang(beheerPaden.start);
   if (toegang.soort === "niet-ingesteld") return <NietIngesteld />;
-  if (toegang.soort === "geweigerd") return <Geweigerd email={toegang.email} />;
+  if (toegang.soort !== "beheerder") {
+    return (
+      <Geweigerd
+        email={toegang.soort === "geweigerd" ? toegang.email : undefined}
+      />
+    );
+  }
   const { beheerder } = toegang;
   const { melding } = await searchParams;
+  const aandacht = await telAandacht(toegang.client);
 
   return (
     <BeheerPagina titel={`Welkom, ${beheerder.naam}`}>
@@ -49,10 +97,25 @@ export default async function BeheerStart({ searchParams }: MetZoekParams) {
       </BeheerVlak>
       <BeheerVlak label="Aanvragen">
         <h2 className="text-2xl">Aanvragen</h2>
-        <p>
-          Hier komen de offerteaanvragen te staan. Tot die tijd komen ze binnen
-          per mail.
-        </p>
+        {aandacht === undefined ? (
+          <Mislukt>Het aantal aanvragen kon niet worden opgehaald.</Mislukt>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {aandachtRegels(aandacht).map((regel) => (
+              <li key={regel.href}>
+                <Link
+                  href={regel.href}
+                  className="font-semibold text-blauw underline decoration-2 underline-offset-4 hover:text-navy"
+                >
+                  {regel.tekst}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div>
+          <Knop href={beheerPaden.aanvragen}>Alle aanvragen</Knop>
+        </div>
       </BeheerVlak>
       <UitlogKnoppen overal />
     </BeheerPagina>

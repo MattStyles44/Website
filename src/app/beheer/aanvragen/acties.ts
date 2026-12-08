@@ -1,0 +1,157 @@
+"use server";
+
+/**
+ * Server Actions bij een aanvraag: status, spam, notitie en een mislukte
+ * mail afhandelen. Voor elke actieve beheerder met code-app (eigenaar en
+ * medewerker hebben dezelfde rechten op aanvragen). Elke actie:
+ *
+ * 1. controleert eerst zelf de beheerder (actieBeheerder), vóór er iets met
+ *    gegevens gebeurt;
+ * 2. controleert de invoer met zod;
+ * 3. doet de wijziging met de JWT van de beheerder (RLS, logboek met `wie`),
+ *    nooit met de geheime sleutel;
+ * 4. stuurt door naar de aanvraag met een melding (Post/Redirect/Get), zodat
+ *    alles ook zonder JavaScript werkt. Geen mail naar de klant.
+ */
+import { redirect } from "next/navigation";
+
+import { env } from "@/env";
+import {
+  handelMailAf,
+  voegNotitieToe,
+  wijzigStatus,
+  wijzigVerdacht,
+  type Wijziging,
+} from "@/lib/beheer/aanvragen";
+import { metMelding, type MeldingCode } from "@/lib/beheer/meldingen";
+import { aanvraagPad, beheerPaden } from "@/lib/beheer/paden";
+import {
+  aanvraagIdSchema,
+  leesVelden,
+  mailAfhandelSchema,
+  notitieSchema,
+  statusWijzigSchema,
+  verdachtWijzigSchema,
+} from "@/lib/beheer/schemas";
+import { actieBeheerder } from "@/lib/beheer/sessie";
+
+/** Terug naar de aanvraag (of de lijst, bij een onbruikbaar nummer). */
+function terug(aanvraag: unknown, code: MeldingCode): never {
+  const id = aanvraagIdSchema.safeParse(aanvraag);
+  redirect(
+    id.success
+      ? metMelding(aanvraagPad(id.data), code)
+      : metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"),
+  );
+}
+
+async function beheerder() {
+  const toegang = await actieBeheerder();
+  if (toegang === undefined) {
+    redirect(metMelding(beheerPaden.start, "geen-toegang"));
+  }
+  return toegang;
+}
+
+function naWijziging(
+  aanvraag: string,
+  uitkomst: Wijziging,
+  codes: { gelukt: MeldingCode; conflict: MeldingCode },
+): never {
+  switch (uitkomst) {
+    case "gewijzigd":
+      terug(aanvraag, codes.gelukt);
+    case "ongewijzigd":
+      terug(
+        aanvraag,
+        codes.gelukt === "status-gewijzigd"
+          ? "status-ongewijzigd"
+          : codes.gelukt,
+      );
+    case "conflict":
+      terug(aanvraag, codes.conflict);
+    case "niet-gevonden":
+      redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+    case "mislukt":
+      terug(aanvraag, "aanvraag-mislukt");
+  }
+}
+
+export async function wijzigAanvraagStatus(formData: FormData): Promise<void> {
+  const { client } = await beheerder();
+  const velden = leesVelden(formData, ["aanvraag", "huidig", "status"]);
+  const invoer = statusWijzigSchema.safeParse(velden);
+  if (!invoer.success) terug(velden.aanvraag, "status-ongeldig");
+  const { aanvraag, huidig, status } = invoer.data;
+  naWijziging(aanvraag, await wijzigStatus(client, aanvraag, huidig, status), {
+    gelukt: "status-gewijzigd",
+    conflict: "status-conflict",
+  });
+}
+
+export async function wijzigAanvraagVerdacht(
+  formData: FormData,
+): Promise<void> {
+  const { client } = await beheerder();
+  const velden = leesVelden(formData, ["aanvraag", "huidig", "verdacht"]);
+  const invoer = verdachtWijzigSchema.safeParse(velden);
+  if (!invoer.success) terug(velden.aanvraag, "aanvraag-mislukt");
+  const { aanvraag, huidig, verdacht } = invoer.data;
+  naWijziging(
+    aanvraag,
+    await wijzigVerdacht(client, aanvraag, huidig, verdacht),
+    {
+      gelukt: verdacht ? "spam-gemarkeerd" : "spam-vrijgegeven",
+      conflict: "spam-conflict",
+    },
+  );
+}
+
+export async function voegAanvraagNotitieToe(
+  formData: FormData,
+): Promise<void> {
+  const { client, beheerder: ik } = await beheerder();
+  const velden = leesVelden(formData, ["aanvraag", "tekst"]);
+  const invoer = notitieSchema.safeParse(velden);
+  if (!invoer.success) {
+    const teLang = invoer.error.issues.some(
+      (issue) => issue.path[0] === "tekst" && issue.code === "too_big",
+    );
+    terug(velden.aanvraag, teLang ? "notitie-te-lang" : "notitie-leeg");
+  }
+  const uitkomst = await voegNotitieToe(client, {
+    aanvraag: invoer.data.aanvraag,
+    tekst: invoer.data.tekst,
+    auteur: ik.gebruikerId,
+  });
+  if (uitkomst === "niet-gevonden") {
+    redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+  }
+  terug(
+    invoer.data.aanvraag,
+    uitkomst === "toegevoegd" ? "notitie-toegevoegd" : "aanvraag-mislukt",
+  );
+}
+
+export async function handelAanvraagMailAf(formData: FormData): Promise<void> {
+  const { client } = await beheerder();
+  const velden = leesVelden(formData, ["aanvraag"]);
+  const invoer = mailAfhandelSchema.safeParse(velden);
+  if (!invoer.success) terug(velden.aanvraag, "aanvraag-mislukt");
+  const { aanvraag } = invoer.data;
+  const uitkomst = await handelMailAf(client, aanvraag, {
+    dataDir: env.DATA_DIR,
+  });
+  switch (uitkomst) {
+    case "afgehandeld":
+      terug(aanvraag, "mail-afgehandeld");
+    case "was-al-afgehandeld":
+      terug(aanvraag, "mail-al-afgehandeld");
+    case "schijf-mislukt":
+      terug(aanvraag, "mail-schijf-mislukt");
+    case "niet-gevonden":
+      redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+    case "mislukt":
+      terug(aanvraag, "aanvraag-mislukt");
+  }
+}
