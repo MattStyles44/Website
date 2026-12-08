@@ -8,13 +8,19 @@
  * Leest dezelfde instellingen als de site (src/env.ts), ook uit .env.local.
  * Draai het op de server zelf, met DATA_DIR, SUPABASE_URL en
  * SUPABASE_SECRET_KEY. Exitcode 0 als alles in Supabase staat.
+ *
+ * Daarna legt het ook de maandcijfers vast (src/lib/beheer/maandcijfers.ts):
+ * de totalen van de afgesloten maanden, zonder persoonsgegevens. Dat doet de
+ * server ook elke dag zelf; hier kan het met de hand, bijvoorbeeld vlak voor
+ * het opruimen van oude aanvragen.
  */
 import { env } from "@/env";
+import { legMaandcijfersVastNu } from "@/lib/beheer/maandcijfers-taak";
 import { supabaseOpslag } from "@/lib/offerte/supabase-opslag";
 import { synchroniseerMetStatus } from "@/lib/offerte/supabase-sync";
 import { heeftSupabase, supabaseKoppeling } from "@/lib/supabase/server";
 
-async function main(): Promise<number> {
+async function synchroniseer(): Promise<number> {
   if (env.DATA_DIR === undefined) {
     console.error("DATA_DIR is niet ingesteld: er is niets te synchroniseren.");
     return 1;
@@ -45,6 +51,19 @@ async function main(): Promise<number> {
       return mislukt.length === 0 ? 0 : 1;
     }
   }
+}
+
+async function main(): Promise<number> {
+  const sync = await synchroniseer();
+  if (!heeftSupabase(env)) return sync;
+  const maandcijfers = await legMaandcijfersVastNu(env);
+  if (maandcijfers.soort === "gelukt") {
+    console.info(
+      `Maandcijfers vastgelegd: ${maandcijfers.maanden[0] ?? "-"} tot en met ${maandcijfers.maanden.at(-1) ?? "-"}.`,
+    );
+    return sync;
+  }
+  return 1;
 }
 
 process.exitCode = await main();
