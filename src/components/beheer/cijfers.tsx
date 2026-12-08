@@ -487,8 +487,11 @@ export function ReactieOverzicht({ reactie }: { reactie: ReactieCijfers }) {
         </dd>
       </dl>
       <p className="text-inkt-zacht">
-        Eerste reactie: de eerste statuswijziging of notitie van een beheerder
-        na ontvangst. Zaterdag en zondag tellen niet mee; feestdagen wel.
+        Eerste reactie: het eerste contact met de klant dat een beheerder na
+        ontvangst vastlegt met de knop “Klant gecontacteerd” op de aanvraag. Een
+        statuswijziging of notitie telt niet. Zonder vastgelegd contact telt een
+        aanvraag als niet beantwoord, ook als je de klant wel sprak. Zaterdag en
+        zondag tellen niet mee; feestdagen wel.
       </p>
     </div>
   );

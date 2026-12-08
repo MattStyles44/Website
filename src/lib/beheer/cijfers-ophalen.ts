@@ -89,7 +89,7 @@ export type CijferGegevens =
 /**
  * De aanvragen die in de periode (maanden in Nederlandse tijd) zijn
  * ontvangen, ook spam, en de logregels van beheerders die als reactie
- * tellen (statuswijziging of notitie, met een `wie`) vanaf het begin van de
+ * tellen (klant_gecontacteerd, met een `wie`) vanaf het begin van de
  * periode. Plus de klikken op WhatsApp en telefoon in de periode.
  */
 export async function haalCijferGegevens(

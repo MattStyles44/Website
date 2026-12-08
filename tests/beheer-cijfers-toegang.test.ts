@@ -266,12 +266,8 @@ describe.each(["eigenaar", "medewerker"] as const)("als %s", (rol) => {
       "select",
       "id, ontvangen, status, verdacht, grote_klus, categorie, dienst",
     ]);
-    expect(logboek).toContainEqual(["select", "aanvraag_id, tijd"]);
-    expect(logboek).toContainEqual([
-      "in",
-      "actie",
-      ["status_gewijzigd", "notitie_toegevoegd"],
-    ]);
+    expect(logboek).toContainEqual(["select", "aanvraag_id, tijd, actie"]);
+    expect(logboek).toContainEqual(["in", "actie", ["klant_gecontacteerd"]]);
     expect(logboek).toContainEqual(["not", "wie", "is", null]);
     const klikken = client.queries.find(
       (query) =>
