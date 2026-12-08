@@ -278,6 +278,13 @@ for the dashboard. The form never fails because of Supabase.
   go through Supabase with that user's own JWT, so RLS applies and `wie` in
   `logboek` is filled. Only the invitation itself in Supabase Auth uses the
   secret key.
+- **One instance with `DATA_DIR`:** run the site as one process (one
+  server) that has `DATA_DIR`. The marker of a failed mail, the sync lock
+  and the health check all live in that folder, and the dashboard deletes
+  the marker on the disk of the process that handles the click; the login
+  rate limits are also per process. A second instance without the same
+  `DATA_DIR` would leave markers behind (the health check keeps alerting)
+  and would not see requests that exist only on the other disk.
 - **Handling a failed mail (phase 4)** clears it in Supabase
   (`markeer_mail_afgehandeld()`, as the admin) _and_ deletes
   `MAIL-NIET-VERSTUURD.txt` in the request's folder on disk (the dashboard
@@ -395,6 +402,11 @@ owners.
   number, 25 per page. The filters are a GET form, so they sit in the URL
   (bookmarkable, works without JavaScript); `src/lib/beheer/filters.ts`
   reads them with zod and falls back to the default for any broken value.
+  A reversed period (from after to) is swapped rather than refused: the
+  intent is clear and the form then shows the swapped dates. The search
+  field is always visible; the other filters sit in a `<details>` block
+  (all widths, so no CSS that depends on newer `::details-content`
+  support), open when one of them is active.
 - **Search** uses the generated column `zoektekst` (migration
   `…_aanvragen_zoeken.sql`): id, name, company, e-mail and place in lower
   case. Each search word is one `ilike` filter on that column, so the term
@@ -415,7 +427,15 @@ owners.
   (Post/Redirect/Get). Status and spam change only if the value is still
   the one the page showed (`.eq("status", shown)`): if a colleague changed
   it in the meantime, the admin gets a message instead of silently
-  overwriting it.
+  overwriting it. Choosing the shown value again only checks it is still
+  current ("nothing changed", or the same conflict message). When no row is
+  found, `is_beheerder()` tells "does not exist" apart from "your session
+  no longer gives access" (expired after 12 hours, deactivated): the latter
+  sends the admin to log in again.
+- **Draft notes** are kept in `sessionStorage` of the tab by a small client
+  component (`src/lib/beheer/concept.ts`), restored after a reload and
+  cleared after the note was added. Only in that tab, gone when it closes;
+  without JavaScript the form works as before (Post/Redirect/Get).
 - **Attachments**: the link points to a route handler
   (`/beheer/aanvragen/<id>/bijlagen/<bijlage>`) that, only on click, checks
   the admin and asks Supabase Storage for a signed URL with the admin's
@@ -430,9 +450,12 @@ attachment`, so a customer's file is never rendered in the browser. The
   If the disk step fails, the page says so; both steps are safe to repeat.
 - **No caching**: every page reads the session and is rendered per request
   (no `'use cache'`), and the proxy sets `Cache-Control: private, no-store`
-  on all of `/beheer`. With Cache Components the response for an unknown
-  request starts with `200` (the shell is sent first); the page shows "not
-  found" and `/beheer` is never indexed. The server log names only ids and
+  on all of `/beheer`. An id that cannot be a request id (the shared
+  `aanvraagIdVorm` in `src/lib/beheer/paden.ts`) gets a real `404` from the
+  proxy, after the session check. A well-formed but unknown id is answered
+  by the page: with Cache Components that response starts with `200` (the
+  shell is sent first, so `notFound()` cannot change the status); the page
+  shows "not found" with `noindex`, and `/beheer` is never indexed anyway. The server log names only ids and
   Supabase error messages, never request data.
 
 Tests: `npm test` (filters, escaping, phone numbers, the data layer with a
