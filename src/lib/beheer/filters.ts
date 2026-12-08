@@ -15,6 +15,7 @@
 import { z } from "zod";
 
 import { categorieen, getCategorie, getDienst } from "@/content/diensten";
+import { isKalenderdatum } from "@/lib/offerte/aanvraag";
 
 export const aanvraagStatussen = [
   "nieuw",
@@ -81,19 +82,6 @@ function optioneel<T extends z.ZodType>(schema: T) {
     .catch(undefined);
 }
 
-function isKalenderdatum(tekst: string): boolean {
-  const delen = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tekst);
-  if (!delen) return false;
-  const [jaar, maand, dag] = [delen[1], delen[2], delen[3]].map(Number);
-  const datum = new Date(Date.UTC(jaar, maand - 1, dag));
-  return (
-    jaar >= 2000 &&
-    jaar <= 2100 &&
-    datum.getUTCMonth() === maand - 1 &&
-    datum.getUTCDate() === dag
-  );
-}
-
 const datumSchema = z.string().refine(isKalenderdatum);
 
 /**
@@ -148,8 +136,16 @@ export function leesFilters(
   }
   const uitkomst = filterSchema.safeParse(invoer);
   if (!uitkomst.success) return { ...standaardFilters };
-  const { q, status, dienst, groot, mail, spam, van, tot, pagina } =
-    uitkomst.data;
+  const { q, status, dienst, groot, mail, spam, pagina } = uitkomst.data;
+  // Een omgedraaide periode (vanaf na tot en met) omwisselen: wat er bedoeld
+  // is, is duidelijk, en zo hoeft er geen foutmelding bij een filter. Het
+  // formulier toont daarna de omgewisselde datums.
+  const [van, tot] =
+    uitkomst.data.van !== undefined &&
+    uitkomst.data.tot !== undefined &&
+    uitkomst.data.van > uitkomst.data.tot
+      ? [uitkomst.data.tot, uitkomst.data.van]
+      : [uitkomst.data.van, uitkomst.data.tot];
   return {
     q,
     ...(status === undefined ? {} : { status }),
@@ -166,8 +162,12 @@ export function leesFilters(
 
 /** Of er een filter of zoekterm actief is (de pagina telt niet). */
 export function heeftFilters(filters: Filters): boolean {
+  return filters.q !== "" || heeftExtraFilters(filters);
+}
+
+/** Of er een filter naast de zoekterm actief is. */
+export function heeftExtraFilters(filters: Filters): boolean {
   return (
-    filters.q !== "" ||
     filters.status !== undefined ||
     filters.categorie !== undefined ||
     filters.groot ||

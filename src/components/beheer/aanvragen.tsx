@@ -27,6 +27,7 @@ import {
   aanvraagStatussen,
   dienstGroepen,
   dienstKeuze,
+  heeftExtraFilters,
   lijstAdres,
   perPagina,
   spamKeuzes,
@@ -199,54 +200,81 @@ export function FilterFormulier({ filters }: { filters: Filters }) {
         maxLength={100}
         autoComplete="off"
       />
-      <div className="grid gap-6 sm:grid-cols-2">
-        <Keuzelijst
-          label="Status"
-          naam="status"
-          opties={statusOpties}
-          leeg="Alle statussen"
-          defaultValue={filters.status ?? ""}
-        />
-        <DienstKeuze waarde={dienstKeuze(filters)} />
-        <Invoer
-          label="Ontvangen vanaf"
-          naam="van"
-          type="date"
-          defaultValue={filters.van ?? ""}
-        />
-        <Invoer
-          label="Ontvangen tot en met"
-          naam="tot"
-          type="date"
-          defaultValue={filters.tot ?? ""}
-        />
-        <Keuzelijst
-          label="Spam"
-          naam="spam"
-          opties={spamKeuzes.map((keuze) => ({
-            waarde: keuze,
-            label: spamNamen[keuze],
-          }))}
-          defaultValue={filters.spam}
-        />
-        <fieldset className="flex flex-col gap-1">
-          <legend className="mb-1 font-semibold">Alleen</legend>
-          <Vinkje
-            id="groot"
-            naam="groot"
-            waarde="ja"
-            label="Grote klussen"
-            aan={filters.groot}
+      {/* De overige filters in een uitklapblok, zodat de lijst op een
+          telefoon niet onder een lang formulier verdwijnt. Open als er een
+          filter actief is. Werkt zonder JavaScript (gewone <details>). */}
+      <details
+        open={heeftExtraFilters(filters) || undefined}
+        className="group rounded-veld border-2 border-vlak"
+      >
+        <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 font-semibold text-blauw hover:text-navy">
+          <svg
+            aria-hidden="true"
+            focusable="false"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="size-5 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none"
+          >
+            <path d="m7.5 5 5 5-5 5" />
+          </svg>
+          Filters
+          {heeftExtraFilters(filters) ? (
+            <span className="font-normal text-inkt-zacht">(actief)</span>
+          ) : null}
+        </summary>
+        <div className="grid gap-6 px-4 pt-2 pb-5 sm:grid-cols-2">
+          <Keuzelijst
+            label="Status"
+            naam="status"
+            opties={statusOpties}
+            leeg="Alle statussen"
+            defaultValue={filters.status ?? ""}
           />
-          <Vinkje
-            id="mail"
-            naam="mail"
-            waarde="mislukt"
-            label="Mail niet aangekomen"
-            aan={filters.mail}
+          <DienstKeuze waarde={dienstKeuze(filters)} />
+          <Invoer
+            label="Ontvangen vanaf"
+            naam="van"
+            type="date"
+            defaultValue={filters.van ?? ""}
           />
-        </fieldset>
-      </div>
+          <Invoer
+            label="Ontvangen tot en met"
+            naam="tot"
+            type="date"
+            defaultValue={filters.tot ?? ""}
+          />
+          <Keuzelijst
+            label="Spam"
+            naam="spam"
+            opties={spamKeuzes.map((keuze) => ({
+              waarde: keuze,
+              label: spamNamen[keuze],
+            }))}
+            defaultValue={filters.spam}
+          />
+          <fieldset className="flex flex-col gap-1">
+            <legend className="mb-1 font-semibold">Alleen</legend>
+            <Vinkje
+              id="groot"
+              naam="groot"
+              waarde="ja"
+              label="Grote klussen"
+              aan={filters.groot}
+            />
+            <Vinkje
+              id="mail"
+              naam="mail"
+              waarde="mislukt"
+              label="Mail niet aangekomen"
+              aan={filters.mail}
+            />
+          </fieldset>
+        </div>
+      </details>
       <div className="flex flex-wrap items-center gap-3">
         <Knop type="submit">Filteren</Knop>
         <Knop href={beheerPaden.aanvragen} variant="tekst">

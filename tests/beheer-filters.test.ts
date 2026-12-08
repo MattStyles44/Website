@@ -85,6 +85,15 @@ describe("leesFilters", () => {
     expect(leesFilters({ q: "x".repeat(500) }).q).toHaveLength(100);
   });
 
+  it("wisselt een omgedraaide periode om", () => {
+    const filters = leesFilters({ van: "2026-12-08", tot: "2026-12-01" });
+    expect(filters.van).toBe("2026-12-01");
+    expect(filters.tot).toBe("2026-12-08");
+    expect(leesFilters({ van: "2026-12-01", tot: "2026-12-01" })).toMatchObject(
+      { van: "2026-12-01", tot: "2026-12-01" },
+    );
+  });
+
   it("accepteert alleen een categorie, zonder dienst", () => {
     const filters = leesFilters({ dienst: "voertuigreclame" });
     expect(filters.categorie).toBe("voertuigreclame");
