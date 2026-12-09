@@ -19,10 +19,21 @@ import {
   type AanvraagStatus,
   type Filters,
 } from "@/lib/beheer/filters";
+import {
+  bijdrageVoorVerwijderen,
+  cijferAanvraagKolommen,
+  cijferReactieKolommen,
+  reactieActies,
+  type CijferAanvraag,
+  type CijferReactie,
+} from "@/lib/beheer/cijfers";
 import type { ContactKanaal } from "@/lib/beheer/contact";
 import type { Logregel } from "@/lib/beheer/weergave";
 import type { Aanvraag } from "@/lib/offerte/aanvraag";
-import { wisMailMisluktMarkering } from "@/lib/offerte/opslag";
+import {
+  verwijderSchijfkopie,
+  wisMailMisluktMarkering,
+} from "@/lib/offerte/opslag";
 import { bijlagenBucket } from "@/lib/offerte/supabase-opslag";
 
 /** Eén aanvraag in de lijst. */
@@ -516,6 +527,137 @@ export async function handelMailAf(
     }
   }
   return gewijzigd === true ? "afgehandeld" : "was-al-afgehandeld";
+}
+
+// Verwijderen op verzoek (AVG) -------------------------------------------------
+
+export type AvgVerwijdering =
+  | "verwijderd"
+  /**
+   * De aanvraag is verwijderd, maar een bestand in de opslag of de kopie op
+   * schijf bleef staan. Het dagelijkse opruimen haalt die alsnog weg
+   * (src/lib/beheer/opruimen.ts).
+   */
+  | "verwijderd-deels"
+  /** De aanvraag is net gewijzigd (de bijdrage paste niet meer): opnieuw. */
+  | "gewijzigd"
+  | "niet-gevonden"
+  | "geen-toegang"
+  | "mislukt";
+
+/** Postgres: check_violation (de bijdrage past niet bij de rij). */
+const controleMislukt = "23514";
+
+/**
+ * Verwijdert een aanvraag op verzoek van de klant (AVG), in deze volgorde:
+ *
+ * 1. de paden van de bijlagen, de kolommen voor de cijfers en de reacties
+ *    lezen (met de JWT: bestaat hij en mag deze beheerder hem zien), en
+ *    daarmee de anonieme bijdrage aan de maandcijfers berekenen
+ *    (berekenBijdrage, dezelfde rekenregels als de pagina);
+ * 2. `verwijder_aanvraag_avg()` met de JWT van de eigenaar: de database
+ *    controleert zelf of het een actieve eigenaar met MFA is, schrijft de
+ *    tombstone, verwijdert de aanvraag (met bijlage-rijen en notities),
+ *    logt `aanvraag_verwijderd_avg` op naam van de eigenaar en bewaart de
+ *    anonieme bijdrage aan de maandcijfers (de totalen gaan niet omlaag);
+ * 3. de bestanden in de bucket, met dezelfde JWT (een policy staat dat
+ *    alleen een eigenaar toe, en alleen voor een verwijderde aanvraag);
+ * 4. de kopie op schijf (DATA_DIR): de map met aanvraag.json en bijlagen.
+ *
+ * Eerst de database: die beslist en zorgt met de tombstone dat de
+ * synchronisatie de kopie op schijf niet terugzet. Stap 3 en 4 zijn veilig
+ * te herhalen; mislukt er een, dan ruimt de dagelijkse taak hem op.
+ */
+export async function verwijderAanvraagAvg(
+  client: SupabaseClient,
+  id: string,
+  schijf: {
+    dataDir: string | undefined;
+    verwijder?: typeof verwijderSchijfkopie;
+    nu?: Date;
+  },
+): Promise<AvgVerwijdering> {
+  const [bijlagen, rij, reacties] = await Promise.all([
+    client
+      .from("bijlagen")
+      .select("opslagpad")
+      .eq("aanvraag_id", id)
+      .returns<{ opslagpad: string }[]>(),
+    client
+      .from("aanvragen")
+      .select(cijferAanvraagKolommen)
+      .eq("id", id)
+      .maybeSingle<CijferAanvraag>(),
+    client
+      .from("logboek")
+      .select(cijferReactieKolommen)
+      .eq("aanvraag_id", id)
+      .in("actie", [...reactieActies])
+      .not("wie", "is", null)
+      .returns<CijferReactie[]>(),
+  ]);
+  const leesFout = bijlagen.error ?? rij.error ?? reacties.error;
+  if (leesFout) {
+    console.error(
+      `Beheer: aanvraag ${id} lezen mislukte (${leesFout.message}).`,
+    );
+    return "mislukt";
+  }
+  const bijdrage =
+    rij.data === null
+      ? null
+      : bijdrageVoorVerwijderen(
+          rij.data,
+          reacties.data ?? [],
+          schijf.nu ?? new Date(),
+        );
+
+  const { data: was, error } = await client.rpc("verwijder_aanvraag_avg", {
+    aanvraag: id,
+    bijdrage,
+  });
+  if (error) {
+    if (error.code === rlsGeweigerd) return "geen-toegang";
+    if (error.code === controleMislukt) return "gewijzigd";
+    console.error(
+      `Beheer: aanvraag ${id} verwijderen (AVG) mislukte (${error.message}).`,
+    );
+    return "mislukt";
+  }
+
+  let compleet = true;
+  const paden = (bijlagen.data ?? []).map((bijlage) => bijlage.opslagpad);
+  if (paden.length > 0) {
+    const { data: weg, error: wegFout } = await client.storage
+      .from(bijlagenBucket)
+      .remove(paden);
+    if (wegFout) {
+      console.error(
+        `Beheer: bestanden van ${id} niet uit de opslag gehaald (${wegFout.message}); het dagelijkse opruimen doet het alsnog.`,
+      );
+      compleet = false;
+    } else if ((weg?.length ?? 0) !== paden.length) {
+      // De opslag geeft de verwijderde bestanden terug. Zonder fout maar met
+      // minder (bijv. de policy weigerde stil): ook dan nog niet compleet.
+      console.error(
+        `Beheer: ${weg?.length ?? 0} van de ${paden.length} bestanden van ${id} uit de opslag gehaald; het dagelijkse opruimen doet de rest.`,
+      );
+      compleet = false;
+    }
+  }
+  if (schijf.dataDir !== undefined) {
+    try {
+      await (schijf.verwijder ?? verwijderSchijfkopie)(schijf.dataDir, id);
+    } catch (fout) {
+      const reden = fout instanceof Error ? fout.message : String(fout);
+      console.error(
+        `Beheer: kopie van ${id} op schijf niet verwijderd (${reden}); het dagelijkse opruimen doet het alsnog.`,
+      );
+      compleet = false;
+    }
+  }
+  if (was !== true) return "niet-gevonden";
+  return compleet ? "verwijderd" : "verwijderd-deels";
 }
 
 // Downloads -------------------------------------------------------------------

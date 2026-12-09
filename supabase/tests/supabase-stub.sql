@@ -99,6 +99,7 @@ create table storage.objects (
   owner uuid,
   metadata jsonb,
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   unique (bucket_id, name)
 );
 

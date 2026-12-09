@@ -235,6 +235,7 @@ describe("RLS en rechten", () => {
       "mislukte_codes",
       "notities",
       "verwijderde_aanvragen",
+      "verwijderde_bijdragen",
     ]);
     expect(rows.every((rij) => rij.rls)).toBe(true);
   });
@@ -267,9 +268,11 @@ describe("RLS en rechten", () => {
       "aantal_mislukte_codes",
       "is_beheerder",
       "is_eigenaar",
+      "mag_bijlagen_wissen",
       "markeer_klant_gecontacteerd",
       "markeer_mail_afgehandeld",
       "registreer_mislukte_code",
+      "verwijder_aanvraag_avg",
       "wis_mislukte_codes",
     ]);
   });
@@ -289,11 +292,18 @@ describe("RLS en rechten", () => {
       "log_aanvraagwijziging",
       "log_beheerderwijziging",
       "log_notitie",
+      "mag_bijlagen_wissen",
       "markeer_klant_gecontacteerd",
+      "markeer_maand_met_bijdragen",
       "markeer_mail_afgehandeld",
       "registreer_mislukte_code",
+      "ruim_hulptabellen_op",
       "ruim_logboek_op",
+      "ruim_maand_op",
       "tel_klik",
+      "verwijder_aanvraag",
+      "verwijder_aanvraag_avg",
+      "verwijder_aanvraag_via",
       "wis_mislukte_codes",
       "zoek_account",
     ]);

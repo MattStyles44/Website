@@ -19,3 +19,14 @@ describe("headers voor de beheeromgeving", () => {
     });
   });
 });
+
+describe("headers voor API-routes", () => {
+  it("geeft /api en alles daaronder noindex en no-store", async () => {
+    const regels = (await nextConfig.headers?.()) ?? [];
+    const api = regels.find((regel) => regel.source === "/api/:path*");
+    expect(api?.headers).toEqual([
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+      { key: "Cache-Control", value: "no-store" },
+    ]);
+  });
+});

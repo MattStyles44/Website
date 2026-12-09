@@ -279,6 +279,72 @@ export interface CijferReactie {
   actie: string;
 }
 
+/**
+ * De anonieme bijdrage van een verwijderde aanvraag (tabel
+ * verwijderde_bijdragen, alleen voor de server): wat de cijfers nodig
+ * hebben, met de reactie zoals die bij het verwijderen was. Zo tellen
+ * verwijderde aanvragen mee in de vastgelegde maandcijfers.
+ */
+export interface CijferBijdrage {
+  /** JJJJ-MM-01. */
+  maand: string;
+  categorie: string;
+  dienst: string | null;
+  status: AanvraagStatus;
+  verdacht: boolean;
+  grote_klus: boolean;
+  reactie: ReactieSoort;
+  /** De reactietijd in werktijd, in hele minuten; alleen met een reactie. */
+  reactie_werktijd_minuten: number | null;
+}
+
+/**
+ * De bijdrage van één aanvraag, vlak vóór hij wordt verwijderd: met
+ * dezelfde rekenregels als de pagina (eerste reactie, 24 uur op werkdagen).
+ * De database controleert alleen de vorm en dat hij past bij de rij
+ * (verwijder_aanvraag_via in supabase/migrations). Reactietijd afgerond op
+ * hele minuten (dataminimalisatie).
+ */
+export function berekenBijdrage(
+  rij: CijferAanvraag,
+  reacties: readonly CijferReactie[],
+  nu: Date,
+): CijferBijdrage {
+  const bijdrage: CijferBijdrage & { eerste_reactie?: string | null } =
+    bijdrageVoorVerwijderen(rij, reacties, nu);
+  delete bijdrage.eerste_reactie;
+  return bijdrage;
+}
+
+/**
+ * De bijdrage zoals de verwijder-RPC's hem verwachten: plus het eerste
+ * vastgelegde contact dat de site zag (ISO, of null). De database vergelijkt
+ * dat onder het slot met het logboek en weigert bij verschil (er is net
+ * contact vastgelegd); het wordt niet bewaard.
+ */
+export function bijdrageVoorVerwijderen(
+  rij: CijferAanvraag,
+  reacties: readonly CijferReactie[],
+  nu: Date,
+): CijferBijdrage & { eerste_reactie: string | null } {
+  const eerste = eersteReacties([rij], reacties).get(rij.id);
+  const oordeel = beoordeelReactie(new Date(rij.ontvangen), eerste, nu);
+  return {
+    maand: `${maandVan(rij.ontvangen)}-01`,
+    categorie: rij.categorie,
+    dienst: rij.dienst,
+    status: rij.status,
+    verdacht: rij.verdacht,
+    grote_klus: rij.grote_klus,
+    reactie: oordeel.soort,
+    reactie_werktijd_minuten:
+      oordeel.werktijdMs === null
+        ? null
+        : Math.round(oordeel.werktijdMs / 60_000),
+    eerste_reactie: eerste?.toISOString() ?? null,
+  };
+}
+
 export const cijferAanvraagKolommen =
   "id, ontvangen, status, verdacht, grote_klus, categorie, dienst";
 export const cijferReactieKolommen = "aanvraag_id, tijd, actie";
@@ -420,6 +486,8 @@ function legeMaand(maand: string, lopend: boolean): MaandCijfer {
 export function berekenCijfers(invoer: {
   aanvragen: readonly CijferAanvraag[];
   reacties: readonly CijferReactie[];
+  /** Bijdragen van verwijderde aanvragen (alleen bij het vastleggen). */
+  bijdragen?: readonly CijferBijdrage[];
   maanden: readonly string[];
   nu: Date;
 }): Cijfers {
@@ -442,18 +510,18 @@ export function berekenCijfers(invoer: {
   };
   let spam = 0;
 
-  const gesorteerd = [...invoer.aanvragen].sort(
-    (a, b) =>
-      new Date(a.ontvangen).getTime() - new Date(b.ontvangen).getTime() ||
-      a.id.localeCompare(b.id),
-  );
-  for (const rij of gesorteerd) {
-    const maand = perMaand.get(maandVan(rij.ontvangen));
-    if (maand === undefined) continue;
+  // Eén rij (een aanvraag, of de bijdrage van een verwijderde) meetellen.
+  const telMee = (
+    rij: Omit<CijferAanvraag, "id" | "ontvangen">,
+    maandSleutel: string,
+    oordeel: ReactieOordeel,
+  ) => {
+    const maand = perMaand.get(maandSleutel);
+    if (maand === undefined) return;
     if (rij.verdacht) {
       maand.spam += 1;
       spam += 1;
-      continue;
+      return;
     }
     maand.aanvragen += 1;
     if (rij.grote_klus) maand.groteKlussen += 1;
@@ -475,11 +543,6 @@ export function berekenCijfers(invoer: {
     if (rij.grote_klus) dienst.groteKlussen += 1;
     diensten.set(sleutel, dienst);
 
-    const oordeel = beoordeelReactie(
-      new Date(rij.ontvangen),
-      eerste.get(rij.id),
-      invoer.nu,
-    );
     switch (oordeel.soort) {
       case "op-tijd":
         reactie.opTijd += 1;
@@ -507,6 +570,28 @@ export function berekenCijfers(invoer: {
       groteKlus: rij.grote_klus,
       status: rij.status,
       reactie: oordeel,
+    });
+  };
+
+  const gesorteerd = [...invoer.aanvragen].sort(
+    (a, b) =>
+      new Date(a.ontvangen).getTime() - new Date(b.ontvangen).getTime() ||
+      a.id.localeCompare(b.id),
+  );
+  for (const rij of gesorteerd) {
+    telMee(
+      rij,
+      maandVan(rij.ontvangen),
+      beoordeelReactie(new Date(rij.ontvangen), eerste.get(rij.id), invoer.nu),
+    );
+  }
+  for (const bijdrage of invoer.bijdragen ?? []) {
+    telMee(bijdrage, bijdrage.maand.slice(0, 7), {
+      soort: bijdrage.reactie,
+      werktijdMs:
+        bijdrage.reactie_werktijd_minuten === null
+          ? null
+          : bijdrage.reactie_werktijd_minuten * 60_000,
     });
   }
 

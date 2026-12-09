@@ -21,6 +21,7 @@ import { haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
 import {
   haalMaandcijfers,
   haalStartMaand,
+  haalVastlegGegevens,
   legMaandcijfersVast,
   naarMaandcijferRij,
   vastTeLeggen,
@@ -29,7 +30,11 @@ import { maakRecord } from "@/lib/offerte/opslag";
 import { supabaseOpslag } from "@/lib/offerte/supabase-opslag";
 import { maakServiceClient, supabaseKoppeling } from "@/lib/supabase/server";
 
-import { verwijderAccounts, verwijderMaandcijfers } from "./opruimen";
+import {
+  verwijderAanvragenLokaal,
+  verwijderAccounts,
+  verwijderMaandcijfers,
+} from "./opruimen";
 
 const url = inject("supabaseUrl");
 const publishable = inject("supabasePublishableKey");
@@ -118,9 +123,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const id of aanvragen) {
-    await service.rpc("verwijder_aanvraag", { aanvraag: id });
-  }
+  await verwijderAanvragenLokaal(inject("supabaseDbUrl"), aanvragen);
   await service.from("verwijderde_aanvragen").delete().in("id", aanvragen);
   const periode = vastTeLeggen(nu);
   const maanden: string[] = [];
@@ -168,13 +171,27 @@ describe("maandcijfers", () => {
       tot: vorige,
     });
     if (live.soort !== "gelukt") throw new Error("mislukt");
+    // Plus de bijdragen van verwijderde aanvragen (alleen de server leest
+    // die): de vastgelegde maand telt ze mee.
+    const vastleg = await haalVastlegGegevens(service, {
+      van: vorige,
+      tot: vorige,
+    });
+    expect(vastleg).toBeDefined();
+    expect(
+      await haalVastlegGegevens(beheerder, { van: vorige, tot: vorige }),
+    ).toBe(undefined);
+    const bijdragen = vastleg?.bijdragen ?? [];
     const [maand] = berekenCijfers({
       aanvragen: live.aanvragen,
       reacties: live.reacties,
+      bijdragen,
       maanden: [vorige],
       nu,
     }).maanden;
-    expect(rij).toEqual(naarMaandcijferRij(maand!, live.klikken));
+    expect({ ...rij, bevroren: undefined }).toEqual(
+      naarMaandcijferRij(maand!, live.klikken),
+    );
   });
 
   it("is idempotent: nogmaals vastleggen geeft één rij met dezelfde waarden", async () => {

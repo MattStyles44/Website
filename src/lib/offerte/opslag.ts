@@ -68,6 +68,11 @@ export interface AanvraagOpslag {
    * `undefined` als alles goed is. Voor /api/health/aanvragen.
    */
   supabaseProbleem?(nu: Date): Promise<string | undefined>;
+  /**
+   * Alleen met DATA_DIR: of het dagelijkse opruimen (src/lib/beheer/
+   * opruimen.ts) achterloopt, of `undefined` als het goed is.
+   */
+  opruimProbleem?(nu: Date): Promise<string | undefined>;
 }
 
 /** Zo lang blijft een aanvraag bewaard (vermelden in de privacyverklaring). */
@@ -307,6 +312,43 @@ export async function wisMailMisluktMarkering(
     if ((fout as NodeJS.ErrnoException).code === "ENOENT") return "geen";
     throw fout;
   }
+}
+
+/**
+ * Verwijdert de kopie van één aanvraag op schijf: de map `<datum>-<id>` in
+ * `aanvragen/` en `verdacht/` (met alle bijlagen), en een achtergebleven
+ * tijdelijke map. Voor een verwijdering op verzoek van de klant (AVG) en
+ * voor aanvragen die in Supabase zijn verwijderd. Geeft het aantal
+ * verwijderde mappen (0 als er niets was).
+ *
+ * Padveilig: het nummer moet de vorm van een aanvraagnummer hebben (anders
+ * gooit het), en alleen mappen die de opslag zelf in die twee submappen
+ * vindt en waarvan de naam precies `JJJJ-MM-DD-<id>` is, worden geraakt. Er
+ * wordt nooit een pad uit het nummer samengesteld.
+ */
+export async function verwijderSchijfkopie(
+  map: string,
+  id: string,
+): Promise<number> {
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+    throw new Error("Opslag: ongeldig aanvraag-id.");
+  }
+  const isVanDezeAanvraag = (naam: string) => {
+    const zonderTmp = naam.startsWith(".tmp-")
+      ? naam.slice(".tmp-".length)
+      : naam;
+    return /^\d{4}-\d{2}-\d{2}-/.test(zonderTmp) && zonderTmp.slice(11) === id;
+  };
+  let aantal = 0;
+  for (const soort of Object.values(opslagMappen)) {
+    const basis = path.join(map, soort);
+    for (const naam of await mappen(basis)) {
+      if (!isVanDezeAanvraag(naam)) continue;
+      await rm(path.join(basis, naam), { recursive: true, force: true });
+      aantal += 1;
+    }
+  }
+  return aantal;
 }
 
 /** De mappen in de opslag; leeg als er nog niets is. */

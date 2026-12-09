@@ -47,6 +47,15 @@ export function aanvraagPad(id: string): string {
   return `${beheerPaden.aanvragen}/${encodeURIComponent(id)}`;
 }
 
+/**
+ * De bevestigingsstap van verwijderen op verzoek (AVG): dezelfde
+ * detailpagina met `?verwijderen=bevestigen`, zodat het zonder JavaScript in
+ * twee stappen gaat.
+ */
+export function verwijderBevestigPad(id: string): string {
+  return `${aanvraagPad(id)}?verwijderen=bevestigen`;
+}
+
 /** Downloaden van een bijlage (route handler: maakt dan pas de link). */
 export function downloadPad(id: string, bijlage: string): string {
   return `${aanvraagPad(id)}/bijlagen/${encodeURIComponent(bijlage)}`;

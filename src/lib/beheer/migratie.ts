@@ -24,7 +24,7 @@ import { categorieen } from "@/content/diensten";
 import type { SupabaseKoppeling } from "@/lib/supabase/server";
 
 /** De tijdstempel van de nieuwste migratie in supabase/migrations. */
-export const verwachteSchemaVersie = 20261213090000;
+export const verwachteSchemaVersie = 20261214090000;
 
 const versieSchema = z.coerce.number().int().positive();
 const dienstenSchema = z.array(

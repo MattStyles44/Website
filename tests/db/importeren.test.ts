@@ -302,8 +302,12 @@ describe("een bestaande aanvraag gaat voor (bestond)", () => {
 
 describe("verwijder_aanvraag (service_role)", () => {
   it("verwijdert de aanvraag, schrijft de tombstone en een logregel, in één keer", async () => {
+    // Nu ontvangen: in de lopende maand mag het zonder bijdrage.
+    const ontvangen = new Date().toISOString();
     await als(db, "service_role", undefined, async () => {
-      await importeer(rij());
+      await importeer(
+        rij({ ontvangen, record: { ...rij().record, ontvangen } }),
+      );
       const { rows } = await db.query<{ was: boolean }>(
         "select public.verwijder_aanvraag($1) as was",
         [id],

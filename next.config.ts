@@ -62,6 +62,15 @@ export const nextConfig: NextConfig = {
         source: "/beheer/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
+      {
+        // API-routes (health, revalidate): nooit indexeren en nooit cachen,
+        // ook niet als een route dat zelf vergeet.
+        source: "/api/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      },
     ];
   },
 };

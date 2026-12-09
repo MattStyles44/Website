@@ -7,11 +7,15 @@
  *   vanaf de maand van de eerste aanvraag of klik (haalStartMaand): van
  *   vóór de livegang zijn er geen cijfers, en een rij met nullen zou op de
  *   pagina "onder het doel" lijken. Met precies
- *   dezelfde berekening als de pagina: haalCijferGegevens, berekenCijfers en
+ *   dezelfde berekening als de pagina: haalVastlegGegevens, berekenCijfers en
  *   berekenKlikken. Eén implementatie, dus de vastgelegde en de live cijfers
  *   kunnen niet uit elkaar lopen. Idempotent (upsert op de maand). Een maand
  *   waarvan het opruimen al begonnen is (ouder dan 11 afgesloten maanden),
  *   wordt niet meer overschreven: hij blijft zoals hij het laatst was.
+ *   Verwijderde aanvragen (opgeruimd of op verzoek) tellen mee via hun
+ *   anonieme bijdrage (verwijderde_bijdragen, zie de migratie
+ *   …_opruimen_avg.sql): zo dalen de vastgelegde totalen niet door een
+ *   verwijdering.
  * - Lezen (de pagina, met de sessie van de beheerder): maanden die ouder
  *   zijn dan de bewaartermijn komen hieruit, nieuwere live uit de aanvragen.
  *   De klikken komen altijd live uit klik_tellingen (die blijft bestaan);
@@ -22,9 +26,14 @@
  * vlak vóór het opruimen (zie README).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 
 import {
   berekenCijfers,
+  reactieActies,
+  type CijferAanvraag,
+  type CijferBijdrage,
+  type CijferReactie,
   maandenTussen,
   maandPlus,
   maandVan,
@@ -33,8 +42,9 @@ import {
   type MaandCijfer,
   type Periode,
 } from "@/lib/beheer/cijfers";
-import { alleRijen, haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
-import type { KlikSoort } from "@/lib/klikken";
+import { alleRijen } from "@/lib/beheer/cijfers-ophalen";
+import { aanvraagStatussen } from "@/lib/beheer/filters";
+import { klikPlekken, klikSoorten, type KlikSoort } from "@/lib/klikken";
 
 /** Een rij in maandcijfers. */
 export interface MaandcijferRij {
@@ -50,6 +60,8 @@ export interface MaandcijferRij {
   reactie_beoordeeld: number;
   per_categorie: Record<string, number>;
   klikken: Partial<Record<KlikSoort, Record<string, number>>>;
+  /** Alleen bij lezen: gezet als er in deze maand is verwijderd. */
+  bevroren?: string | null;
 }
 
 export const maandcijferKolommen =
@@ -115,29 +127,49 @@ export type Vastleggen =
 /**
  * Legt de afgesloten, nog complete maanden vast (upsert). Met de geheime
  * sleutel aanroepen (alleen de server schrijft). Gooit nooit.
+ *
+ * `maanden` (JJJJ-MM): alleen deze maanden, voor het opruimen
+ * (src/lib/beheer/opruimen.ts): een verlopen maand die nog niet definitief
+ * is vastgelegd, wordt vlak voor het opruimen vastgelegd, met dezelfde
+ * berekening. Alleen afgesloten maanden; de lopende maand nooit.
  */
 export async function legMaandcijfersVast(
   client: SupabaseClient,
   nu: Date = new Date(),
+  maanden?: readonly string[],
 ): Promise<Vastleggen> {
-  const periode = vastTeLeggen(nu);
+  const huidige = maandVan(nu);
+  const gekozen =
+    maanden === undefined
+      ? undefined
+      : [...new Set(maanden)]
+          .filter((maand) => /^\d{4}-\d{2}$/.test(maand) && maand < huidige)
+          .sort();
+  if (gekozen !== undefined && gekozen.length === 0) {
+    return { soort: "gelukt", maanden: [] };
+  }
+  const periode: Periode =
+    gekozen === undefined
+      ? vastTeLeggen(nu)
+      : { van: gekozen[0] ?? huidige, tot: gekozen.at(-1) ?? huidige };
   try {
     const [gegevens, start] = await Promise.all([
-      haalCijferGegevens(client, periode),
+      haalVastlegGegevens(client, periode),
       haalStartMaand(client),
     ]);
-    if (gegevens.soort === "mislukt" || start.soort === "mislukt") {
+    if (gegevens === undefined || start.soort === "mislukt") {
       return { soort: "mislukt", fout: "gegevens ophalen mislukte" };
     }
-    const maanden = maandenVanaf(
-      maandenTussen(periode.van, periode.tot),
+    const vastTe = maandenVanaf(
+      gekozen ?? maandenTussen(periode.van, periode.tot),
       start.maand,
     );
-    if (maanden.length === 0) return { soort: "gelukt", maanden };
+    if (vastTe.length === 0) return { soort: "gelukt", maanden: vastTe };
     const cijfers = berekenCijfers({
       aanvragen: gegevens.aanvragen,
       reacties: gegevens.reacties,
-      maanden,
+      bijdragen: gegevens.bijdragen,
+      maanden: vastTe,
       nu,
     });
     const rijen = cijfers.maanden.map((maand) =>
@@ -148,13 +180,91 @@ export async function legMaandcijfersVast(
       { onConflict: "maand" },
     );
     if (error) return { soort: "mislukt", fout: error.message };
-    return { soort: "gelukt", maanden };
+    return { soort: "gelukt", maanden: vastTe };
   } catch (fout) {
     return {
       soort: "mislukt",
       fout: fout instanceof Error ? fout.message : String(fout),
     };
   }
+}
+
+const vastlegSchema = z.object({
+  aanvragen: z.array(
+    z.object({
+      id: z.string(),
+      ontvangen: z.string(),
+      status: z.enum(aanvraagStatussen),
+      verdacht: z.boolean(),
+      grote_klus: z.boolean(),
+      categorie: z.string(),
+      dienst: z.string().nullable(),
+    }),
+  ),
+  reacties: z.array(
+    z.object({ aanvraag_id: z.string(), tijd: z.string(), actie: z.string() }),
+  ),
+  bijdragen: z.array(
+    z.object({
+      maand: z.string().regex(/^\d{4}-\d{2}-01$/),
+      categorie: z.string(),
+      dienst: z.string().nullable(),
+      status: z.enum(aanvraagStatussen),
+      verdacht: z.boolean(),
+      grote_klus: z.boolean(),
+      reactie: z.enum([
+        "op-tijd",
+        "te-laat",
+        "te-laat-zonder",
+        "binnen-termijn",
+      ]),
+      reactie_werktijd_minuten: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+  klikken: z.array(
+    z.object({
+      dag: z.string(),
+      soort: z.enum(klikSoorten),
+      plek: z.enum(klikPlekken),
+      aantal: z.number().int().nonnegative(),
+    }),
+  ),
+});
+
+export interface VastlegGegevens {
+  aanvragen: CijferAanvraag[];
+  reacties: CijferReactie[];
+  bijdragen: CijferBijdrage[];
+  klikken: KlikRij[];
+}
+
+/**
+ * Alles wat de vastlegging nodig heeft, in één statement en dus één
+ * momentopname (cijfer_gegevens in supabase/migrations): de aanvragen, de
+ * reacties, de bijdragen van verwijderde aanvragen en de klikken. Zo telt
+ * een aanvraag die net op verzoek wordt verwijderd precies één keer mee:
+ * als rij of als bijdrage. Alleen met de geheime sleutel; `undefined` bij
+ * een fout.
+ */
+export async function haalVastlegGegevens(
+  client: SupabaseClient,
+  periode: Periode,
+): Promise<VastlegGegevens | undefined> {
+  const { data, error } = await client.rpc("cijfer_gegevens", {
+    van: `${periode.van}-01`,
+    tot: `${periode.tot}-01`,
+    acties: [...reactieActies],
+  });
+  if (error) {
+    console.error(`Beheer: cijfers ophalen mislukte (${error.message}).`);
+    return undefined;
+  }
+  const gegevens = vastlegSchema.safeParse(data);
+  if (!gegevens.success) {
+    console.error("Beheer: cijfers ophalen gaf een onverwacht antwoord.");
+    return undefined;
+  }
+  return gegevens.data;
 }
 
 export type OpgeslagenMaanden =
@@ -170,7 +280,7 @@ export async function haalMaandcijfers(
   const rijen = await alleRijen<MaandcijferRij>((begin, eind) =>
     client
       .from("maandcijfers")
-      .select(maandcijferKolommen)
+      .select(`${maandcijferKolommen}, bevroren`)
       .gte("maand", `${van}-01`)
       .lte("maand", `${tot}-01`)
       .order("maand", { ascending: true })

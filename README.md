@@ -312,7 +312,8 @@ for the dashboard. The form never fails because of Supabase.
   does both in one action (done in phase 4, see "Admin area: dashboard"). Requests past the retention period are not counted
   by `aantal_mail_mislukt()`, so a row waiting for the phase 6 clean-up
   never keeps the health check at 503.
-- **Clean-up (phase 6):** first record the monthly totals
+- **Clean-up (phase 6, done; see "Admin area: clean-up, GDPR and
+  privacy"):** first record the monthly totals
   (`legMaandcijfersVast()`, see "Monthly totals beyond 12 months"): a
   month must be in `maandcijfers` before its first request is deleted.
   **Hard requirement, enforced in the database (not only by calling order):**
@@ -407,7 +408,7 @@ supabase stop --no-backup
 
 - A data processing agreement (verwerkersovereenkomst) with Supabase is
   needed before real requests are stored there.
-- The privacy statement must name Supabase as a processor.
+- The privacy statement names Supabase as a processor (done in phase 6).
 - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
   become required for production at go-live (phase 7).
 - The login rate limits live in the memory of one server process (like the
@@ -795,13 +796,301 @@ one step), and only wait when that one is used too.
 
 - **Appointment requests** are a KPI but not measured yet (see above).
 - **Privacy statement**: mention the click counter (no cookies, no
-  personal data) and the monthly totals.
+  personal data) and the monthly totals (done in phase 6).
 - **Phone clicks without JavaScript** are not counted; bots that pose as a
   browser are.
 - **Public holidays** do not count as days off in the response time (see
   above).
 - **Response time needs the button**: contact without "Klant
   gecontacteerd" does not count (see above).
+
+## Admin area: clean-up, GDPR and privacy (phase 6)
+
+Migration `…_opruimen_avg.sql` (schema version `20261214090000`), code in
+`src/lib/beheer/opruimen.ts`, `src/lib/beheer/opruim-taak.ts` and the GDPR
+action in `src/app/beheer/aanvragen/acties.ts`.
+
+### Automatic clean-up after the retention period
+
+Once a day (5 minutes after the server starts, then every 24 hours, in the
+background; `startOpruimen` in `src/instrumentation-node.ts`) and at the end
+of `npm run supabase:sync`, in this order:
+
+1. **Supabase, per whole month** (Dutch calendar).
+   `op_te_ruimen_maanden()` lists the months with requests that are
+   _completely_ past the retention period: the retention date of a request
+   at the last moment of the month (same rule as `bewaren_tot` and
+   `bewaarGrens()`) has passed. A month whose totals are not final yet is
+   recorded first with `legMaandcijfersVast(client, nu, maanden)` (the same
+   TypeScript calculation as the page). Then `ruim_maand_op(maand)`
+   (server only) deletes the month.
+   - **Guarantee in the database:** `ruim_maand_op` refuses a month that is
+     not completely expired, and a month without a `maandcijfers` row whose
+     `vastgelegd` lies at or after the end of the month. Chosen to refuse
+     rather than record in SQL: the calculation (working days, first
+     response) has one source, in TypeScript.
+     The server records a missing month just before; if that fails, the
+     month simply stays until the next day.
+   - It locks the `maandcijfers` row and deletes every request through the
+     one delete route (see below; log entry `aanvraag_opgeruimd`, no
+     personal data). `maand_verlopen(maand, op)` takes the moment as a
+     parameter, so the month boundary, the clock change and 29 February are
+     tested in `test:db`.
+   - Consequence: in Supabase a request lives at most about one month
+     longer than 12 months (the month must be complete). The privacy
+     statement says so.
+2. **Files in the bucket** without a request: `op_te_ruimen_bestanden()`
+   returns the paths in folders that have no request row and either have a
+   tombstone (deleted: right away) or whose newest object is older than
+   `bijlagen_marge()` (two days: a write that failed halfway; an upload
+   plus import takes seconds and the sync retries every 10 minutes). The
+   server deletes them through the Storage API in batches of 100 (deleting
+   rows never deletes files). It stops when the same paths come back.
+3. `ruim_hulptabellen_op()`: tombstones older than
+   `tombstone_bewaartermijn()` (13 months) and `mislukte_codes` older than
+   24 hours (they only count for one hour; `registreer_mislukte_code` only
+   cleaned the user's own rows). Then `ruim_logboek_op()` (24 months).
+   - **Why 13 months for tombstones:** a tombstone is only needed while the
+     request can still be on disk and the sync could put it back. A request
+     is always received before it is deleted, so its retention date is at
+     most 12 months after the deletion; after that `importeer_aanvraag`
+     refuses it as expired and the disk removes it. One month of margin for
+     the daily clean-up and clock differences. A tombstone holds no personal
+     data, so the margin costs nothing.
+4. **Disk (`DATA_DIR`):** requests past their retention date (per request,
+   as before; until now this only ran when a new request came in), and the
+   copy of requests that have a tombstone in Supabase (for example a GDPR
+   deletion whose disk step failed).
+
+The disk and Supabase stay consistent: the disk removes a request on the day
+its retention date passes, Supabase at the end of its month. The sync never
+puts anything back (it skips expired requests on disk, and the import
+refuses expired and tombstoned ids).
+
+**One at a time:** one run per process, and with `DATA_DIR` under the same
+lock file as the sync (`.supabase-sync.lock`), so the file sweep never
+races with a sync that is uploading files of a request (also from another
+process or `npm run supabase:sync`). When the lock is taken, one retry
+follows after 10 minutes.
+
+**Health:** each run writes `DATA_DIR/opruimen.json` (counts, months and
+short error texts; no personal data). `/api/health/aanvragen` answers `503`
+when no run succeeded for 48 hours (one failed day is no alarm), or none at
+all 2 hours after start-up. The reason is in the server log
+(`Gezondheid: Opruimen: …`), never in the response.
+
+### One delete route, and exact monthly totals
+
+Every deletion (`verwijder_aanvraag` for scripts and tests,
+`ruim_maand_op` for the clean-up, `verwijder_aanvraag_avg` by an owner)
+goes through `verwijder_aanvraag_via(aanvraag, actie, bijdrage)`: security
+definer, executable by nobody directly (not even `service_role`). Under the
+per-id lock and with the row locked (`select … for update`) it, in one
+transaction:
+
+1. stores the **anonymous contribution** (`bijdrage`) of the request in
+   `verwijderde_bijdragen`: month, category, service, status, spam, large
+   job, the response outcome and the response time in whole minutes of
+   working time. No request number, no timestamp, no personal data, a
+   random `uuid` as key. Only `service_role` can read it; nobody can write
+   it directly;
+2. marks the month in `maandcijfers` as `bevroren` (a flag: "requests were
+   deleted in this month"; the server cannot set or clear it). A month that
+   is recorded for the first time while contributions for it already exist
+   is marked by an insert trigger;
+3. writes the tombstone, deletes the request (attachments rows and notes by
+   cascade) and writes the log entry.
+
+**One source for the rules:** the site computes the contribution in
+TypeScript (`berekenBijdrage()` in `src/lib/beheer/cijfers.ts`, the same
+first-response and working-day rules as the page) and passes it. The
+database only checks its form (known statuses and outcomes, minutes a
+non-negative integer exactly when there was a response) and that it matches
+the locked row (month, category, service, status, spam, large job);
+otherwise it refuses (`check_violation`; the GDPR action then says the
+request just changed). The contribution also carries `eerste_reactie`, the
+first recorded contact the site saw (or null): only for this check, not
+stored. Under the per-id lock the database compares it with the log;
+`markeer_klant_gecontacteerd` takes the same lock, so a contact recorded
+between reading and deleting is always detected. When is it required?
+
+- `verwijder_aanvraag_avg`: always.
+- `verwijder_aanvraag` (scripts, tests): required unless the request is
+  in the running month (`maand_einde > now()`), which has never been
+  recorded. The site itself never calls it.
+- `ruim_maand_op`: not needed. The month is final, outside the window that
+  is recorded daily, and from then on locked: a trigger refuses any change
+  of the counts of a month that is expired, final and `bevroren` (it would
+  go down, its requests are gone). A correction of such a month is only
+  possible for a superuser who disables the trigger
+  `maandcijfers_opgeruimd`.
+
+**One snapshot:** `legMaandcijfersVast()` reads requests, responses,
+contributions and clicks with one RPC, `cijfer_gegevens(van, tot, acties)`
+(one SQL statement, so one snapshot), and adds the contributions to the
+remaining requests (`berekenCijfers({ …, bijdragen })`, the same code as
+the page). A GDPR deletion running at the same time therefore counts
+exactly once, as a row or as a contribution (tested with two connections).
+So a recorded month does not go down because of a deletion, and later
+status changes of the remaining requests still count.
+
+**Data minimisation:** `ruim_hulptabellen_op()` deletes contributions as
+soon as their month is expired and final (nobody recalculates it after
+that).
+
+**On `/beheer/cijfers`:** a closed month that is `bevroren` is shown from
+`maandcijfers` (marked "vastgelegd"), also within the retention period: the
+live calculation no longer sees the deleted request, the recorded row
+counts its contribution. Chosen over an aggregate of the contributions for
+admins: one source for the monthly totals and no extra access to that
+table. Drawback: such a month can lag one day behind status changes (it is
+recorded daily). Other months stay live. Per service, status, response
+time and the CSV cover only the requests that still exist.
+
+### Deleting on request (GDPR)
+
+On the request page an **owner** sees "Verwijderen op verzoek van de klant"
+with a link to the confirmation step (`?verwijderen=bevestigen`, works
+without JavaScript), which explains what is deleted and has a required
+checkbox. `medewerkers` do not see it. The Server Action
+`verwijderAanvraagOpVerzoek`:
+
+1. `actieBeheerder()`; not an owner: a message, before any Supabase call;
+2. zod: request id and `bevestig=ja`, otherwise back to the confirmation;
+3. reads the attachment paths, then `verwijder_aanvraag_avg(aanvraag)` with
+   the owner's JWT: the database checks `is_eigenaar()` (active owner, aal2,
+   session at most 12 hours) and refuses anyone else; then the one delete
+   route above, with log entry `aanvraag_verwijderd_avg` (`wie` = the owner,
+   no personal data);
+4. deletes the files in the bucket with the same JWT: the storage policy
+   "eigenaar verwijdert bijlagen van verwijderde aanvragen" allows that only
+   to an owner, and only for a request with a tombstone and no row;
+5. deletes the copy on disk (`verwijderSchijfkopie()`: only folders named
+   exactly `JJJJ-MM-DD-<id>` (or `.tmp-…`) in `aanvragen/` and `verdacht/`;
+   an invalid id throws, no path is built from it);
+6. back to the list with a message. If step 4 or 5 failed, or Storage
+   removed fewer files than asked (it returns the removed ones), the message
+   says so and the nightly clean-up removes the rest.
+
+The secret key is never used. The internal mail in the mailbox is not
+touched; the confirmation text reminds the owner to delete it.
+
+**Finding all requests of one e-mail address** (for an access or deletion
+request): the existing search on `/beheer/aanvragen` searches the e-mail
+address (column `zoektekst`). Type the full address in the search field and
+set the spam filter to "Alles, ook verdacht als spam" (spam is
+hidden by default). Within the
+retention period that lists every request of that address. Requests older
+than that no longer exist. Also check the mailbox.
+
+### Privacy statement
+
+`/privacy`, text in `src/content/privacy.ts` (not in the page) with a date
+"Laatst bijgewerkt". Only what the code and `docs/` establish: SignUp with
+KvK number (`site.kvk`, supplied by the owner on 9 December 2026), the form
+fields and attachments, purpose and legal basis, processors (the hosting
+party with servers in the EU, Resend, MXroute, Supabase in Frankfurt;
+Sanity receives no form data), retention periods, the click counter without
+cookies, no tracking cookies, the rights and the Dutch DPA. Change the
+date when you change the text. The 12 months are stated for the website and
+the admin area; the statement also says honestly that the request arrives
+by e-mail in SignUp's mailbox and that the server is backed up, outside the
+automatic deletion. Their retention periods are not known yet: fill in
+`mailEnBackupTermijn` in `src/content/privacy.ts` once they are.
+
+### Backups and recovery
+
+- **Supabase:** what the plan offers for backups (daily backups, point in
+  time recovery, how long they are kept) depends on the plan and has not
+  been checked yet: **open point**, check it in the Supabase dashboard
+  (Database > Backups) once the project exists. Note that a restored backup
+  can bring back requests that were deleted on request: after a restore,
+  delete them again (their ids are in `logboek`, action
+  `aanvraag_verwijderd_avg`).
+- **`DATA_DIR` on the server:** the primary store. Back it up with the
+  server's backup (daily, encrypted, kept no longer than needed, for
+  example 30 days, so deleted requests do not live on for long). The lock
+  file, `supabase-sync.json` and `opruimen.json` need no backup.
+- **Restoring one request:** copy its folder `aanvragen/<datum>-<id>/` from
+  the backup back into `DATA_DIR/aanvragen/`, then run
+  `npm run supabase:sync`: it puts it back in Supabase with its files,
+  unless it was deleted (tombstone) or is past its retention period, which
+  is intended.
+- **Files in the bucket:** always also on disk (`bijlage-1.pdf` etc. in the
+  request's folder), so the sync can put them back. Restoring Supabase
+  without its files is therefore not a problem.
+
+### In case of a data breach
+
+General steps, not legal advice:
+
+1. **Contain:** change the leaked keys (`SUPABASE_SECRET_KEY` in the
+   Supabase dashboard, `RESEND_API_KEY`, `SANITY_WEBHOOK_SECRET`), log out
+   all admins (Supabase Auth), deactivate an account that is involved.
+2. **Establish** what happened, since when, which data and how many people:
+   the server log, `logboek` (who did what) and the Supabase logs.
+3. **Record** the breach internally (what, when, consequences, measures),
+   also when it need not be reported.
+4. **Report to the Autoriteit Persoonsgegevens within 72 hours** after
+   discovery, unless the breach is unlikely to pose a risk to the people
+   involved (see autoriteitpersoonsgegevens.nl, "datalek melden").
+5. **Inform the people involved** if the risk to them is high.
+6. **Inform processors** (Supabase, Resend, the hosting party) when the
+   breach is with them, or ask them for information.
+
+### Security and maintenance
+
+- `npm audit --omit=dev`: 0 vulnerabilities. `npm audit` (with dev):
+  `cross-spawn` and `minimatch` (only ESLint tooling) fixed with
+  `npm audit fix` (lock file only).
+- `/beheer` and everything below: `Cache-Control: private, no-store` (proxy)
+  and `X-Robots-Tag: noindex, nofollow` (next.config.ts). `/api/*` now also
+  gets `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store`
+  (next.config.ts, plus in the health and revalidate responses).
+
+Tests: `npm test` (`tests/beheer-opruimen.test.ts`: order, recording
+first, errors, batches, the disk, the status, the lock and the timer;
+`tests/beheer-avg.test.ts`: the action refuses without owner before
+Supabase, needs the checkbox, never uses the secret key, deletes disk copy
+and files, fewer removed files means "partly", path safety;
+`tests/beheer-cijfers.test.ts`: contributions count like requests,
+`berekenBijdrage` in minutes; `tests/beheer-maandcijfers.test.ts`: one RPC,
+a frozen closed month from `maandcijfers` on the page; `tests/privacy.test.ts`; health), `npm run test:db`
+(`tests/db/opruimen.test.ts`: refuses without final totals, only whole
+expired months, month boundaries (clock change, 29 February), tombstones
+and log, contributions checked against the row (every refusal), required
+or not per route, cleaned up when expired and final, `cijfer_gegevens`,
+a cleaned-up month is locked, rights (also: the server cannot
+call the delete route directly), the GDPR function only for an owner with
+aal2, the storage policy, tombstones and codes;
+`tests/db/gelijktijdig-verwijderen.test.ts`: a GDPR deletion waits for a
+running import; `cijfer_gegevens` counts a request deleted at the same time
+exactly once), `npm run test:supabase` (`tests/supabase/opruimen-avg.test.ts`:
+a real clean-up with files and old orphan uploads, GDPR deletion with an
+owner's session, an owner cannot remove files of an existing request
+through the Storage API, totals do not go down, the sync puts nothing
+back; `tests/supabase/maandcijfers.test.ts`: a recorded month equals the
+live calculation plus the contributions) and
+`npm run test:e2e` (`e2e/avg.spec.ts`).
+
+### Open points (phase 6)
+
+- **Name of the hosting party** (servers in the EU): the statement says
+  "onze hostingpartij (servers in de EU)" until it is known.
+- **Supabase backups** of the chosen plan (see above), and the data
+  processing agreements with Supabase, Resend, MXroute and the hosting
+  party.
+- **Where Resend and MXroute process data** (inside or outside the EU) is
+  not in the docs; the statement does not mention it. Check and add.
+- **Retention of e-mails in the mailbox** (MXroute), of Resend's logs and
+  of the backups is not defined; the automatic clean-up does not cover
+  them. Ask the owner and fill in `mailEnBackupTermijn` in
+  `src/content/privacy.ts`.
+- **Access logs of the reverse proxy** (IP addresses) are not part of the
+  code; check what the hosting keeps and for how long, and add it to the
+  statement if relevant.
+- Whether a contact person or data protection officer must be named: not
+  in the docs, left out.
 
 ## Admin area: login (phase 3)
 
