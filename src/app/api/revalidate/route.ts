@@ -8,12 +8,14 @@ import { cmsTag } from "@/lib/cms/tag";
  * Webhook van Sanity: na elke publicatie ververst de site de inhoud uit het CMS.
  * Alleen verzoeken met een geldige handtekening (SANITY_WEBHOOK_SECRET) tellen.
  */
+const geenCache = { "Cache-Control": "no-store" };
+
 export async function POST(request: Request): Promise<Response> {
   const geheim = env.SANITY_WEBHOOK_SECRET;
   if (!geheim) {
     return Response.json(
       { fout: "Webhook is niet ingesteld." },
-      { status: 503 },
+      { status: 503, headers: geenCache },
     );
   }
 
@@ -23,10 +25,13 @@ export async function POST(request: Request): Promise<Response> {
     handtekening !== null &&
     (await isValidSignature(inhoud, handtekening, geheim).catch(() => false));
   if (!geldig) {
-    return Response.json({ fout: "Ongeldige handtekening." }, { status: 401 });
+    return Response.json(
+      { fout: "Ongeldige handtekening." },
+      { status: 401, headers: geenCache },
+    );
   }
 
   // Direct verlopen: de volgende bezoeker krijgt meteen de nieuwe tekst.
   revalidateTag(cmsTag, { expire: 0 });
-  return Response.json({ ververst: true });
+  return Response.json({ ververst: true }, { headers: geenCache });
 }

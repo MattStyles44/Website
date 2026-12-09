@@ -4,5 +4,8 @@
  * nooit "unhealthy" maakt. Het alarm over aanvragen staat op /api/health/aanvragen.
  */
 export function GET(): Response {
-  return Response.json({ status: "ok" }, { status: 200 });
+  return Response.json(
+    { status: "ok" },
+    { status: 200, headers: { "Cache-Control": "no-store" } },
+  );
 }

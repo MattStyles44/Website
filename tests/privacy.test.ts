@@ -53,7 +53,7 @@ describe("privacyverklaring", () => {
     expect(tekst).toContain("24 maanden");
     expect(tekst).toMatch(/alleen aantallen/);
     expect(tekst).toContain("geen cookies om je te volgen");
-    expect(tekst).toMatch(/WhatsApp en bellen.*zonder cookies/s);
+    expect(tekst).toMatch(/WhatsApp en bellen[^]*zonder cookies/);
   });
 
   it("noemt de rechten en de Autoriteit Persoonsgegevens", () => {
