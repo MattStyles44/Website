@@ -109,7 +109,8 @@ official package):
    same are allowed (`deploy/env-lezen.sh`, tested in
    `tests/deploy-config.test.ts`): `NAME=value` without spaces, a value with
    spaces between double quotes (`MAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"`),
-   no `\`, `$` or backtick, comments on their own line, and only the names
+   no `\`, `$` or backtick, comments and blank lines on their own line (also
+   indented), and only the names
    of `deploy/signup.env.example`. `NODE_ENV` is set by the service itself
    (`/usr/bin/env NODE_ENV=production` in `ExecStart`, which the file cannot
    override); the deploy refuses any other value.
@@ -172,12 +173,16 @@ tags of the checkout, no short SHA.
    zero-downtime switch with two processes on purpose: the site must run
    as one process with `DATA_DIR`.
 4. **Health and rollback:** it waits for `GET /api/health` on
-   `127.0.0.1:3000`. Any failure after the switch (no `200` within 60
-   seconds, a failed restart) switches the symlink back to the previous
-   release (only if `current` was a symlink, so never on the first deploy),
-   restarts, waits for health again and says loudly if that fails too. A
-   failure before the switch removes the half-built release; the running
-   version is untouched.
+   `127.0.0.1:3000`. Without `200` within 60 seconds it switches the
+   symlink back to the previous release (only if `current` was a symlink,
+   so never on the first deploy), restarts, waits for health again and says
+   loudly if that fails too. If `sudo systemctl restart` itself fails
+   (sudoers, unit missing), the running process was not restarted and
+   still serves the previous version: the script only puts the symlink
+   back and says so. A failure before the switch removes the half-built
+   release; the running version is untouched. The second part only runs
+   with the lock of the first (fd 9 must be `deploy.lock`) and never on the
+   active release.
 5. **Clean-up and smoke test:** a healthy release gets a marker
    `.deploy-ok`; the newest three healthy releases stay, anything else
    (older, or never healthy) is removed. Rolling back is a deploy of the
@@ -302,9 +307,16 @@ server, the Supabase dashboard or a password manager.
       `resend._domainkey.sign-up.nl`. Wait until Resend shows the domain as
       verified.
 - [ ] Do **not** change the SPF record of `sign-up.nl` itself
-      (`v=spf1 include:mxroute.com -all`) or the MX records: mail keeps
-      running through MXroute. The extra MX record `10 sign-up.nl` stays as
-      it is now.
+      (`v=spf1 include:mxroute.com -all`) or the MX records of MXroute
+      (`chocobo.mxrouting.net`, `chocobo-relay.mxrouting.net`): mail keeps
+      running through MXroute.
+- [ ] **Before the switch:** settle the extra MX record `10 sign-up.nl`
+      with whoever manages the DNS, and most likely remove it
+      (`docs/processen.md`). It points to whatever the A record of
+      `sign-up.nl` points to; after the switch that is the VPS, which
+      receives no mail, so part of the incoming mail would be delayed or
+      lost. Only this record: the MXroute records and the SPF of
+      `sign-up.nl` stay as they are.
 - [ ] Check for AAAA records (IPv6) of `sign-up.nl` and `www`: point them
       to the new server, or remove them. Otherwise visitors over IPv6 still
       reach the old site.
@@ -321,6 +333,9 @@ Cloud settings (Auth)")**
 - [ ] Auth: sign-ups off, TOTP on, Site URL and redirect URL, password
       rules, Dutch templates, custom SMTP via Resend, rate limits raised,
       sessions time-boxed (Pro plan).
+- [ ] Data processing agreements (verwerkersovereenkomsten) signed with
+      Supabase, Resend and the VPS provider, before the first real request
+      is stored.
 - [ ] The owner has an own account with access to the Supabase project
       (dashboard), to remove the code app of an admin with a new or lost
       phone (see `/beheer/hulp`, "Nieuwe telefoon of telefoon kwijt").
@@ -345,7 +360,8 @@ Cloud settings (Auth)")**
 
 - [ ] Change the A records of `sign-up.nl` and `www` to the new server
       (`www` may also be a CNAME to `sign-up.nl`), plus the AAAA records
-      from above. Nothing else in DNS.
+      from above. Nothing else in DNS (the extra MX record is settled
+      before this step).
 - [ ] Caddy has a certificate: `https://www.sign-up.nl` opens without a
       warning, and `http://` and `https://sign-up.nl` end up there.
 - [ ] Smoke test: `npm run rooktest -- https://www.sign-up.nl` (on the
@@ -358,9 +374,6 @@ Cloud settings (Auth)")**
 - [ ] First owner created (see "First owner"), logs in on
       `https://www.sign-up.nl/beheer` and links the code app. Other admins
       are invited on `/beheer/beheerders`.
-- [ ] Data processing agreements (verwerkersovereenkomsten) signed with
-      Supabase, Resend and the VPS provider, before the first real request
-      is stored.
 - [ ] A test request on `/offerte` with an attachment (a small PDF or
       photo): the confirmation mail arrives (not in spam), the internal
       mail arrives with the attachment, and the request is in `/beheer`
