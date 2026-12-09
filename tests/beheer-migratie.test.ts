@@ -12,6 +12,8 @@ import { describe, expect, it } from "vitest";
 import { categorieen } from "@/content/diensten";
 import {
   controleerBeheerMigratie,
+  eisGelijkeVersie,
+  leesSchemaStand,
   ontbrekendeDiensten,
   verwachteSchemaVersie,
 } from "@/lib/beheer/migratie";
@@ -139,5 +141,40 @@ describe("de schemaversie zelf", () => {
     const sql = readFileSync(path.join(map, nieuwste), "utf8");
     expect(sql).toMatch(/create or replace function public\.schema_versie\(\)/);
     expect(sql).toContain(`select ${verwachteSchemaVersie}::bigint;`);
+  });
+});
+
+describe("schemastand voor de scripts (deploy en migraties)", () => {
+  it("geeft de gelezen versie mee", async () => {
+    const stand = await leesSchemaStand(
+      koppeling({
+        schema_versie: String(verwachteSchemaVersie),
+        toegestane_diensten: alles,
+      }),
+    );
+    expect(stand).toEqual({ versie: verwachteSchemaVersie, meldingen: [] });
+    expect(eisGelijkeVersie(stand)).toEqual([]);
+  });
+
+  it("na het toepassen moet de versie precies gelijk zijn", async () => {
+    const nieuwer = await leesSchemaStand(
+      koppeling({
+        schema_versie: verwachteSchemaVersie + 1,
+        toegestane_diensten: alles,
+      }),
+    );
+    expect(nieuwer.meldingen).toEqual([]);
+    const [melding] = eisGelijkeVersie(nieuwer);
+    expect(melding).toContain(
+      `nieuwer dan deze code (${verwachteSchemaVersie})`,
+    );
+  });
+
+  it("zonder bereikbare database is er geen versie", async () => {
+    const stand = await leesSchemaStand(
+      koppeling({ schema_versie: new Error("netwerk weg") }),
+    );
+    expect(stand.versie).toBeUndefined();
+    expect(eisGelijkeVersie(stand)[0]).toContain("niet bereikbaar");
   });
 });

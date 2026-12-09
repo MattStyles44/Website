@@ -53,10 +53,39 @@ export function ontbrekendeDiensten(
 
 const pasToe = "Pas de migraties toe (supabase db push).";
 
+/** De gelezen schemaversie (als die te lezen was) en wat er niet klopt. */
+export interface SchemaStand {
+  versie: number | undefined;
+  meldingen: string[];
+}
+
 /** Meldingen voor het log (zonder "LET OP:"); leeg als alles klopt. */
 export async function controleerBeheerMigratie(
   koppeling: Pick<SupabaseKoppeling, "rpc">,
 ): Promise<string[]> {
+  return (await leesSchemaStand(koppeling)).meldingen;
+}
+
+/**
+ * Na `supabase db push` vanuit deze code moet de database precies de versie
+ * van de code hebben. Een nieuwere database is bij het opstarten goed (de
+ * migraties mogen voorlopen), maar direct na het toepassen betekent het dat
+ * er migraties van een andere versie van de code in staan.
+ */
+export function eisGelijkeVersie(stand: SchemaStand): string[] {
+  if (stand.versie === undefined || stand.versie <= verwachteSchemaVersie) {
+    return stand.meldingen;
+  }
+  return [
+    ...stand.meldingen,
+    `Supabase heeft schemaversie ${stand.versie}, nieuwer dan deze code (${verwachteSchemaVersie}). Controleer of je de juiste versie van de code hebt uitgecheckt.`,
+  ];
+}
+
+/** Leest schemaversie en toegestane diensten en beoordeelt ze. */
+export async function leesSchemaStand(
+  koppeling: Pick<SupabaseKoppeling, "rpc">,
+): Promise<SchemaStand> {
   let versie;
   let diensten;
   try {
@@ -65,12 +94,16 @@ export async function controleerBeheerMigratie(
       koppeling.rpc("toegestane_diensten", {}),
     ]);
   } catch (fout) {
-    return [
-      `Supabase is niet bereikbaar om het databaseschema te controleren (${fout instanceof Error ? fout.message : "onbekend"}).`,
-    ];
+    return {
+      versie: undefined,
+      meldingen: [
+        `Supabase is niet bereikbaar om het databaseschema te controleren (${fout instanceof Error ? fout.message : "onbekend"}).`,
+      ],
+    };
   }
 
   const meldingen: string[] = [];
+  let gelezenVersie: number | undefined;
   if (versie.error !== null) {
     meldingen.push(
       ontbreekt(versie.error.message)
@@ -79,6 +112,7 @@ export async function controleerBeheerMigratie(
     );
   } else {
     const gelezen = versieSchema.safeParse(versie.data);
+    if (gelezen.success) gelezenVersie = gelezen.data;
     if (!gelezen.success) {
       meldingen.push("De schemaversie in Supabase is geen geldig getal.");
     } else if (gelezen.data < verwachteSchemaVersie) {
@@ -107,5 +141,5 @@ export async function controleerBeheerMigratie(
       }
     }
   }
-  return meldingen;
+  return { versie: gelezenVersie, meldingen };
 }
