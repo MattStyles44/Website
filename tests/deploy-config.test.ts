@@ -262,7 +262,8 @@ describe("instellingen van de server lezen (deploy/env-lezen.sh)", () => {
       ["-c", script, "bash", bestand, voorbeeldPad],
       {
         encoding: "utf8",
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+        // Een kale omgeving: alleen wat het bestand zet, komt in de uitvoer.
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", NODE_ENV: "test" },
       },
     );
     return {
