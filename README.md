@@ -72,8 +72,11 @@ pull requests (`vercel.json` pins them to Frankfurt).
 1. **Build per environment.** Canonical URLs, the sitemap, robots and
    noindex are fixed at build time. Set the variables below _before_
    `npm run build`. A production build (`APP_URL=https://www.sign-up.nl`)
-   without `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR` or `IP_HEADER` fails on
-   purpose, so it never goes live. If `APP_URL` at start differs from the
+   without `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR`, `IP_HEADER`,
+   `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_SECRET_KEY` fails
+   on purpose, so it never goes live. `SANITY_*` is not required: without it
+   the site shows the fixed texts from the code, and without the webhook
+   secret Sanity content still refreshes within hours (`cacheLife("hours")`). If `APP_URL` at start differs from the
    build, the log says so.
 2. **Environment variables** (see `.env.example`):
    - `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
@@ -84,9 +87,10 @@ pull requests (`vercel.json` pins them to Frankfurt).
    - `IP_HEADER`: the header your proxy sets and always overwrites, e.g.
      `x-real-ip`. Without a proxy, leave it empty;
    - `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`;
-   - optional for now: `SUPABASE_URL` and `SUPABASE_SECRET_KEY`, so every
-     request is also written to Supabase for the admin area (see "Form to
-     Supabase" below). The secret key stays on the server only.
+   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
+     (required in production): log-in on `/beheer`, and every request is
+     also written to Supabase (see "Form to Supabase" below). The secret key
+     stays on the server only.
 3. **Reverse proxy**: pass the visitor IP and allow uploads up to 21 MB.
    - nginx: `proxy_set_header X-Real-IP $remote_addr;` and
      `client_max_body_size 21m;`
@@ -123,7 +127,8 @@ Foundation for the admin dashboard for quote requests: tables, access rules
 the form writing every request to Supabase as well (phase 2, see "Form to
 Supabase"), and login on `/beheer` with a second step (phase 3, see "Admin
 area: login"), and the dashboard with the requests (phase 4, see "Admin
-area: dashboard"). The `SUPABASE_*` variables are still optional.
+area: dashboard"). The `SUPABASE_*` variables are required for the
+production build (phase 7) and optional elsewhere.
 
 **Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`), Postgres 17.
 No self-hosted Supabase.
@@ -409,8 +414,6 @@ supabase stop --no-backup
 - A data processing agreement (verwerkersovereenkomst) with Supabase is
   needed before real requests are stored there.
 - The privacy statement names Supabase as a processor (done in phase 6).
-- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
-  become required for production at go-live (phase 7).
 - The login rate limits live in the memory of one server process (like the
   form's); with more processes they count per process (keep the site-wide
   limits divided accordingly).

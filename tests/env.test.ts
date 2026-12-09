@@ -116,12 +116,15 @@ describe("productie herkennen", () => {
     expect(isProductie({ ...productie, VERCEL: "1" })).toBe(false);
   });
 
-  it("noemt de ontbrekende variabelen voor mail en opslag", () => {
+  it("noemt de ontbrekende variabelen voor mail, opslag en beheer", () => {
     expect(ontbrekendVoorProductie(productie)).toEqual([
       "RESEND_API_KEY",
       "MAIL_FROM",
       "DATA_DIR",
       "IP_HEADER",
+      "SUPABASE_URL",
+      "SUPABASE_PUBLISHABLE_KEY",
+      "SUPABASE_SECRET_KEY",
     ]);
     expect(
       ontbrekendVoorProductie({
@@ -130,8 +133,27 @@ describe("productie herkennen", () => {
         MAIL_FROM: "offerte@sign-up.nl",
         DATA_DIR: "/var/lib/signup",
         IP_HEADER: "x-real-ip",
+        SUPABASE_URL: "https://abcdefgh.supabase.co",
+        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abcdefghijklmnop",
+        SUPABASE_SECRET_KEY: "sb_secret_abcdefghijklmnopqrst",
       }),
     ).toEqual([]);
+  });
+
+  it("vraagt elke Supabase-variabele apart", () => {
+    const zonderGeheim = ontbrekendVoorProductie({
+      ...productie,
+      SUPABASE_URL: "https://abcdefgh.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abcdefghijklmnop",
+    });
+    expect(zonderGeheim).toContain("SUPABASE_SECRET_KEY");
+    expect(zonderGeheim).not.toContain("SUPABASE_URL");
+    expect(zonderGeheim).not.toContain("SUPABASE_PUBLISHABLE_KEY");
+  });
+
+  it("Sanity is niet verplicht (vaste teksten als terugval)", () => {
+    const namen = ontbrekendVoorProductie(productie);
+    expect(namen.some((naam) => naam.startsWith("SANITY_"))).toBe(false);
   });
 });
 
@@ -146,12 +168,29 @@ describe("controle op de productiesite", () => {
     MAIL_FROM: "a@sign-up.nl",
     DATA_DIR: "/var/lib/signup",
     IP_HEADER: "x-real-ip",
+    SUPABASE_URL: "https://abcdefgh.supabase.co",
+    SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abcdefghijklmnop",
+    SUPABASE_SECRET_KEY: "sb_secret_abcdefghijklmnopqrst",
   };
 
   it("weigert een productiebuild zonder mailinstellingen", () => {
     expect(() => controleerBuild(productie, "phase-production-build")).toThrow(
-      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM, DATA_DIR, IP_HEADER/,
+      /Build geweigerd.*RESEND_API_KEY, MAIL_FROM, DATA_DIR, IP_HEADER, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY/,
     );
+  });
+
+  it("weigert een productiebuild zonder Supabase", () => {
+    expect(() =>
+      controleerBuild(
+        {
+          ...compleet,
+          SUPABASE_URL: undefined,
+          SUPABASE_PUBLISHABLE_KEY: undefined,
+          SUPABASE_SECRET_KEY: undefined,
+        },
+        "phase-production-build",
+      ),
+    ).toThrow(/SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY/);
   });
 
   it("laat een complete productiebuild door", () => {
@@ -297,11 +336,22 @@ describe("Supabase-instellingen", () => {
     );
   });
 
-  it("zijn nog niet verplicht op de productiesite", () => {
+  it("zijn verplicht op de productiesite, niet daarbuiten", () => {
     const productie = parseEnv({
       NODE_ENV: "production",
       APP_URL: "https://www.sign-up.nl",
     });
-    expect(ontbrekendVoorProductie(productie)).not.toContain("SUPABASE_URL");
+    expect(ontbrekendVoorProductie(productie)).toEqual(
+      expect.arrayContaining([
+        "SUPABASE_URL",
+        "SUPABASE_PUBLISHABLE_KEY",
+        "SUPABASE_SECRET_KEY",
+      ]),
+    );
+    const preview = parseEnv({
+      NODE_ENV: "production",
+      APP_URL: "https://signup-reclame.vercel.app",
+    });
+    expect(productieProbleem(preview)).toBeUndefined();
   });
 });
