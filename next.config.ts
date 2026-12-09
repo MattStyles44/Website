@@ -16,6 +16,9 @@ export const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  // Comprimeren doet de reverse proxy (deploy/Caddyfile: zstd en gzip), niet
+  // het Node-proces: dat houdt de server vrij voor het renderen.
+  compress: false,
   images: {
     // Foto's van projecten en diensten komen van het CDN van Sanity
     // (src/lib/cms/bron.ts laat alleen die adressen door).
@@ -33,8 +36,8 @@ export const nextConfig: NextConfig = {
       // Het offerteformulier mag samen 20 MiB aan bestanden meesturen
       // (src/lib/offerte/uploads.ts). De limiet geldt voor het hele verzoek,
       // dus met ruimte voor de velden en de multipart-overhead. De reverse
-      // proxy op de server moet minstens zoveel doorlaten (nginx:
-      // client_max_body_size 21m). Op Vercel-previews blijft 4,5 MB de grens.
+      // proxy op de server moet minstens zoveel doorlaten (deploy/Caddyfile:
+      // max_size 22MiB). Op Vercel-previews blijft 4,5 MB de grens.
       bodySizeLimit: "21mb",
     },
   },

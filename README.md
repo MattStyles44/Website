@@ -65,45 +65,220 @@ See `.env.example`. Add new variables to the schema in `src/env.ts` and to
 
 ## Deploy (own server / VPS)
 
-Production runs as one Node.js process (`npm start`) behind a reverse proxy
-(nginx or Caddy) with HTTPS. Vercel is only used for preview deployments of
-pull requests (`vercel.json` pins them to Frankfurt).
+Production runs as **one** Node.js process (`next start`) behind Caddy with
+HTTPS, on a VPS in the EU. Vercel is only used for preview deployments of
+pull requests (`vercel.json` pins them to Frankfurt). The files are in
+`deploy/`; the go-live order is in "Go-live checklist" below.
 
-1. **Build per environment.** Canonical URLs, the sitemap, robots and
-   noindex are fixed at build time. Set the variables below _before_
-   `npm run build`. A production build (`APP_URL=https://www.sign-up.nl`)
-   without `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR` or `IP_HEADER` fails on
-   purpose, so it never goes live. If `APP_URL` at start differs from the
-   build, the log says so.
-2. **Environment variables** (see `.env.example`):
-   - `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
-   - `RESEND_API_KEY` and `MAIL_FROM` (domain verified in Resend);
-   - `DATA_DIR`: absolute path outside the app, with a backup. Every quote
-     request is stored there first (`aanvragen/`, suspicious ones in
-     `verdacht/`) and removed after 12 months;
-   - `IP_HEADER`: the header your proxy sets and always overwrites, e.g.
-     `x-real-ip`. Without a proxy, leave it empty;
-   - `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`;
-   - optional for now: `SUPABASE_URL` and `SUPABASE_SECRET_KEY`, so every
-     request is also written to Supabase for the admin area (see "Form to
-     Supabase" below). The secret key stays on the server only.
-3. **Reverse proxy**: pass the visitor IP and allow uploads up to 21 MB.
-   - nginx: `proxy_set_header X-Real-IP $remote_addr;` and
-     `client_max_body_size 21m;`
-   - Caddy: `header_up X-Real-IP {remote_host}` and `request_body { max_size 21MB }`
-4. **Health checks**:
-   - `GET /api/health`: liveness for the process manager or container
-     (always `200` while the app runs);
-   - `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
-     when the internal mail of a stored quote request failed (marker
-     `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling),
-     and, only when Supabase is configured, when the last successful sync
-     is more than 30 minutes ago, requests are still missing there after 30
-     minutes, or a request with a failed mail exists only in Supabase. The
-     reason is in the server log (`Gezondheid: …`), never in the response.
-5. **DNS**: change only the A and `www` records; leave the MX records of
-   MXroute as they are. In Sanity, point the webhook to
-   `https://www.sign-up.nl/api/revalidate` with the same secret.
+**Why this setup.** One small site on one server: built on the server
+itself, kept as releases, run by systemd. No Docker and no image registry:
+`DATA_DIR` must stay on the one host anyway (see "One instance with
+`DATA_DIR`"), and `npm run supabase:sync` and `npm run supabase:schema` need
+the source and the dev dependencies (`tsx`) next to the build. So no
+`output: "standalone"` either: it would leave those out and save nothing
+when building on the server. `next start` is what the Next.js self-hosting
+guide covers for `after()`, Proxy, image optimisation and graceful
+shutdown. Caddy because it gets and renews the certificate itself and
+holds requests during a restart (see below).
+
+| File                        | Goes to                             | What                                                      |
+| --------------------------- | ----------------------------------- | --------------------------------------------------------- |
+| `deploy/signup.service`     | `/etc/systemd/system/`              | `next start` on `127.0.0.1:3000` as user `signup`         |
+| `deploy/Caddyfile`          | `/etc/caddy/Caddyfile`              | HTTPS, `X-Real-IP`, body limit, compression, no-store     |
+| `deploy/deploy.sh`          | runs from `/srv/signup/repo/deploy` | build, schema check, switch, health, rollback, smoke test |
+| `deploy/env-lezen.sh`       | used by `deploy.sh`                 | reads the settings exactly like systemd, without `source` |
+| `deploy/migraties.sh`       | runs from a checkout                | `supabase db push` with a dry run first and a check after |
+| `deploy/signup.env.example` | `/etc/signup/signup.env`            | the settings; mode `640`, owner `root`, group `signup`    |
+
+### Server, once
+
+Commands as root (or with `sudo`) on a Debian or Ubuntu server with
+Node.js 22 or newer at `/usr/bin/node`, `git`, `curl` and Caddy 2 (its
+official package):
+
+1. **User and code:** `useradd --system --create-home --home-dir
+/srv/signup --shell /bin/bash signup`, then as `signup`:
+   `git clone <repository URL> /srv/signup/repo` (a private repository
+   needs a read-only deploy key).
+2. **Settings:** `install -d -m 750 -o root -g signup /etc/signup` and
+   `install -m 640 -o root -g signup
+/srv/signup/repo/deploy/signup.env.example /etc/signup/signup.env`; fill
+   it in (see "Environment variables" below). Not `.env.example`: that one
+   has `NODE_ENV=development`. The file is read by systemd
+   (`EnvironmentFile=`) and by `deploy.sh`, so only lines both read the
+   same are allowed (`deploy/env-lezen.sh`, tested in
+   `tests/deploy-config.test.ts`): `NAME=value` without spaces, a value with
+   spaces between double quotes (`MAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"`),
+   no `\`, `$` or backtick, comments and blank lines on their own line (also
+   indented), and only the names
+   of `deploy/signup.env.example`. `NODE_ENV` is set by the service itself
+   (`/usr/bin/env NODE_ENV=production` in `ExecStart`, which the file cannot
+   override); the deploy refuses any other value.
+3. **Service:** copy `deploy/signup.service` to `/etc/systemd/system/`,
+   `systemctl daemon-reload` and `systemctl enable signup` (it starts with
+   the first deploy). systemd creates `DATA_DIR` (`/var/lib/signup`, mode
+   `700`, owned by `signup`) itself (`StateDirectory`).
+4. **Restart right for the deploy:** `visudo -f /etc/sudoers.d/signup` with
+   the single line
+   `signup ALL=(root) NOPASSWD: /usr/bin/systemctl restart signup.service`.
+5. **Caddy:** copy `deploy/Caddyfile` to `/etc/caddy/Caddyfile`,
+   `caddy validate --config /etc/caddy/Caddyfile` and
+   `systemctl reload caddy`. Open ports 80 and 443 (and nothing for 3000).
+   Caddy gets the certificate once DNS points to the server.
+
+### Deploying a version
+
+```bash
+sudo -u signup /srv/signup/repo/deploy/deploy.sh                    # newest main
+sudo -u signup /srv/signup/repo/deploy/deploy.sh origin/<branch>    # a branch on GitHub
+sudo -u signup /srv/signup/repo/deploy/deploy.sh <full commit SHA>  # a given version, also to roll back
+```
+
+Only `origin/<branch>` or a full 40-character SHA: no local branches or
+tags of the checkout, no short SHA.
+
+0. **The script of the release runs.** The checkout `/srv/signup/repo` is
+   never updated (only fetched). The script there fetches, extracts the
+   version into `releases/<time>-<commit>` and then `exec`s
+   `deploy/deploy.sh` of that release, so the deploy always runs the script
+   that belongs to the code. The lock (`deploy.lock`, one deploy at a time)
+   carries over.
+1. **Install, then settings, then build.** `npm ci --include=dev
+--ignore-scripts` runs _before_ the settings are loaded, so install
+   scripts of packages never see a secret. `--ignore-scripts` as in CI,
+   where build and tests pass that way. Then the settings are read with
+   `deploy/env-lezen.sh` (never `source`: bash would run a value like
+   `$(…)`) and `npm run build` follows. Canonical URLs, the sitemap,
+   robots and noindex are fixed at build time, so the settings must be
+   loaded before the build (it prints `APP_URL`).
+   A production build (`APP_URL=https://www.sign-up.nl`) without
+   `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR`, `IP_HEADER`, `SUPABASE_URL`,
+   `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_SECRET_KEY` fails on purpose, so
+   it never goes live. `SANITY_*` is not required: without it the site
+   shows the fixed texts from the code, and without the webhook secret
+   Sanity content still refreshes within hours (`cacheLife("hours")`). If
+   `APP_URL` at start differs from the build, the log says so.
+2. **Schema check:** `npm run supabase:schema` must find at least the
+   schema version of the new code (`verwachteSchemaVersie`); otherwise the
+   deploy stops and the old version keeps running. Apply migrations first
+   (see "Apply the migrations to the cloud project").
+3. **Switch and restart:** the symlink `/srv/signup/current` moves to the
+   new release and the service restarts. On `SIGTERM` Next.js finishes the
+   requests in flight and pending `after()` work (the copy to Supabase, a
+   click count) before it exits (code 143, which the unit treats as
+   success); systemd waits up to 30 seconds (`TimeoutStopSec`). Meanwhile
+   Caddy holds new requests and retries for up to 30 seconds
+   (`lb_try_duration`) instead of showing an error. **Downtime:** none
+   visible, only a few seconds of delay during the restart. Not a
+   zero-downtime switch with two processes on purpose: the site must run
+   as one process with `DATA_DIR`.
+4. **Health and rollback:** it waits for `GET /api/health` on
+   `127.0.0.1:3000`. Without `200` within 60 seconds it switches the
+   symlink back to the previous release (only if `current` was a symlink,
+   so never on the first deploy), restarts, waits for health again and says
+   loudly if that fails too. If `sudo systemctl restart` itself fails
+   (sudoers, unit missing), the running process was not restarted and
+   still serves the previous version: the script only puts the symlink
+   back and says so. A failure before the switch removes the half-built
+   release; the running version is untouched. The second part only runs
+   with the lock of the first (fd 9 must be `deploy.lock`) and never on the
+   active release.
+5. **Clean-up and smoke test:** a healthy release gets a marker
+   `.deploy-ok`; the newest three healthy releases stay, anything else
+   (older, or never healthy) is removed. Rolling back is a deploy of the
+   SHA of an older version. Then
+   `npm run rooktest` against `APP_URL` (before the DNS change:
+   `SIGNUP_ROOKTEST_URL=http://127.0.0.1:3000`). A failed smoke test does
+   not roll back (the cause may be elsewhere, e.g. a failed mail); the
+   script says so and exits with code 2.
+
+Logs: `journalctl -u signup` (the site, including `LET OP:` and
+`Gezondheid:` lines) and `journalctl -u caddy`. Caddy writes no access log
+(no `log` directive), so no visitor IP addresses are stored by the proxy.
+
+### Environment variables
+
+`deploy/signup.env.example` (explanation per variable in `.env.example`). On the server:
+
+- `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
+- `RESEND_API_KEY` and `MAIL_FROM` (domain verified in Resend);
+- `DATA_DIR`: `/var/lib/signup` (created by the service), with a backup.
+  Every quote request is stored there first (`aanvragen/`, suspicious ones
+  in `verdacht/`) and removed after 12 months;
+- `IP_HEADER`: `x-real-ip`, the header Caddy always overwrites
+  (`header_up X-Real-IP {remote_host}`). Without a proxy, leave it empty;
+- `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`;
+- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
+  (required in production): log-in on `/beheer`, and every request is also
+  written to Supabase (see "Form to Supabase" below). The secret key stays
+  on the server only.
+
+### Reverse proxy
+
+`deploy/Caddyfile` (`tests/deploy-config.test.ts` keeps it in line with
+the code; the CI job "Deploy-bestanden" runs `caddy validate` with a fixed,
+checksummed Caddy version, `shellcheck` on `deploy/*.sh` and
+`systemd-analyze verify` on the unit):
+
+- HTTPS and the redirect from http and from `sign-up.nl` to
+  `www.sign-up.nl`, both by Caddy;
+- `header_up X-Real-IP {remote_host}`: always overwritten, never what the
+  visitor sends;
+- `request_body { max_size 22MiB }`: at least the 21 MiB that Next.js
+  accepts for the form (`bodySizeLimit`), so Next.js gives its own error.
+  Caddy counts `MB` in thousands: `21MB` would be less than `21mb` in
+  Next.js;
+- `encode zstd gzip`, with `compress: false` in `next.config.ts` so Node
+  does not compress as well. Brotli is not in standard Caddy;
+- caching: Caddy caches nothing and leaves `Cache-Control` to Next.js
+  (`immutable` for `/_next/static`, `private, no-store` for dynamic pages).
+  On `/beheer` and `/api` it sets `private, no-store` and `no-store` once
+  more, after the response;
+- `flush_interval -1` so streamed pages are not buffered.
+
+With nginx instead: `proxy_set_header X-Real-IP $remote_addr;`,
+`client_max_body_size 22m;`, `proxy_buffering off;` and the same headers.
+
+### Health checks
+
+- `GET /api/health`: liveness for systemd, the deploy and a monitor
+  (always `200` while the app runs);
+- `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
+  when the internal mail of a stored quote request failed (marker
+  `MAIL-NIET-VERSTUURD.txt` in its folder; handle it on `/beheer`); when
+  the daily clean-up has not succeeded for 48 hours; and, only when
+  Supabase is configured, when the last successful sync is more than 30
+  minutes ago, requests are still missing there after 30 minutes, or a
+  request with a failed mail exists only in Supabase. The reason is in the
+  server log (`Gezondheid: …`), never in the response.
+
+### Smoke test
+
+`npm run rooktest -- https://www.sign-up.nl` (`scripts/rooktest.mts`,
+checks in `src/lib/rooktest.ts`): home page, some service pages, `404` for
+an unknown page, `robots.txt` and `sitemap.xml` (production: indexing
+allowed, sitemap on `www.sign-up.nl`; any other address: a preview, so
+everything `noindex`), security headers, `X-Robots-Tag` only on `/beheer`
+and `/api`, compression (a warning only), `/api/health`,
+`/api/health/aanvragen` (a `503` is an error, with where to find the
+reason), `/beheer` redirects to log-in, `/privacy` with the KvK number,
+every old URL of `src/content/redirects.ts` permanently (`301`/`308`) to a
+page that answers `200`, the WhatsApp route to `wa.me`, and, for the
+production site at `https://www.sign-up.nl`, that `http://` and
+`sign-up.nl` without www go permanently to `https://www.sign-up.nl` with
+the same path (that is Caddy's work, so at another address such as
+`127.0.0.1` this is only a warning that it was not checked). Only `GET` and
+`HEAD`: it sends no form, does not log in and is never counted as a click
+(the WhatsApp route is asked with `HEAD`). `--productie` expects the
+production site at another address, e.g. on the server before the DNS
+change. Exit code `0` when nothing failed. Tests: `tests/rooktest.test.ts`
+(fake fetch) and `e2e/rooktest.spec.ts` (against `next start` in CI).
+
+### DNS
+
+Change only the A records of `sign-up.nl` and `www`; leave the MX records
+of MXroute as they are (see the checklist). In Sanity, point the webhook to
+`https://www.sign-up.nl/api/revalidate` with the same secret.
 
 Limits of the quote form:
 
@@ -116,6 +291,106 @@ Limits of the quote form:
   e-mail address, kept in memory of the single server process (reset on
   restart). The honeypot and the fill-in time stop simple bots.
 
+## Go-live checklist
+
+In this order. Each step names where the details are. Nothing here needs a
+secret in the repository: keys go into `/etc/signup/signup.env` on the
+server, the Supabase dashboard or a password manager.
+
+**DNS and mail (domain `sign-up.nl`, DNS at TransIP, see `docs/processen.md`)**
+
+- [ ] Lower the TTL of the A records of `sign-up.nl` and `www` a day in
+      advance, so the switch and a possible way back are quick.
+- [ ] Resend: add the domain `sign-up.nl` and create the records **exactly
+      as Resend shows them**: an MX and an SPF (TXT) record on
+      `send.sign-up.nl`, and the DKIM (TXT) record
+      `resend._domainkey.sign-up.nl`. Wait until Resend shows the domain as
+      verified.
+- [ ] Do **not** change the SPF record of `sign-up.nl` itself
+      (`v=spf1 include:mxroute.com -all`) or the MX records of MXroute
+      (`chocobo.mxrouting.net`, `chocobo-relay.mxrouting.net`): mail keeps
+      running through MXroute.
+- [ ] **Before the switch:** settle the extra MX record `10 sign-up.nl`
+      with whoever manages the DNS, and most likely remove it
+      (`docs/processen.md`). It points to whatever the A record of
+      `sign-up.nl` points to; after the switch that is the VPS, which
+      receives no mail, so part of the incoming mail would be delayed or
+      lost. Only this record: the MXroute records and the SPF of
+      `sign-up.nl` stay as they are.
+- [ ] Check for AAAA records (IPv6) of `sign-up.nl` and `www`: point them
+      to the new server, or remove them. Otherwise visitors over IPv6 still
+      reach the old site.
+- [ ] Check for CAA records of `sign-up.nl`: if there are any, they must
+      allow the certificate authority Caddy uses (Let's Encrypt,
+      `letsencrypt.org`). No CAA record means any authority may.
+
+**Supabase (see "Apply the migrations to the cloud project" and "Supabase
+Cloud settings (Auth)")**
+
+- [ ] Project in region Frankfurt (eu-central-1).
+- [ ] Migrations applied with `deploy/migraties.sh`; the check at the end
+      says "Het databaseschema past bij deze code".
+- [ ] Auth: sign-ups off, TOTP on, Site URL and redirect URL, password
+      rules, Dutch templates, custom SMTP via Resend, rate limits raised,
+      sessions time-boxed (Pro plan).
+- [ ] Data processing agreements (verwerkersovereenkomsten) signed with
+      Supabase, Resend and the VPS provider, before the first real request
+      is stored.
+- [ ] The owner has an own account with access to the Supabase project
+      (dashboard), to remove the code app of an admin with a new or lost
+      phone (see `/beheer/hulp`, "Nieuwe telefoon of telefoon kwijt").
+
+**Server (see "Deploy (own server / VPS)")**
+
+- [ ] Server, user `signup`, checkout in `/srv/signup/repo`, Node.js 22,
+      Caddy.
+- [ ] `/etc/signup/signup.env` filled in from `deploy/signup.env.example`
+      (mode `640`, no `NODE_ENV`): `APP_URL`,
+      `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR=/var/lib/signup`,
+      `IP_HEADER=x-real-ip`, the three `SUPABASE_*` and the `SANITY_*`.
+- [ ] `signup.service` installed and enabled, the sudoers line, the
+      Caddyfile validated and loaded; ports 80 and 443 open, 3000 closed.
+- [ ] First deploy:
+      `sudo -u signup env SIGNUP_ROOKTEST_URL=http://127.0.0.1:3000 /srv/signup/repo/deploy/deploy.sh`.
+      It must end with "Klaar" and a smoke test without errors.
+- [ ] Backup of `DATA_DIR` (`/var/lib/signup`) set up in the server's
+      backup (see "Backups and recovery").
+
+**Switch**
+
+- [ ] Change the A records of `sign-up.nl` and `www` to the new server
+      (`www` may also be a CNAME to `sign-up.nl`), plus the AAAA records
+      from above. Nothing else in DNS (the extra MX record is settled
+      before this step).
+- [ ] Caddy has a certificate: `https://www.sign-up.nl` opens without a
+      warning, and `http://` and `https://sign-up.nl` end up there.
+- [ ] Smoke test: `npm run rooktest -- https://www.sign-up.nl` (on the
+      server in `/srv/signup/current`, or from any checkout). No errors.
+- [ ] Sanity webhook to `https://www.sign-up.nl/api/revalidate` with the
+      same secret.
+
+**By hand, once**
+
+- [ ] First owner created (see "First owner"), logs in on
+      `https://www.sign-up.nl/beheer` and links the code app. Other admins
+      are invited on `/beheer/beheerders`.
+- [ ] A test request on `/offerte` with an attachment (a small PDF or
+      photo): the confirmation mail arrives (not in spam), the internal
+      mail arrives with the attachment, and the request is in `/beheer`
+      with the attachment downloadable. Then delete it as owner
+      ("Verwijderen op verzoek van de klant") and delete both mails.
+
+**Monitoring**
+
+- [ ] An uptime monitor that alerts by mail on both
+      `https://www.sign-up.nl/api/health` (the site is up) and
+      `https://www.sign-up.nl/api/health/aanvragen` (`503`: a mail did not
+      arrive, the copy in Supabase lags behind, or the clean-up fails; the
+      reason is in `journalctl -u signup`). Which service is a choice; a
+      free plan of an uptime service that checks every few minutes is
+      enough. Alerts go to whoever can act on them (see `/beheer/hulp`,
+      "Als de site een storing meldt").
+
 ## Admin area: database (Supabase)
 
 Foundation for the admin dashboard for quote requests: tables, access rules
@@ -123,7 +398,8 @@ Foundation for the admin dashboard for quote requests: tables, access rules
 the form writing every request to Supabase as well (phase 2, see "Form to
 Supabase"), and login on `/beheer` with a second step (phase 3, see "Admin
 area: login"), and the dashboard with the requests (phase 4, see "Admin
-area: dashboard"). The `SUPABASE_*` variables are still optional.
+area: dashboard"). The `SUPABASE_*` variables are required for the
+production build (phase 7) and optional elsewhere.
 
 **Hosting:** Supabase Cloud, region Frankfurt (`eu-central-1`), Postgres 17.
 No self-hosted Supabase.
@@ -146,15 +422,50 @@ No self-hosted Supabase.
   `mail_mislukt`, new notes and changes to admins are logged automatically
   by triggers, with who and when set by the database.
 
-### Apply the migration
+### Apply the migrations to the cloud project
 
 1. Create a project on supabase.com in region **Frankfurt (eu-central-1)**.
-2. Apply `supabase/migrations/*.sql`, either:
-   - with the [Supabase CLI](https://supabase.com/docs/guides/cli):
-     `supabase link --project-ref <ref>` and then `supabase db push`; or
-   - by pasting each migration, in order, into the SQL editor of the
-     dashboard.
-3. Configure Auth as described in "Admin area: login" below (sign-ups off,
+   Keep the database password in a password manager, never in the
+   repository.
+2. Apply `supabase/migrations/*.sql` with `deploy/migraties.sh`, on your
+   own computer, from a clean checkout of exactly the version you are about
+   to deploy, after `npm ci` (the check afterwards needs `tsx`; the script
+   refuses without `node_modules` or with local changes in `supabase/`),
+   with the [Supabase CLI](https://supabase.com/docs/guides/cli) in the same
+   version as CI (`.github/workflows/ci.yml`) and after `supabase login`.
+   Not a step of `deploy.sh` on purpose: it needs the Supabase CLI, a
+   Supabase login and the database password, which do not belong on the
+   web server.
+
+   ```bash
+   git checkout <full commit SHA> && npm ci
+   SUPABASE_PROJECT_REF=<ref> deploy/migraties.sh
+   ```
+
+   `<ref>` is the part before `.supabase.co` (not a secret). The script runs
+   `supabase link` (it asks for the database password, or reads
+   `SUPABASE_DB_PASSWORD`), shows `supabase migration list` and
+   `supabase db push --dry-run`, asks you to type `ja`, runs
+   `supabase db push`, and then checks with
+   `npm run supabase:schema -- --gelijk` that `schema_versie()` is exactly
+   `verwachteSchemaVersie` and that every service of
+   `src/content/diensten.ts` is allowed. That check reads `SUPABASE_URL`
+   and `SUPABASE_SECRET_KEY` from `.env.local` (never committed) or from
+   the environment. Do not type the secret key on the command line (shell
+   history). If the CLI cannot reach the database
+   (the direct connection can be IPv6-only), use the connection string of
+   the session pooler from the dashboard (Connect) with
+   `supabase db push --db-url`, then run `npm run supabase:schema -- --gelijk`
+   yourself.
+   **Never** run `supabase db reset`, `npm run test:db` or
+   `npm run test:supabase` against the cloud project.
+
+3. Order with a deploy: migrations first, then the code. The deploy refuses
+   to switch while the database is older than the code
+   (`npm run supabase:schema` in `deploy/deploy.sh`); the running version
+   keeps working with a newer schema, because the start-up check accepts a
+   database that is ahead.
+4. Configure Auth as described in "Admin area: login" below (sign-ups off,
    MFA on, URLs, Dutch e-mails, own SMTP).
 
 ### Schema version
@@ -169,6 +480,9 @@ the database has at least that version and that it allows every category
 and service of `src/content/diensten.ts` (`toegestane_diensten()`), and
 logs a clear `LET OP:` line for each problem (for example a forgotten
 `supabase db push`). This replaces the earlier check on `zoek_account` only.
+The same check runs by hand with `npm run supabase:schema` (read-only;
+`--gelijk` requires exactly the version of the code), in `deploy/deploy.sh`
+before switching and in `deploy/migraties.sh` after `supabase db push`.
 
 ### First owner
 
@@ -409,8 +723,6 @@ supabase stop --no-backup
 - A data processing agreement (verwerkersovereenkomst) with Supabase is
   needed before real requests are stored there.
 - The privacy statement names Supabase as a processor (done in phase 6).
-- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
-  become required for production at go-live (phase 7).
 - The login rate limits live in the memory of one server process (like the
   form's); with more processes they count per process (keep the site-wide
   limits divided accordingly).
@@ -1091,6 +1403,27 @@ live calculation plus the contributions) and
   statement if relevant.
 - Whether a contact person or data protection officer must be named: not
   in the docs, left out.
+
+## Admin area: help page (phase 7)
+
+`/beheer/hulp` is a short manual in Dutch for the admins (log-in and code
+app, a new phone, the list and filters, status, notes, "Klant
+gecontacteerd", attachments, spam, a failed mail, figures and CSV, and for
+owners: inviting admins and deleting on request; plus what to do when the
+monitor reports a problem). Linked in the admin navigation (Start,
+Aanvragen, Cijfers, Hulp).
+
+- **Access** like every admin page: `paginaToegang()`, the proxy
+  (`Cache-Control: private, no-store`, `X-Robots-Tag: noindex`). It reads
+  no data. Owner-only topics are shown to everyone, marked "Alleen voor
+  een eigenaar".
+- **Text** in `src/content/beheer-hulp.ts`, so it can be changed without
+  touching the page. Statuses, channels, spam choices and the monthly
+  target come from the code itself.
+- Tests: `tests/beheer-hulp.test.ts` (access without session, with `aal1`,
+  expired, without or with an inactive admin row; every topic present;
+  every button and field the text names exists in the admin code) and
+  `e2e/handleiding.spec.ts`.
 
 ## Admin area: login (phase 3)
 

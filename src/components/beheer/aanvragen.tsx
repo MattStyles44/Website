@@ -64,7 +64,7 @@ export function dienstTekst(categorie: string, dienst: string | null): string {
 
 // Kenmerken -------------------------------------------------------------------
 
-function Label({
+export function Label({
   children,
   toon,
 }: {

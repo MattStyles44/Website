@@ -232,13 +232,25 @@ export function isProductie(
   );
 }
 
-/** De variabelen die op de productiesite niet mogen ontbreken. */
+/**
+ * De variabelen die op de productiesite niet mogen ontbreken: mail en opslag
+ * van het formulier, het IP van de reverse proxy, en Supabase voor het beheer
+ * (inloggen, de kopie van elke aanvraag, beheerders uitnodigen).
+ *
+ * Bewust niet verplicht: SANITY_*. Zonder project-ID toont de site de vaste
+ * teksten uit de code, en zonder webhookgeheim ververst de inhoud toch binnen
+ * enkele uren (cacheLife "hours" in src/lib/cms). Een werkende site, geen
+ * kapotte; de checklist voor de livegang noemt ze wel (README).
+ */
 export function ontbrekendVoorProductie(instellingen: Env): string[] {
   const verplicht = {
     RESEND_API_KEY: instellingen.RESEND_API_KEY,
     MAIL_FROM: instellingen.MAIL_FROM,
     DATA_DIR: instellingen.DATA_DIR,
     IP_HEADER: instellingen.IP_HEADER,
+    SUPABASE_URL: instellingen.SUPABASE_URL,
+    SUPABASE_PUBLISHABLE_KEY: instellingen.SUPABASE_PUBLISHABLE_KEY,
+    SUPABASE_SECRET_KEY: instellingen.SUPABASE_SECRET_KEY,
   };
   return Object.entries(verplicht)
     .filter(([, waarde]) => waarde === undefined)

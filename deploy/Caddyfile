@@ -1,0 +1,52 @@
+# Caddy 2 als reverse proxy voor de website van SignUp Reclame (VPS).
+# Plaats: /etc/caddy/Caddyfile. Controleren: caddy validate --config /etc/caddy/Caddyfile
+# Herladen zonder onderbreking: systemctl reload caddy
+#
+# - HTTPS regelt Caddy zelf (Let's Encrypt), ook de doorverwijzing van http.
+#   Voorwaarde: de A-records van sign-up.nl en www wijzen naar deze server en
+#   poort 80 en 443 staan open.
+# - De site draait als één Node-proces op 127.0.0.1:3000 (deploy/signup.service).
+# - Beveiligingsheaders (CSP, HSTS, X-Frame-Options en meer) en Cache-Control
+#   zet Next.js zelf (next.config.ts, src/proxy.ts). Caddy laat ze staan en
+#   zet alleen voor /beheer en /api nog eens "geen cache" (dubbele zekerheid).
+# - Geen `log`-regel: zo schrijft Caddy geen toegangslog met IP-adressen van
+#   bezoekers. Fouten van Caddy zelf staan in journalctl -u caddy.
+
+# Zonder www: altijd naar www (de enige URL die geïndexeerd wordt).
+sign-up.nl {
+	redir https://www.sign-up.nl{uri} permanent
+}
+
+www.sign-up.nl {
+	# Comprimeren hier, niet in Next.js (compress: false in next.config.ts).
+	# Brotli zit niet in de standaardversie van Caddy; zstd en gzip wel.
+	encode zstd gzip
+
+	# Het offerteformulier mag 20 MiB aan bestanden meesturen; Next.js laat
+	# per verzoek 21 MiB toe (bodySizeLimit "21mb" in next.config.ts). Hier
+	# iets ruimer, zodat Next.js zelf de nette foutmelding geeft.
+	request_body {
+		max_size 22MiB
+	}
+
+	# Nooit iets van het beheer of de API in een cache (ook niet van de browser).
+	@beheer path /beheer /beheer/*
+	header @beheer >Cache-Control "private, no-store"
+	@api path /api/*
+	header @api >Cache-Control "no-store"
+
+	reverse_proxy 127.0.0.1:3000 {
+		# Het IP van de bezoeker, altijd overschreven (nooit wat de bezoeker
+		# zelf meestuurt). Op de server: IP_HEADER=x-real-ip.
+		header_up X-Real-IP {remote_host}
+
+		# Tijdens een herstart (deploy) is Next.js even niet bereikbaar. Caddy
+		# houdt verzoeken dan tot 30 seconden vast en probeert het opnieuw, in
+		# plaats van meteen een foutpagina te tonen.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+
+		# Gestreamde pagina's (Suspense) meteen doorgeven, niet bufferen.
+		flush_interval -1
+	}
+}
