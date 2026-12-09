@@ -294,6 +294,7 @@ describe("RLS en rechten", () => {
       "log_notitie",
       "mag_bijlagen_wissen",
       "markeer_klant_gecontacteerd",
+      "markeer_maand_met_bijdragen",
       "markeer_mail_afgehandeld",
       "registreer_mislukte_code",
       "ruim_hulptabellen_op",

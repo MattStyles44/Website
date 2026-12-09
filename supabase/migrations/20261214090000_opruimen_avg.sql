@@ -64,7 +64,7 @@ grant update (
   reactie_op_tijd, reactie_beoordeeld, per_categorie, klikken, vastgelegd
 ) on table public.maandcijfers to service_role;
 
--- Een opgeruimde maand (verlopen en bevroren) ligt vast: zijn aanvragen
+-- Een opgeruimde maand (verlopen, definitief en bevroren) ligt vast: zijn aanvragen
 -- zijn weg en ruim_maand_op bewaart geen bijdragen (de maand was al
 -- definitief), dus opnieuw uitrekenen zou hem verlagen. De dagelijkse
 -- vastlegging raakt zulke maanden nooit; deze trigger dwingt dat af.
@@ -76,6 +76,7 @@ as $$
 begin
   if old.bevroren is not null
     and public.maand_verlopen(old.maand)
+    and public.maand_definitief(old.maand)
     and (
       old.aanvragen, old.grote_klussen, old.spam, old.gewonnen, old.verloren,
       old.open, old.reactie_op_tijd, old.reactie_beoordeeld,
@@ -201,10 +202,11 @@ $$;
 -- persoonsgegevens, in één transactie. De tombstone komt er ook als de
 -- aanvraag er niet (meer) is.
 --
--- bijdrage: zoals berekenBijdrage() in src/lib/beheer/cijfers.ts. Verplicht
--- bij aanvraag_verwijderd_avg. Bij aanvraag_verwijderd (de server) mag hij
--- alleen ontbreken als de maand nog niet in maandcijfers staat (er is dan
--- geen vastgelegd totaal om te beschermen). Bij aanvraag_opgeruimd is hij
+-- bijdrage: zoals bijdrageVoorVerwijderen() in src/lib/beheer/cijfers.ts,
+-- met eerste_reactie (het eerste vastgelegde contact dat de site zag, of
+-- null; alleen ter controle, niet bewaard). Verplicht bij
+-- aanvraag_verwijderd_avg. Bij aanvraag_verwijderd (de server) mag hij
+-- alleen ontbreken in de lopende maand (die is nog niet vastgelegd). Bij aanvraag_opgeruimd is hij
 -- niet nodig: die maand is definitief vastgelegd en wordt niet meer
 -- opnieuw berekend. Past hij niet bij de rij (bijv. de status is net
 -- gewijzigd), dan weigert de functie (check_violation).
@@ -224,6 +226,8 @@ as $$
 declare
   rij record;
   de_maand date;
+  eerste timestamptz;
+  gezien timestamptz;
 begin
   if actie is null or actie not in (
     'aanvraag_verwijderd', 'aanvraag_opgeruimd', 'aanvraag_verwijderd_avg'
@@ -251,10 +255,11 @@ begin
       raise exception 'verwijder_aanvraag_via: de bijdrage ontbreekt.'
         using errcode = 'invalid_parameter_value';
     end if;
-    if actie = 'aanvraag_verwijderd' and exists (
-      select 1 from public.maandcijfers as m where m.maand = de_maand
-    ) then
-      raise exception 'verwijder_aanvraag: de maand % is al vastgelegd; geef de bijdrage mee.', de_maand
+    -- Zonder bijdrage alleen in de lopende maand: die is nog nooit
+    -- vastgelegd (dat gebeurt pas na het einde van de maand).
+    if actie = 'aanvraag_verwijderd'
+      and public.maand_einde(de_maand) <= now() then
+      raise exception 'verwijder_aanvraag: de maand % is voorbij; geef de bijdrage mee.', de_maand
         using errcode = 'check_violation';
     end if;
   else
@@ -272,7 +277,29 @@ begin
         jsonb_typeof(bijdrage -> 'reactie_werktijd_minuten') = 'number'
       ) is distinct from (bijdrage ->> 'reactie' in ('op-tijd', 'te-laat'))
       or coalesce(bijdrage ->> 'reactie_werktijd_minuten', '0') !~ '^[0-9]{1,9}$'
+      or not (bijdrage ? 'eerste_reactie')
+      or jsonb_typeof(bijdrage -> 'eerste_reactie') not in ('null', 'string')
     then
+      raise exception 'De bijdrage past niet bij de aanvraag; is hij net gewijzigd?'
+        using errcode = 'check_violation';
+    end if;
+    -- Het eerste contact zoals de site het zag (alleen ter controle, niet
+    -- bewaard). markeer_klant_gecontacteerd neemt hetzelfde slot, dus onder
+    -- dit slot kan er geen contact meer bij komen: een verschil betekent dat
+    -- er tussen lezen en verwijderen contact is vastgelegd.
+    select date_trunc('milliseconds', min(l.tijd)) into eerste
+    from public.logboek as l
+    where l.aanvraag_id = aanvraag
+      and l.actie = 'klant_gecontacteerd'
+      and l.wie is not null
+      and l.tijd >= rij.ontvangen;
+    begin
+      gezien := (bijdrage ->> 'eerste_reactie')::timestamptz;
+    exception when others then
+      raise exception 'De bijdrage past niet bij de aanvraag; is hij net gewijzigd?'
+        using errcode = 'check_violation';
+    end;
+    if gezien is distinct from eerste then
       raise exception 'De bijdrage past niet bij de aanvraag; is hij net gewijzigd?'
         using errcode = 'check_violation';
     end if;
@@ -611,9 +638,84 @@ create trigger maandcijfers_opgeruimd
   before update on public.maandcijfers
   for each row execute function public.bewaak_opgeruimde_maand();
 
+-- Wordt een maand voor het eerst vastgelegd terwijl er al bijdragen van
+-- verwijderde aanvragen voor zijn (bijv. een verwijdering op verzoek in de
+-- lopende maand), dan is hij meteen bevroren. De server heeft geen
+-- kolomrecht op bevroren; deze trigger zet hem.
+create function public.markeer_maand_met_bijdragen()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1 from public.verwijderde_bijdragen as b where b.maand = new.maand
+  ) then
+    new.bevroren := coalesce(new.bevroren, now());
+  end if;
+  return new;
+end;
+$$;
+
+create trigger maandcijfers_met_bijdragen
+  before insert on public.maandcijfers
+  for each row execute function public.markeer_maand_met_bijdragen();
+
+-- Contact vastleggen neemt nu hetzelfde slot als verwijderen, zodat het
+-- eerste contact niet kan veranderen terwijl een aanvraag wordt verwijderd
+-- (verwijder_aanvraag_via controleert het onder dat slot).
+create or replace function public.markeer_klant_gecontacteerd(
+  aanvraag_id text,
+  kanaal text
+)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  moment timestamptz;
+begin
+  if not public.is_beheerder() then
+    raise exception 'Alleen voor beheerders.'
+      using errcode = 'insufficient_privilege';
+  end if;
+  if markeer_klant_gecontacteerd.kanaal is null
+    or markeer_klant_gecontacteerd.kanaal not in (
+      'telefoon',
+      'e-mail',
+      'whatsapp',
+      'op-locatie'
+    ) then
+    raise exception 'Onbekend kanaal.'
+      using errcode = 'invalid_parameter_value';
+  end if;
+  perform public.aanvraag_slot(markeer_klant_gecontacteerd.aanvraag_id);
+  if not exists (
+    select 1
+    from public.aanvragen as a
+    where a.id = markeer_klant_gecontacteerd.aanvraag_id
+  ) then
+    raise exception 'Aanvraag bestaat niet.'
+      using errcode = 'no_data_found';
+  end if;
+
+  insert into public.logboek (actie, aanvraag_id, details)
+  values (
+    'klant_gecontacteerd',
+    markeer_klant_gecontacteerd.aanvraag_id,
+    jsonb_build_object('kanaal', markeer_klant_gecontacteerd.kanaal)
+  )
+  returning tijd into moment;
+  return moment;
+end;
+$$;
+
 -- Rechten ---------------------------------------------------------------------
 
 revoke all on function
+  public.markeer_maand_met_bijdragen(),
   public.bewaak_opgeruimde_maand(),
   public.maand_begin(date),
   public.maand_einde(date),
@@ -661,6 +763,12 @@ to service_role;
 grant execute on function
   public.verwijder_aanvraag_avg(text, jsonb),
   public.mag_bijlagen_wissen(text)
+to authenticated;
+
+-- markeer_klant_gecontacteerd is vervangen; de rechten blijven zoals ze waren.
+revoke all on function public.markeer_klant_gecontacteerd(text, text)
+from public, anon, authenticated, service_role;
+grant execute on function public.markeer_klant_gecontacteerd(text, text)
 to authenticated;
 
 -- Schemaversie -----------------------------------------------------------------

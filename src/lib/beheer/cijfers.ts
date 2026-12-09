@@ -310,11 +310,25 @@ export function berekenBijdrage(
   reacties: readonly CijferReactie[],
   nu: Date,
 ): CijferBijdrage {
-  const oordeel = beoordeelReactie(
-    new Date(rij.ontvangen),
-    eersteReacties([rij], reacties).get(rij.id),
-    nu,
-  );
+  const bijdrage: CijferBijdrage & { eerste_reactie?: string | null } =
+    bijdrageVoorVerwijderen(rij, reacties, nu);
+  delete bijdrage.eerste_reactie;
+  return bijdrage;
+}
+
+/**
+ * De bijdrage zoals de verwijder-RPC's hem verwachten: plus het eerste
+ * vastgelegde contact dat de site zag (ISO, of null). De database vergelijkt
+ * dat onder het slot met het logboek en weigert bij verschil (er is net
+ * contact vastgelegd); het wordt niet bewaard.
+ */
+export function bijdrageVoorVerwijderen(
+  rij: CijferAanvraag,
+  reacties: readonly CijferReactie[],
+  nu: Date,
+): CijferBijdrage & { eerste_reactie: string | null } {
+  const eerste = eersteReacties([rij], reacties).get(rij.id);
+  const oordeel = beoordeelReactie(new Date(rij.ontvangen), eerste, nu);
   return {
     maand: `${maandVan(rij.ontvangen)}-01`,
     categorie: rij.categorie,
@@ -327,6 +341,7 @@ export function berekenBijdrage(
       oordeel.werktijdMs === null
         ? null
         : Math.round(oordeel.werktijdMs / 60_000),
+    eerste_reactie: eerste?.toISOString() ?? null,
   };
 }
 

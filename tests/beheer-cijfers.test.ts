@@ -12,6 +12,7 @@ import {
   beoordeelReactie,
   berekenBijdrage,
   berekenCijfers,
+  bijdrageVoorVerwijderen,
   berekenKlikken,
   conversie,
   doelPerMaand,
@@ -524,6 +525,12 @@ describe("berekenCijfers", () => {
       reactie: "te-laat",
       reactie_werktijd_minuten: 25 * 60 + 1,
     });
+    // Voor de verwijder-RPC: plus het eerste contact (ter controle).
+    expect(bijdrageVoorVerwijderen(a, reacties, nu).eerste_reactie).toBe(
+      "2026-11-02T09:00:30.000Z",
+    );
+    expect(bijdrageVoorVerwijderen(b, [], nu).eerste_reactie).toBeNull();
+    expect(berekenBijdrage(b, [], nu)).not.toHaveProperty("eerste_reactie");
     expect(berekenBijdrage(b, [], nu)).toMatchObject({
       maand: "2026-11-01",
       reactie: "te-laat-zonder",

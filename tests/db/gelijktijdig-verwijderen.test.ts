@@ -16,12 +16,13 @@ import { maandVan } from "@/lib/beheer/cijfers";
 
 import { aanvraagRij, jwtClaims, verbind } from "./hulp";
 
-const ids = [1, 2, 3, 4].map(
+const ids = [1, 2, 3, 4, 5, 6].map(
   () => `gelijktijdig-${randomBytes(6).toString("hex")}`,
 );
 
 let a: Client;
 let b: Client;
+let pidA: number | undefined;
 let pidB: number | undefined;
 
 beforeAll(async () => {
@@ -31,6 +32,10 @@ beforeAll(async () => {
     "select pg_backend_pid() as pid",
   );
   pidB = rows[0]?.pid;
+  const { rows: rijenA } = await a.query<{ pid: number }>(
+    "select pg_backend_pid() as pid",
+  );
+  pidA = rijenA[0]?.pid;
 });
 
 afterAll(async () => {
@@ -52,10 +57,11 @@ afterAll(async () => {
   }
 });
 
-/** De rij voor importeer_aanvraag, met een ontvangst van gisteren. */
+/** De rij voor importeer_aanvraag, met een ontvangst van een minuut geleden. */
 function rij(id: string) {
   const basis = aanvraagRij(id);
-  const ontvangen = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  // Net ontvangen (lopende maand): verwijderen mag dan zonder bijdrage.
+  const ontvangen = new Date(Date.now() - 60 * 1000).toISOString();
   const record = { ...JSON.parse(basis.record), ontvangen };
   return JSON.stringify({
     id,
@@ -73,11 +79,12 @@ function rij(id: string) {
   });
 }
 
-/** Wacht tot verbinding B op een slot wacht. */
-async function wachtTotBWacht(): Promise<boolean> {
-  const pid = pidB;
+/** Wacht tot verbinding B (of de verbinding met `pid`) op een slot wacht. */
+async function wachtTotBWacht(
+  pid: number | undefined = pidB,
+): Promise<boolean> {
   for (let poging = 0; poging < 100; poging += 1) {
-    const stand = await a.query<{ wacht: boolean }>(
+    const stand = await (pid === pidA ? b : a).query<{ wacht: boolean }>(
       `select wait_event_type = 'Lock' as wacht
        from pg_stat_activity where pid = $1`,
       [pid],
@@ -170,6 +177,7 @@ it("laat een AVG-verwijdering wachten op een lopende import, en verwijdert daarn
     grote_klus: false,
     reactie: "binnen-termijn",
     reactie_werktijd_minuten: null,
+    eerste_reactie: null,
   });
   const verwijderB = b
     .query<{ was: boolean }>(
@@ -228,6 +236,7 @@ it("cijfer_gegevens telt een aanvraag die tegelijk wordt verwijderd precies éé
       grote_klus: false,
       reactie: "te-laat-zonder",
       reactie_werktijd_minuten: null,
+      eerste_reactie: null,
     }),
   ]);
   // Eén momentopname: de rij nog wel, de bijdrage nog niet.
@@ -235,4 +244,85 @@ it("cijfer_gegevens telt een aanvraag die tegelijk wordt verwijderd precies éé
   await b.query("commit");
   // Daarna: de bijdrage wel, de rij niet. Samen altijd één.
   expect(await tel()).toEqual({ aanvragen: 0, bijdragen: 1 });
+});
+
+it("weigert een verwijdering als er tijdens het wachten contact is vastgelegd", async () => {
+  const id = ids[4] ?? "";
+  const ontvangen = JSON.parse(rij(id)).ontvangen as string;
+  await a.query("select public.importeer_aanvraag($1::jsonb, '[]'::jsonb)", [
+    rij(id),
+  ]);
+  // B legt contact vast onder het slot (zoals markeer_klant_gecontacteerd).
+  await b.query("begin");
+  await b.query("select set_config('request.jwt.claims', $1, true)", [
+    JSON.stringify({ sub: "00000000-0000-4000-8000-0000000000bb" }),
+  ]);
+  await b.query("select public.aanvraag_slot($1)", [id]);
+  await b.query(
+    `insert into public.logboek (actie, aanvraag_id, details)
+     values ('klant_gecontacteerd', $1, '{"kanaal": "telefoon"}')`,
+    [id],
+  );
+  // A verwijdert met de bijdrage zoals de site hem zag: nog geen contact.
+  const verwijderA = a
+    .query("select public.verwijder_aanvraag($1, $2::jsonb)", [
+      id,
+      JSON.stringify({
+        maand: `${maandVan(ontvangen)}-01`,
+        categorie: "gevelreclame",
+        dienst: null,
+        status: "nieuw",
+        verdacht: false,
+        grote_klus: false,
+        reactie: "binnen-termijn",
+        reactie_werktijd_minuten: null,
+        eerste_reactie: null,
+      }),
+    ])
+    .then(
+      () => "verwijderd",
+      (fout: { code?: string }) => fout.code,
+    );
+  expect(await wachtTotBWacht(pidA)).toBe(true);
+  await b.query("commit");
+  // check_violation: de site meldt "net gewijzigd".
+  expect(await verwijderA).toBe("23514");
+  const { rows } = await a.query(
+    "select id from public.aanvragen where id = $1",
+    [id],
+  );
+  expect(rows).toHaveLength(1);
+});
+
+it("laat markeer_klant_gecontacteerd wachten op het slot van een verwijdering", async () => {
+  const id = ids[5] ?? "";
+  await a.query("select public.importeer_aanvraag($1::jsonb, '[]'::jsonb)", [
+    rij(id),
+  ]);
+  const medewerker = "00000000-0000-4000-8000-0000000000cc";
+  // B houdt het slot vast (zoals een lopende verwijdering).
+  await b.query("begin");
+  await b.query("select public.aanvraag_slot($1)", [id]);
+  // A: een medewerker (alleen in deze transactie) legt contact vast.
+  await a.query("begin");
+  await a.query("insert into auth.users (id, email) values ($1, $2)", [
+    medewerker,
+    "gelijktijdig-medewerker@example.com",
+  ]);
+  await a.query(
+    "insert into public.beheerders (user_id, naam, rol) values ($1, 'Medewerker', 'medewerker')",
+    [medewerker],
+  );
+  await a.query("set local role authenticated");
+  await a.query("select set_config('request.jwt.claims', $1, true)", [
+    JSON.stringify(jwtClaims(medewerker, "authenticated")),
+  ]);
+  const contactA = a.query(
+    "select public.markeer_klant_gecontacteerd($1, 'telefoon')",
+    [id],
+  );
+  expect(await wachtTotBWacht(pidA)).toBe(true);
+  await b.query("rollback");
+  await contactA;
+  await a.query("rollback");
 });

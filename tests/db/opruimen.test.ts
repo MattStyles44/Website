@@ -301,6 +301,7 @@ function bijdrage(deel: Record<string, unknown> = {}) {
     grote_klus: false,
     reactie: "te-laat-zonder",
     reactie_werktijd_minuten: null,
+    eerste_reactie: null,
     ...deel,
   });
 }
@@ -455,20 +456,135 @@ describe("bijdragen aan de maandcijfers", () => {
     });
   });
 
-  it("verwijdert zonder bijdrage alleen als de maand nog niet is vastgelegd", async () => {
+  it("verwijdert zonder bijdrage alleen in de lopende maand", async () => {
     await terug(db, async () => {
       await db.query("delete from public.verwijderde_bijdragen");
+      // Juli 2024 is voorbij, ook zonder rij in maandcijfers.
       await aanvraag("bijdrage-00004", "2024-07-05T08:00:00Z");
-      await aanvraag("bijdrage-00005", "2024-09-05T08:00:00Z");
-      await legVast(maand, "2024-08-01T00:00:00Z");
       await expect(verwijder("bijdrage-00004", null)).rejects.toThrow(
-        /al vastgelegd; geef de bijdrage mee/,
+        /is voorbij; geef de bijdrage mee/,
       );
       expect(await bestaatAanvraag("bijdrage-00004")).toBe(true);
-      // September staat niet in maandcijfers: geen totaal om te beschermen.
+      // De lopende maand is nog nooit vastgelegd.
+      const { rows } = await db.query<{ nu: Date }>("select now() as nu");
+      await aanvraag(
+        "bijdrage-00005",
+        (rows[0]?.nu ?? new Date()).toISOString(),
+      );
       await verwijder("bijdrage-00005", null);
       expect(await bestaatAanvraag("bijdrage-00005")).toBe(false);
       expect(await bijdragen()).toEqual([]);
+    });
+  });
+
+  it("vergelijkt het eerste contact dat de site zag met het logboek", async () => {
+    await terug(db, async () => {
+      await aanvraag("bijdrage-00006", "2024-07-05T08:00:00Z");
+      // Contact vastgelegd door een beheerder (wie gezet), nu.
+      await db.query("select set_config('request.jwt.claims', $1, true)", [
+        JSON.stringify({ sub: gebruikers.medewerker }),
+      ]);
+      await db.query(
+        `insert into public.logboek (actie, aanvraag_id, details)
+         values ('klant_gecontacteerd', 'bijdrage-00006', '{"kanaal": "telefoon"}')`,
+      );
+      await db.query("select set_config('request.jwt.claims', '', true)");
+      const { rows } = await db.query<{ tijd: Date }>(
+        "select tijd from public.logboek where aanvraag_id = 'bijdrage-00006'",
+      );
+      const tijd = rows[0]?.tijd.toISOString() ?? "";
+      const basis = {
+        maand,
+        dienst: null,
+        reactie: "te-laat",
+        reactie_werktijd_minuten: 1,
+      };
+      for (const [eerste, fout] of [
+        [null, true], // de site zag nog geen contact
+        ["2020-01-01T00:00:00.000Z", true],
+        ["geen tijd", true],
+        [tijd, false],
+      ] as const) {
+        const mee = bijdrage({ ...basis, eerste_reactie: eerste });
+        if (fout) {
+          await expect(verwijder("bijdrage-00006", mee)).rejects.toThrow(
+            /past niet bij de aanvraag/,
+          );
+        } else {
+          await verwijder("bijdrage-00006", mee);
+        }
+      }
+      expect(await bestaatAanvraag("bijdrage-00006")).toBe(false);
+    });
+  });
+
+  it("eist het veld eerste_reactie in de bijdrage", async () => {
+    await terug(db, async () => {
+      await aanvraag("bijdrage-00007", "2024-07-05T08:00:00Z");
+      const zonder = JSON.parse(bijdrage({ maand, dienst: null })) as Record<
+        string,
+        unknown
+      >;
+      delete zonder.eerste_reactie;
+      for (const mee of [zonder, { ...zonder, eerste_reactie: 5 }]) {
+        await expect(
+          verwijder("bijdrage-00007", JSON.stringify(mee)),
+        ).rejects.toThrow(/past niet bij de aanvraag/);
+      }
+    });
+  });
+
+  it("bevriest een maand die wordt vastgelegd terwijl er al bijdragen zijn", async () => {
+    await terug(db, async () => {
+      await db.query("delete from public.verwijderde_bijdragen");
+      await db.query(
+        `insert into public.verwijderde_bijdragen
+           (maand, categorie, status, verdacht, grote_klus, reactie)
+         values ('2024-07-01', 'gevelreclame', 'nieuw', false, false, 'te-laat-zonder')`,
+      );
+      const leg = (m: string) =>
+        alsBlijvend("service_role", undefined, () =>
+          db.query(
+            `insert into public.maandcijfers
+               (maand, aanvragen, grote_klussen, spam, gewonnen, verloren, open,
+                reactie_op_tijd, reactie_beoordeeld)
+             values ($1, 1, 0, 0, 0, 0, 1, 0, 0)`,
+            [m],
+          ),
+        );
+      await leg("2024-07-01");
+      await leg("2024-08-01");
+      const { rows } = await db.query(
+        `select to_char(maand, 'YYYY-MM-DD') as maand, bevroren is not null as bevroren
+         from public.maandcijfers where maand in ('2024-07-01', '2024-08-01')
+         order by maand`,
+      );
+      expect(rows).toEqual([
+        { maand: "2024-07-01", bevroren: true },
+        { maand: "2024-08-01", bevroren: false },
+      ]);
+    });
+  });
+
+  it("laat een verlopen, bevroren maand die nog niet definitief is gewoon vastleggen", async () => {
+    await terug(db, async () => {
+      // Vastgelegd vóór het einde van de maand: niet definitief.
+      await legVast(maand, "2024-07-20T00:00:00Z");
+      await db.query(
+        "update public.maandcijfers set bevroren = now() where maand = $1",
+        [maand],
+      );
+      await alsBlijvend("service_role", undefined, () =>
+        db.query(
+          "update public.maandcijfers set aanvragen = 7, vastgelegd = now() where maand = $1",
+          [maand],
+        ),
+      );
+      const { rows } = await db.query(
+        "select aanvragen from public.maandcijfers where maand = $1",
+        [maand],
+      );
+      expect(rows).toEqual([{ aanvragen: 7 }]);
     });
   });
 
