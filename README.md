@@ -828,7 +828,7 @@ of `npm run supabase:sync`, in this order:
      not completely expired, and a month without a `maandcijfers` row whose
      `vastgelegd` lies at or after the end of the month. Chosen to refuse
      rather than record in SQL: the calculation (working days, first
-     response) lives in TypeScript, and a second copy in SQL could drift.
+     response) has one source, in TypeScript.
      The server records a missing month just before; if that fails, the
      month simply stays until the next day.
    - It locks the `maandcijfers` row and deletes every request through the
@@ -881,35 +881,64 @@ all 2 hours after start-up. The reason is in the server log
 
 ### One delete route, and exact monthly totals
 
-Every deletion (`verwijder_aanvraag` by the server, `ruim_maand_op` for the
-clean-up, `verwijder_aanvraag_avg` by an owner) goes through
-`verwijder_aanvraag_via(aanvraag, actie)`: security definer, executable by
-nobody directly (not even `service_role`). Under the per-id lock and with
-the row locked (`select … for update`) it, in one transaction:
+Every deletion (`verwijder_aanvraag` for scripts and tests,
+`ruim_maand_op` for the clean-up, `verwijder_aanvraag_avg` by an owner)
+goes through `verwijder_aanvraag_via(aanvraag, actie, bijdrage)`: security
+definer, executable by nobody directly (not even `service_role`). Under the
+per-id lock and with the row locked (`select … for update`) it, in one
+transaction:
 
-1. stores the **anonymous contribution** of the request in
+1. stores the **anonymous contribution** (`bijdrage`) of the request in
    `verwijderde_bijdragen`: month, category, service, status, spam, large
-   job, the response outcome and the response time in working time. No
-   request number, no timestamp, no personal data. Only `service_role` can
-   read it; nobody can write it directly;
-2. marks the month in `maandcijfers` as `bevroren` (a flag only: "requests
-   were deleted in this month"; it blocks nothing; the server cannot set or
-   clear it);
+   job, the response outcome and the response time in whole minutes of
+   working time. No request number, no timestamp, no personal data, a
+   random `uuid` as key. Only `service_role` can read it; nobody can write
+   it directly;
+2. marks the month in `maandcijfers` as `bevroren` (a flag: "requests were
+   deleted in this month"; the server cannot set or clear it);
 3. writes the tombstone, deletes the request (attachments rows and notes by
    cascade) and writes the log entry.
 
-The response outcome is computed at deletion with `werktijd()` and
-`termijn_einde()`, SQL copies of `werktijdMs()` and `termijnEinde()` in
-`src/lib/beheer/cijfers.ts`; `test:db` compares them on the clock changes
-and 29 February. A request deleted while its response deadline was still
-running counts as "binnen termijn" (not judged), as it was at that moment.
+**One source for the rules:** the site computes the contribution in
+TypeScript (`berekenBijdrage()` in `src/lib/beheer/cijfers.ts`, the same
+first-response and working-day rules as the page) and passes it. The
+database only checks its form (known statuses and outcomes, minutes a
+non-negative integer exactly when there was a response) and that it matches
+the locked row (month, category, service, status, spam, large job);
+otherwise it refuses (`check_violation`; the GDPR action then says the
+request just changed). A contact recorded between reading and deleting is
+not detected (a matter of seconds). When is it required?
 
-`legMaandcijfersVast()` adds the contributions of the months it records to
-the remaining requests (`berekenCijfers({ …, bijdragen })`, the same code as
-the page). So a recorded month does not go down because of a deletion, and
-later status changes of the remaining requests still count (no frozen
-maximum). The live page and the CSV (admin session) cover only the requests
-that still exist.
+- `verwijder_aanvraag_avg`: always.
+- `verwijder_aanvraag` (scripts, tests): only when the month is already in
+  `maandcijfers`; without a recorded total there is nothing to protect.
+  The site itself never calls it.
+- `ruim_maand_op`: not needed. The month is final, outside the window that
+  is recorded daily, and from then on locked: a trigger refuses any change
+  of the counts of a month that is expired and `bevroren` (it would go
+  down, its requests are gone).
+
+**One snapshot:** `legMaandcijfersVast()` reads requests, responses,
+contributions and clicks with one RPC, `cijfer_gegevens(van, tot, acties)`
+(one SQL statement, so one snapshot), and adds the contributions to the
+remaining requests (`berekenCijfers({ …, bijdragen })`, the same code as
+the page). A GDPR deletion running at the same time therefore counts
+exactly once, as a row or as a contribution (tested with two connections).
+So a recorded month does not go down because of a deletion, and later
+status changes of the remaining requests still count.
+
+**Data minimisation:** `ruim_hulptabellen_op()` deletes contributions as
+soon as their month is expired and final (nobody recalculates it after
+that).
+
+**On `/beheer/cijfers`:** a closed month that is `bevroren` is shown from
+`maandcijfers` (marked "vastgelegd"), also within the retention period: the
+live calculation no longer sees the deleted request, the recorded row
+counts its contribution. Chosen over an aggregate of the contributions for
+admins: one source for the monthly totals and no extra access to that
+table. Drawback: such a month can lag one day behind status changes (it is
+recorded daily). Other months stay live. Per service, status, response
+time and the CSV cover only the requests that still exist.
 
 ### Deleting on request (GDPR)
 
@@ -1017,15 +1046,19 @@ first, errors, batches, the disk, the status, the lock and the timer;
 `tests/beheer-avg.test.ts`: the action refuses without owner before
 Supabase, needs the checkbox, never uses the secret key, deletes disk copy
 and files, fewer removed files means "partly", path safety;
-`tests/beheer-cijfers.test.ts`: contributions count like requests; `tests/privacy.test.ts`; health), `npm run test:db`
+`tests/beheer-cijfers.test.ts`: contributions count like requests,
+`berekenBijdrage` in minutes; `tests/beheer-maandcijfers.test.ts`: one RPC,
+a frozen closed month from `maandcijfers` on the page; `tests/privacy.test.ts`; health), `npm run test:db`
 (`tests/db/opruimen.test.ts`: refuses without final totals, only whole
 expired months, month boundaries (clock change, 29 February), tombstones
-and log, the contributions of every delete route, `werktijd()` and
-`termijn_einde()` equal to TypeScript, rights (also: the server cannot
+and log, contributions checked against the row (every refusal), required
+or not per route, cleaned up when expired and final, `cijfer_gegevens`,
+a cleaned-up month is locked, rights (also: the server cannot
 call the delete route directly), the GDPR function only for an owner with
 aal2, the storage policy, tombstones and codes;
 `tests/db/gelijktijdig-verwijderen.test.ts`: a GDPR deletion waits for a
-running import), `npm run test:supabase` (`tests/supabase/opruimen-avg.test.ts`:
+running import; `cijfer_gegevens` counts a request deleted at the same time
+exactly once), `npm run test:supabase` (`tests/supabase/opruimen-avg.test.ts`:
 a real clean-up with files and old orphan uploads, GDPR deletion with an
 owner's session, an owner cannot remove files of an existing request
 through the Storage API, totals do not go down, the sync puts nothing
