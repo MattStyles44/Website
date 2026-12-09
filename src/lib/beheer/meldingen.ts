@@ -159,7 +159,7 @@ export const meldingen = {
     "De aanvraag is verwijderd, met de bijlagen, de notities en de kopie op de server. De maandtotalen blijven staan.",
   ),
   "aanvraag-verwijderd-deels": gelukt(
-    "De aanvraag is verwijderd. Een deel van de bestanden kon nog niet worden weggehaald; dat gebeurt vanzelf bij het dagelijkse opruimen.",
+    "De aanvraag is verwijderd. Niet alle bestanden in de opslag of op de server konden meteen worden weggehaald; de rest verdwijnt vanzelf bij het opruimen van vannacht.",
   ),
   "download-mislukt": fout(
     "Het bestand kon niet worden opgehaald. Probeer het opnieuw.",

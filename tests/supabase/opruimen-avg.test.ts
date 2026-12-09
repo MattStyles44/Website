@@ -317,6 +317,17 @@ describe("verwijderen op verzoek (AVG)", () => {
     expect(await bestanden(id)).toEqual(["bijlage-1.pdf"]);
   });
 
+  it("laat een eigenaar via de Storage API geen bestanden van een bestaande aanvraag wissen", async () => {
+    const id = await zet(new Date());
+    const alsEigenaar = await volledig(eigenaar);
+    const { data, error } = await alsEigenaar.storage
+      .from("bijlagen")
+      .remove([`${id}/bijlage-1.pdf`]);
+    // De policy laat niets door: geen fout, maar ook niets verwijderd.
+    expect(error === null ? (data ?? []) : []).toEqual([]);
+    expect(await bestanden(id)).toEqual(["bijlage-1.pdf"]);
+  });
+
   it("verwijdert voor de eigenaar: database, bucket en logboek; de maand daalt niet", async () => {
     const ontvangen = new Date(`${vorigeMaand}-10T10:00:00Z`);
     const id = await zet(ontvangen);

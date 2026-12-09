@@ -297,7 +297,7 @@ describe("verwijderen als eigenaar", () => {
       resultaten: [
         { data: [{ opslagpad: `${aanvraag}/bijlage-1.pdf` }], error: null },
         { data: true, error: null },
-        { data: [], error: null },
+        { data: [{ name: `${aanvraag}/bijlage-1.pdf` }], error: null },
       ],
     });
     expect(await doorgestuurdNaar(verwijder())).toBe(
@@ -325,6 +325,28 @@ describe("verwijderen als eigenaar", () => {
     expect(await doorgestuurdNaar(verwijder())).toBe(
       "/beheer/aanvragen?melding=aanvraag-verwijderd-deels",
     );
+  });
+
+  it("haalt de opslag minder bestanden weg dan gevraagd, dan deels", async () => {
+    client = maakClient({
+      ...eigenaar,
+      resultaten: [
+        {
+          data: [
+            { opslagpad: `${aanvraag}/bijlage-1.pdf` },
+            { opslagpad: `${aanvraag}/bijlage-2.png` },
+          ],
+          error: null,
+        },
+        { data: true, error: null },
+        // Geen fout, maar maar één van de twee verwijderd.
+        { data: [{ name: `${aanvraag}/bijlage-1.pdf` }], error: null },
+      ],
+    });
+    expect(await doorgestuurdNaar(verwijder())).toBe(
+      "/beheer/aanvragen?melding=aanvraag-verwijderd-deels",
+    );
+    expect(client.verwijderdePaden).toHaveLength(2);
   });
 
   it("bestond hij niet (meer), dan die melding", async () => {

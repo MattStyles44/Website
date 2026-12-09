@@ -543,8 +543,8 @@ export type AvgVerwijdering =
  * 2. `verwijder_aanvraag_avg()` met de JWT van de eigenaar: de database
  *    controleert zelf of het een actieve eigenaar met MFA is, schrijft de
  *    tombstone, verwijdert de aanvraag (met bijlage-rijen en notities),
- *    logt `aanvraag_verwijderd_avg` op naam van de eigenaar en bevriest de
- *    maandcijfers van die maand (de totalen gaan niet omlaag);
+ *    logt `aanvraag_verwijderd_avg` op naam van de eigenaar en bewaart de
+ *    anonieme bijdrage aan de maandcijfers (de totalen gaan niet omlaag);
  * 3. de bestanden in de bucket, met dezelfde JWT (een policy staat dat
  *    alleen een eigenaar toe, en alleen voor een verwijderde aanvraag);
  * 4. de kopie op schijf (DATA_DIR): de map met aanvraag.json en bijlagen.
@@ -587,12 +587,19 @@ export async function verwijderAanvraagAvg(
   let compleet = true;
   const paden = (bijlagen ?? []).map((bijlage) => bijlage.opslagpad);
   if (paden.length > 0) {
-    const { error: weg } = await client.storage
+    const { data: weg, error: wegFout } = await client.storage
       .from(bijlagenBucket)
       .remove(paden);
-    if (weg) {
+    if (wegFout) {
       console.error(
-        `Beheer: bestanden van ${id} niet uit de opslag gehaald (${weg.message}); het dagelijkse opruimen doet het alsnog.`,
+        `Beheer: bestanden van ${id} niet uit de opslag gehaald (${wegFout.message}); het dagelijkse opruimen doet het alsnog.`,
+      );
+      compleet = false;
+    } else if ((weg?.length ?? 0) !== paden.length) {
+      // De opslag geeft de verwijderde bestanden terug. Zonder fout maar met
+      // minder (bijv. de policy weigerde stil): ook dan nog niet compleet.
+      console.error(
+        `Beheer: ${weg?.length ?? 0} van de ${paden.length} bestanden van ${id} uit de opslag gehaald; het dagelijkse opruimen doet de rest.`,
       );
       compleet = false;
     }
