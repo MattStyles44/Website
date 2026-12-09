@@ -24,6 +24,12 @@ import {
 const run = `avg${Date.now().toString(36)}`;
 
 let eigenaar: Account;
+/**
+ * Een tweede eigenaar voor de test zonder vinkje: een code uit de code-app
+ * werkt maar één keer, dus direct opnieuw inloggen met hetzelfde account
+ * moet wachten op de volgende code (tot 30 seconden).
+ */
+let tweedeEigenaar: Account;
 let medewerker: Account;
 let klant: TestAanvraag;
 let ander: TestAanvraag;
@@ -49,6 +55,11 @@ const vorige = vorigeMaand();
 test.beforeAll(async () => {
   eigenaar = await maakAccount({
     naam: "Eva Eigenaar",
+    rol: "eigenaar",
+    codeApp: true,
+  });
+  tweedeEigenaar = await maakAccount({
+    naam: "Erik Eigenaar",
     rol: "eigenaar",
     codeApp: true,
   });
@@ -140,7 +151,7 @@ test("eigenaar verwijdert een aanvraag op verzoek, met bevestiging", async ({
 test("zonder vinkje stuurt de server terug naar de bevestiging", async ({
   page,
 }) => {
-  await logVolledigIn(page, eigenaar);
+  await logVolledigIn(page, tweedeEigenaar);
   await page.goto(`/beheer/aanvragen/${ander.id}?verwijderen=bevestigen`);
   const formulier = page.getByRole("form", {
     name: "Aanvraag verwijderen op verzoek van de klant",
