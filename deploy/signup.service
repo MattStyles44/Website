@@ -20,12 +20,16 @@ Group=signup
 # De actieve versie: een symlink naar releases/<versie> (deploy/deploy.sh).
 # systemd volgt de link bij het starten, dus een herstart pakt de nieuwe versie.
 WorkingDirectory=/srv/signup/current
-# Alle instellingen (zie .env.example), alleen leesbaar voor root en signup.
+# Alle instellingen (voorbeeld: deploy/signup.env.example), alleen leesbaar
+# voor root en signup.
 EnvironmentFile=/etc/signup/signup.env
-Environment=NODE_ENV=production
 Environment=NEXT_TELEMETRY_DISABLED=1
 # Rechtstreeks node, niet via npm: dan krijgt Next.js zelf het stopsignaal.
-ExecStart=/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
+# NODE_ENV in de opdracht zelf, via env: een NODE_ENV in het
+# instellingenbestand (EnvironmentFile wint van Environment=) kan zo nooit
+# development worden. Dat zou de beheercookies zonder Secure zetten en de
+# site niet als productie laten gelden.
+ExecStart=/usr/bin/env NODE_ENV=production /usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
 
 # Netjes stoppen: bij SIGTERM rondt Next.js lopende verzoeken en werk in
 # after() af (de kopie naar Supabase, het tellen van een klik) en stopt dan

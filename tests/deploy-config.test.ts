@@ -5,10 +5,19 @@
  * bezoeker (IP_HEADER), geen cache op /beheer en /api, compressie, dezelfde
  * poort, netjes stoppen voor after(), en de volgorde van de deploy.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { nextConfig } from "../next.config";
 
@@ -18,6 +27,7 @@ const caddy = lees("Caddyfile");
 const dienst = lees("signup.service");
 const deploy = lees("deploy.sh");
 const migraties = lees("migraties.sh");
+const serverVoorbeeld = lees("signup.env.example");
 
 /** Regels zonder commentaar (Caddy en systemd gebruiken allebei #). */
 function zonderCommentaar(tekst: string): string {
@@ -119,10 +129,17 @@ describe("systemd-dienst", () => {
 
   it("start next start alleen op localhost, rechtstreeks met node", () => {
     expect(actief).toMatch(
-      /^ExecStart=\/usr\/bin\/node node_modules\/next\/dist\/bin\/next start --hostname 127\.0\.0\.1 --port \d+$/m,
+      /^ExecStart=\/usr\/bin\/env NODE_ENV=production \/usr\/bin\/node node_modules\/next\/dist\/bin\/next start --hostname 127\.0\.0\.1 --port \d+$/m,
     );
     expect(actief).toContain("WorkingDirectory=/srv/signup/current");
-    expect(actief).toContain("Environment=NODE_ENV=production");
+  });
+
+  it("NODE_ENV is niet te overschrijven met het instellingenbestand", () => {
+    // EnvironmentFile wint van Environment=; daarom staat NODE_ENV in de
+    // opdracht zelf, en nergens als Environment=.
+    expect(actief).not.toMatch(/^Environment=NODE_ENV/m);
+    expect(actief).toMatch(/^ExecStart=\/usr\/bin\/env NODE_ENV=production /m);
+    expect(serverVoorbeeld).not.toMatch(/^NODE_ENV=/m);
   });
 
   it("stopt netjes, zodat after()-werk afrondt", () => {
@@ -160,18 +177,58 @@ describe("deployscript", () => {
     expect(migraties).toContain("set -euo pipefail");
   });
 
-  it("bouwt, controleert het schema, wisselt en wacht dan op health", () => {
+  it("voert het script van de opgehaalde versie uit, niet dat van de checkout", () => {
     const volgorde = [
-      '. "$ENV_BESTAND"',
-      "npm ci --include=dev",
+      'git -C "$BASIS/repo" archive "$COMMIT"',
+      'exec "$RELEASE/deploy/deploy.sh"',
+      'RELEASE="$SIGNUP_DEPLOY_RELEASE"',
+    ].map(plek);
+    expect(volgorde).toEqual([...volgorde].sort((a, b) => a - b));
+    expect(actief).toContain('if [[ -z "${SIGNUP_DEPLOY_RELEASE:-}" ]]');
+  });
+
+  it("accepteert alleen origin/<branch> of een volledige SHA", () => {
+    expect(actief).toContain(
+      '[[ ! "$REF" =~ ^origin/[A-Za-z0-9._/-]+$ && ! "$REF" =~ ^[0-9a-f]{40}$ ]]',
+    );
+  });
+
+  it("installeert zonder instellingen, leest ze zonder source, en wisselt pas na de controles", () => {
+    const volgorde = [
+      "npm ci --include=dev --ignore-scripts",
+      'lees_env_bestand "$ENV_BESTAND"',
       "npm run build",
       "npm run --silent supabase:schema",
-      'mv -Tf "$BASIS/current.nieuw" "$BASIS/current"',
-      'sudo systemctl restart "$DIENST"',
-      "/api/health",
+      'wissel_naar "$RELEASE"',
+      "gewisseld=true",
+      '\nsudo systemctl restart "$DIENST"\n',
+      "wacht_op_health || stop",
+      'touch "$RELEASE/$OK_MARKERING"',
       "npm run --silent rooktest",
     ].map(plek);
     expect(volgorde).toEqual([...volgorde].sort((a, b) => a - b));
+    // Het instellingenbestand wordt nooit door bash uitgevoerd.
+    expect(actief).not.toMatch(/(^|\s)(\.|source)\s+"?\$ENV_BESTAND/m);
+  });
+
+  it("rolt terug bij een fout na het wisselen, en ruimt anders de halve release op", () => {
+    expect(actief).toContain("trap bij_afloop EXIT");
+    // Alleen een echte symlink als vorige versie (geen lus bij de eerste deploy).
+    expect(actief).toMatch(
+      /if \[\[ -L "\$BASIS\/current" \]\]; then\n\s+VORIGE="\$\(readlink -f "\$BASIS\/current"\)"/,
+    );
+    // Na het terugzetten ook op health wachten, en luid melden als dat faalt.
+    expect(actief).toContain(
+      'if sudo systemctl restart "$DIENST" && wacht_op_health; then',
+    );
+    expect(actief).toContain("OOK DE VORIGE VERSIE REAGEERT NIET");
+    expect(actief).not.toContain("9>&-");
+  });
+
+  it("telt alleen gezonde releases bij de laatste 3", () => {
+    expect(actief).toContain(
+      'if [[ -f "$map/$OK_MARKERING" && $gezond -lt $BEWAREN ]]',
+    );
   });
 
   it("controleert na de migraties precies de versie van de code", () => {
@@ -180,11 +237,99 @@ describe("deployscript", () => {
       zonder.indexOf("supabase db push\n"),
     );
     expect(zonder).toContain("npm run --silent supabase:schema -- --gelijk");
+    expect(zonder).toContain("node_modules/.package-lock.json");
   });
 
   it("de scripts zijn uitvoerbaar", () => {
     for (const naam of ["deploy.sh", "migraties.sh"]) {
       expect(statSync(path.join(map, naam)).mode & 0o111).not.toBe(0);
+    }
+  });
+});
+
+describe("instellingen van de server lezen (deploy/env-lezen.sh)", () => {
+  const voorbeeldPad = path.join(map, "signup.env.example");
+  const tijdelijk = mkdtempSync(path.join(tmpdir(), "signup-env-"));
+  afterAll(() => rmSync(tijdelijk, { recursive: true, force: true }));
+
+  /** Leest een bestand zoals deploy.sh en geeft de variabelen of de fout. */
+  function leesEnv(inhoud: string): { ok: boolean; uit: string } {
+    const bestand = path.join(tijdelijk, `env-${Math.random()}`);
+    writeFileSync(bestand, inhoud);
+    const script = `. "${path.join(map, "env-lezen.sh")}"; lees_env_bestand "$1" "$2" && env`;
+    const uitkomst = spawnSync(
+      "bash",
+      ["-c", script, "bash", bestand, voorbeeldPad],
+      {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      },
+    );
+    return {
+      ok: uitkomst.status === 0,
+      uit: `${uitkomst.stdout}${uitkomst.stderr}`,
+    };
+  }
+
+  it("leest het voorbeeld voor de server zelf", () => {
+    const { ok, uit } = leesEnv(serverVoorbeeld);
+    expect(ok, uit).toBe(true);
+    expect(uit).toContain("APP_NAME=SignUp Reclame\n");
+    expect(uit).toContain("APP_URL=https://www.sign-up.nl\n");
+  });
+
+  it("noemt dezelfde instellingen als .env.example, zonder NODE_ENV", () => {
+    const namen = (tekst: string) =>
+      [...tekst.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)]
+        .map((treffer) => treffer[1])
+        .sort();
+    const algemeen = readFileSync(
+      path.join(__dirname, "..", ".env.example"),
+      "utf8",
+    );
+    expect(namen(serverVoorbeeld)).toEqual(
+      namen(algemeen).filter((naam) => naam !== "NODE_ENV"),
+    );
+  });
+
+  it("leest waarden letterlijk, zoals systemd", () => {
+    const { ok, uit } = leesEnv(
+      '# commentaar\n; ook commentaar\n\nMAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"\nSANITY_WEBHOOK_SECRET="met # en spaties"\nNODE_ENV=production\nRESEND_API_KEY=re_abc_123',
+    );
+    expect(ok, uit).toBe(true);
+    expect(uit).toContain("MAIL_FROM=SignUp Reclame <offerte@sign-up.nl>\n");
+    expect(uit).toContain("SANITY_WEBHOOK_SECRET=met # en spaties\n");
+    expect(uit).toContain("RESEND_API_KEY=re_abc_123\n");
+  });
+
+  it.each([
+    ["een spatie zonder aanhalingstekens", "APP_NAME=SignUp Reclame"],
+    ["een opdracht", "APP_NAME=$(touch /tmp/rooktest-niet)"],
+    ["backticks", 'APP_NAME="`id`"'],
+    ["een $ tussen aanhalingstekens", 'APP_NAME="a$b"'],
+    ["enkele aanhalingstekens", "APP_NAME='SignUp'"],
+    ["een backslash", 'APP_NAME="a\\\\b"'],
+    ["spaties rond =", "APP_NAME = x"],
+    ["commentaar achter een waarde", "APP_URL=https://www.sign-up.nl # prod"],
+    ["een carriage return", "APP_URL=https://www.sign-up.nl\r"],
+  ])("weigert %s, zonder de inhoud te tonen", (_naam, regel) => {
+    const { ok, uit } = leesEnv(`APP_URL=https://www.sign-up.nl\n${regel}\n`);
+    expect(ok).toBe(false);
+    expect(uit).toContain("regel 2");
+    expect(uit).not.toContain("touch");
+  });
+
+  it("weigert NODE_ENV anders dan production", () => {
+    const { ok, uit } = leesEnv("NODE_ENV=development\n");
+    expect(ok).toBe(false);
+    expect(uit).toContain("NODE_ENV moet production zijn");
+  });
+
+  it("weigert namen die geen instelling van de site zijn", () => {
+    for (const naam of ["PATH", "NODE_OPTIONS", "BASH_ENV"]) {
+      const { ok, uit } = leesEnv(`${naam}=/tmp/x\n`);
+      expect(ok).toBe(false);
+      expect(uit).toContain(`${naam} is geen instelling van de site`);
     }
   });
 });

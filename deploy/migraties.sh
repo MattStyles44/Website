@@ -2,9 +2,15 @@
 # De databasemigraties (supabase/migrations) toepassen op het Supabase-project
 # in de cloud, en daarna controleren dat het schema bij de code past.
 #
-# Gebruik (vanuit de map van de repository, met de versie van de code die je
-# gaat uitrollen uitgecheckt):
+# Gebruik: op je eigen computer, in een checkout van precies de versie die je
+# daarna uitrolt, na `npm ci` (de controle achteraf gebruikt tsx):
+#   git checkout <volledige SHA> && npm ci
 #   SUPABASE_PROJECT_REF=<ref> deploy/migraties.sh
+#
+# Bewust geen stap van deploy/deploy.sh: daarvoor zijn de Supabase-CLI, een
+# login bij Supabase en het databasewachtwoord nodig, en die horen niet op
+# de webserver. Volgorde: eerst dit, dan de deploy (die weigert te wisselen
+# zolang de database ouder is dan de code).
 #
 # Nodig:
 # - De Supabase-CLI (https://supabase.com/docs/guides/cli), dezelfde versie
@@ -32,6 +38,11 @@ stop() {
 cd "$(dirname "$0")/.."
 [[ -d supabase/migrations ]] || stop "Draai dit vanuit de repository."
 command -v supabase >/dev/null || stop "De Supabase-CLI ontbreekt (supabase)."
+[[ -f node_modules/.package-lock.json ]] || stop "Draai eerst npm ci in deze checkout."
+if [[ -n "$(git status --porcelain -- supabase src/lib/beheer/migratie.ts 2>/dev/null)" ]]; then
+  stop "Er zijn lokale wijzigingen in supabase/ of migratie.ts; gebruik een schone checkout."
+fi
+echo "Versie van de code: $(git rev-parse HEAD 2>/dev/null || echo onbekend)"
 [[ -n "${SUPABASE_PROJECT_REF:-}" ]] || stop "Zet SUPABASE_PROJECT_REF (de referentie van het project)."
 [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z0-9]+$ ]] ||
   stop "SUPABASE_PROJECT_REF lijkt geen projectreferentie (alleen kleine letters en cijfers)."
