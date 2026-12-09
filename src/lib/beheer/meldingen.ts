@@ -155,11 +155,14 @@ export const meldingen = {
     "Vink aan dat de klant om verwijdering heeft gevraagd en dat je weet dat het niet terug te draaien is.",
     "bevestig",
   ),
+  "avg-gewijzigd": fout(
+    "De aanvraag is net gewijzigd, bijvoorbeeld door een collega. Er is niets verwijderd. Bekijk hem en probeer het opnieuw.",
+  ),
   "aanvraag-verwijderd": gelukt(
     "De aanvraag is verwijderd, met de bijlagen, de notities en de kopie op de server. De maandtotalen blijven staan.",
   ),
   "aanvraag-verwijderd-deels": gelukt(
-    "De aanvraag is verwijderd. Niet alle bestanden in de opslag of op de server konden meteen worden weggehaald; de rest verdwijnt vanzelf bij het opruimen van vannacht.",
+    "De aanvraag is verwijderd. Niet alle bestanden in de opslag of op de server konden meteen worden weggehaald; de rest verdwijnt vanzelf bij de dagelijkse opruimronde.",
   ),
   "download-mislukt": fout(
     "Het bestand kon niet worden opgehaald. Probeer het opnieuw.",

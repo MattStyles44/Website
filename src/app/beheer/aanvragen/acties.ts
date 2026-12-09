@@ -238,6 +238,8 @@ export async function verwijderAanvraagOpVerzoek(
       redirect(metMelding(beheerPaden.aanvragen, "aanvraag-verwijderd"));
     case "verwijderd-deels":
       redirect(metMelding(beheerPaden.aanvragen, "aanvraag-verwijderd-deels"));
+    case "gewijzigd":
+      terug(aanvraag, "avg-gewijzigd");
     case "niet-gevonden":
       redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
     case "geen-toegang":

@@ -29,7 +29,11 @@ import { synchroniseer } from "@/lib/offerte/supabase-sync";
 import { maakServiceClient, supabaseKoppeling } from "@/lib/supabase/server";
 
 import { isGehosteSupabase, isLokaal } from "../db/doel";
-import { verwijderAccounts, verwijderMaandcijfers } from "./opruimen";
+import {
+  verwijderAanvragenLokaal,
+  verwijderAccounts,
+  verwijderMaandcijfers,
+} from "./opruimen";
 
 const url = inject("supabaseUrl");
 const publishable = inject("supabasePublishableKey");
@@ -225,8 +229,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await verwijderAanvragenLokaal(inject("supabaseDbUrl"), aanvragen);
   for (const id of aanvragen) {
-    await service.rpc("verwijder_aanvraag", { aanvraag: id });
     await service.storage.from("bijlagen").remove([`${id}/bijlage-1.pdf`]);
   }
   await service.from("verwijderde_aanvragen").delete().in("id", aanvragen);
@@ -290,8 +294,11 @@ describe("opruimen na de bewaartermijn", () => {
     );
     expect(bevroren.rows).toEqual([{ bevroren: true }]);
 
-    // De dagelijkse vastlegging verlaagt de opgeruimde maand niet.
-    await legMaandcijfersVast(service, new Date(), [oudeMaand]);
+    // Een opgeruimde maand ligt vast: opnieuw vastleggen weigert de
+    // database (hij zou anders dalen).
+    expect(
+      await legMaandcijfersVast(service, new Date(), [oudeMaand]),
+    ).toMatchObject({ soort: "mislukt" });
     const { data: daarna } = await service
       .from("maandcijfers")
       .select("aanvragen")
@@ -310,6 +317,7 @@ describe("verwijderen op verzoek (AVG)", () => {
     ]) {
       const { error } = await client.rpc("verwijder_aanvraag_avg", {
         aanvraag: id,
+        bijdrage: null,
       });
       expect(error?.code).toBe("42501");
     }

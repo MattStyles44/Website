@@ -186,6 +186,17 @@ const verwijder = (
   velden: Record<string, string> = { aanvraag, bevestig: "ja" },
 ) => verwijderAanvraagOpVerzoek(formulier(velden));
 
+/** De kolommen voor de cijfers (geen persoonsgegevens). */
+const rijVoorCijfers = {
+  id: aanvraag,
+  ontvangen: "2026-11-02T10:00:00Z",
+  status: "gewonnen",
+  verdacht: false,
+  grote_klus: true,
+  categorie: "gevelreclame",
+  dienst: null,
+};
+
 const eigenaar = {
   aal: "aal2",
   beheerder: { rol: "eigenaar", actief: true },
@@ -266,6 +277,8 @@ describe("weigeren", () => {
       ...eigenaar,
       resultaten: [
         { data: [], error: null },
+        { data: rijVoorCijfers, error: null },
+        { data: [], error: null },
         {
           data: null,
           error: { code: "42501", message: "Alleen voor een eigenaar." },
@@ -296,6 +309,8 @@ describe("verwijderen als eigenaar", () => {
       ...eigenaar,
       resultaten: [
         { data: [{ opslagpad: `${aanvraag}/bijlage-1.pdf` }], error: null },
+        { data: rijVoorCijfers, error: null },
+        { data: [], error: null },
         { data: true, error: null },
         { data: [{ name: `${aanvraag}/bijlage-1.pdf` }], error: null },
       ],
@@ -305,6 +320,16 @@ describe("verwijderen als eigenaar", () => {
     );
     expect(client.rpc).toHaveBeenCalledWith("verwijder_aanvraag_avg", {
       aanvraag,
+      bijdrage: {
+        maand: "2026-11-01",
+        categorie: "gevelreclame",
+        dienst: null,
+        status: "gewonnen",
+        verdacht: false,
+        grote_klus: true,
+        reactie: "te-laat-zonder",
+        reactie_werktijd_minuten: null,
+      },
     });
     expect(client.verwijderdePaden).toEqual([`${aanvraag}/bijlage-1.pdf`]);
     expect(await readdir(path.join(map, "aanvragen"))).toEqual([
@@ -318,6 +343,8 @@ describe("verwijderen als eigenaar", () => {
       ...eigenaar,
       resultaten: [
         { data: [{ opslagpad: `${aanvraag}/bijlage-1.pdf` }], error: null },
+        { data: rijVoorCijfers, error: null },
+        { data: [], error: null },
         { data: true, error: null },
         { data: null, error: { message: "opslag weg" } },
       ],
@@ -338,6 +365,8 @@ describe("verwijderen als eigenaar", () => {
           ],
           error: null,
         },
+        { data: rijVoorCijfers, error: null },
+        { data: [], error: null },
         { data: true, error: null },
         // Geen fout, maar maar één van de twee verwijderd.
         { data: [{ name: `${aanvraag}/bijlage-1.pdf` }], error: null },
@@ -349,10 +378,33 @@ describe("verwijderen als eigenaar", () => {
     expect(client.verwijderdePaden).toHaveLength(2);
   });
 
+  it("past de bijdrage niet meer (net gewijzigd), dan niets verwijderd en een melding", async () => {
+    staat.dataDir = map;
+    await mkdir(path.join(map, "aanvragen", `2026-11-01-${aanvraag}`), {
+      recursive: true,
+    });
+    client = maakClient({
+      ...eigenaar,
+      resultaten: [
+        { data: [], error: null },
+        { data: rijVoorCijfers, error: null },
+        { data: [], error: null },
+        { data: null, error: { code: "23514", message: "past niet" } },
+      ],
+    });
+    expect(await doorgestuurdNaar(verwijder())).toBe(
+      `/beheer/aanvragen/${aanvraag}?melding=avg-gewijzigd`,
+    );
+    expect(await readdir(path.join(map, "aanvragen"))).toHaveLength(1);
+    expect(client.storage.from).not.toHaveBeenCalled();
+  });
+
   it("bestond hij niet (meer), dan die melding", async () => {
     client = maakClient({
       ...eigenaar,
       resultaten: [
+        { data: [], error: null },
+        { data: null, error: null },
         { data: [], error: null },
         { data: false, error: null },
       ],
