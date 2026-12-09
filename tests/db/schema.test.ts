@@ -227,6 +227,8 @@ describe("RLS en rechten", () => {
       "aanvragen",
       "beheerders",
       "bijlagen",
+      "categorieen",
+      "diensten",
       "klik_tellingen",
       "logboek",
       "maandcijfers",

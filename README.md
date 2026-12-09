@@ -157,6 +157,19 @@ No self-hosted Supabase.
 3. Configure Auth as described in "Admin area: login" below (sign-ups off,
    MFA on, URLs, Dutch e-mails, own SMTP).
 
+### Schema version
+
+`schema_versie()` (server only) returns the timestamp of the newest
+migration. **Every new migration must replace it** (`create or replace
+function public.schema_versie()` returning its own timestamp) **and raise
+`verwachteSchemaVersie`** in `src/lib/beheer/migratie.ts` to the same
+number; `tests/beheer-migratie.test.ts` fails otherwise. At start-up (in
+the background, never blocking) the server checks with the secret key that
+the database has at least that version and that it allows every category
+and service of `src/content/diensten.ts` (`toegestane_diensten()`), and
+logs a clear `LET OP:` line for each problem (for example a forgotten
+`supabase db push`). This replaces the earlier check on `zoek_account` only.
+
 ### First owner
 
 1. Authentication > Users > Add user (or invite) with the owner's e-mail.
@@ -581,14 +594,19 @@ no-store`, `Content-Disposition: attachment`. One row per request (not a
   `src/lib/beheer/cijfer-weergave.ts`): `1.234`, `42%`, `3 uur 25 min`.
 - **Before go-live**: months before the first request or click show "geen
   gegevens" instead of 0 below the target.
-- **Known categories and services only**: a check in the database
-  (`aanvragen_dienst_bekend`, migration `…_aanvragen_diensten.sql`)
-  allows only the categories and services of `src/content/diensten.ts` (or
-  no service), also through `importeer_aanvraag()`. A test compares the
-  newest migration with that constraint to `diensten.ts`, so a new service
-  needs a migration that replaces the constraint. Remove a service only
-  once no request with it exists anymore, also not on disk (12 months):
-  otherwise the import of those requests fails.
+- **Known categories and services only**: tables `categorieen` and
+  `diensten` (migration `…_aanvragen_diensten.sql`) with foreign keys from
+  `aanvragen` (`aanvragen_categorie_bekend`, and `aanvragen_dienst_bekend`
+  on `(categorie, dienst)`; a request without a service skips the second)
+  allow only the categories and services of `src/content/diensten.ts`, also
+  through `importeer_aanvraag()`. Chosen over a check constraint with a
+  list: the list lives in one place in the database and can be queried
+  (`toegestane_diensten()`, server only), adding a service is one insert in
+  a new migration, and a service still used by a request cannot be deleted
+  (the foreign key refuses). `tests/db/diensten.test.ts` compares the
+  tables after all migrations with `diensten.ts`, and the server warns at
+  start-up (see "Schema version"). A request on disk with a service the
+  database lacks is refused by the import.
 - **Limitation: details at most 12 months back.** Requests are deleted
   after 12 months (retention period, phase 6). Per service, status,
   conversion, response time and the CSV export are therefore only for the
@@ -893,8 +911,8 @@ is checked with zod on the server (`src/lib/beheer/schemas.ts`).
   the database cannot read or record it, the code is refused ("te vaak")
   and the reason is logged. Above 50 rows in the hour nothing more is
   recorded, so the table cannot grow without limit. At start-up the server
-  checks once (in the background) that the functions of this migration
-  exist in Supabase (`src/lib/beheer/migratie.ts`) and logs a
+  checks once (in the background) that the database schema is recent
+  enough (see "Schema version" under "Apply the migration") and logs a
   `LET OP:` line if not; chosen over `/api/health` because a missing
   migration does not change while the server runs, and the admin area
   itself already shows it by refusing codes.

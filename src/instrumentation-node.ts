@@ -10,8 +10,9 @@
  * de achtergrond, zodat het opstarten er niet op wacht.
  *
  * Met Supabase (adres en geheime sleutel) controleert het ook, op de
- * achtergrond, of de databasefuncties van het beheer er zijn
- * (src/lib/beheer/migratie.ts), en legt het elke dag de maandcijfers vast
+ * achtergrond, of het databaseschema bij de code past: de schemaversie en
+ * de toegestane diensten (src/lib/beheer/migratie.ts), en legt het elke dag
+ * de maandcijfers vast
  * (src/lib/beheer/maandcijfers-taak.ts).
  */
 import {
@@ -41,8 +42,8 @@ export async function registreerNode(): Promise<void> {
   }
   if (heeftSupabase(env) && !isBuildFase()) {
     // Niet wachten: het opstarten mag niet afhangen van Supabase.
-    void controleerBeheerMigratie(supabaseKoppeling(env)).then((probleem) => {
-      if (probleem !== undefined) console.error(`LET OP: ${probleem}`);
+    void controleerBeheerMigratie(supabaseKoppeling(env)).then((meldingen) => {
+      for (const melding of meldingen) console.error(`LET OP: ${melding}`);
     });
     startMaandcijfers(env);
   }
