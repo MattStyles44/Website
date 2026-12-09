@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import {
+  AvgVerwijderen,
   dienstTekst,
   Kenmerken,
   KlantContactFormulier,
@@ -88,7 +89,7 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
   if (uitkomst.soort === "geen-toegang") {
     return <Geweigerd email={toegang.beheerder.email} />;
   }
-  const { melding } = await searchParams;
+  const { melding, verwijderen } = await searchParams;
 
   if (uitkomst.soort === "mislukt") {
     return (
@@ -350,6 +351,24 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
           </div>
         </BeheerVlak>
       )}
+
+      {/* Alleen voor een eigenaar; de server en de database weigeren anderen ook. */}
+      {toegang.beheerder.rol === "eigenaar" ? (
+        <section
+          id="verwijderen"
+          aria-label="Verwijderen op verzoek"
+          className="flex scroll-mt-6 flex-col gap-6 rounded-kaart border-2 border-vlak bg-wit p-5 sm:p-8"
+        >
+          <h2 className="text-2xl">Verwijderen op verzoek van de klant</h2>
+          <AvgVerwijderen
+            id={regel.id}
+            bevestigen={
+              verwijderen === "bevestigen" || melding === "avg-bevestig"
+            }
+            fout={veldFout(melding, "bevestig")}
+          />
+        </section>
+      ) : null}
 
       <div>
         <Knop href={beheerPaden.aanvragen} variant="secundair">

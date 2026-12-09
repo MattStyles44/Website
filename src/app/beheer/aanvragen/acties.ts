@@ -2,7 +2,8 @@
 
 /**
  * Server Actions bij een aanvraag: status, spam, notitie, contact met de
- * klant vastleggen en een mislukte mail afhandelen. Voor elke actieve beheerder met code-app (eigenaar en
+ * klant vastleggen, een mislukte mail afhandelen en (alleen een eigenaar)
+ * verwijderen op verzoek van de klant. Voor elke actieve beheerder met code-app (eigenaar en
  * medewerker hebben dezelfde rechten op aanvragen). Elke actie:
  *
  * 1. controleert eerst zelf de beheerder (actieBeheerder), vóór er iets met
@@ -22,12 +23,18 @@ import {
   voegNotitieToe,
   wijzigStatus,
   wijzigVerdacht,
+  verwijderAanvraagAvg,
   type Wijziging,
 } from "@/lib/beheer/aanvragen";
 import { metMelding, type MeldingCode } from "@/lib/beheer/meldingen";
-import { aanvraagPad, beheerPaden } from "@/lib/beheer/paden";
+import {
+  aanvraagPad,
+  beheerPaden,
+  verwijderBevestigPad,
+} from "@/lib/beheer/paden";
 import {
   aanvraagIdSchema,
+  avgVerwijderSchema,
   klantContactSchema,
   leesVelden,
   mailAfhandelSchema,
@@ -192,6 +199,45 @@ export async function handelAanvraagMailAf(formData: FormData): Promise<void> {
       terug(aanvraag, "mail-al-afgehandeld");
     case "schijf-mislukt":
       terug(aanvraag, "mail-schijf-mislukt");
+    case "niet-gevonden":
+      redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
+    case "geen-toegang":
+      geenToegang();
+    case "mislukt":
+      terug(aanvraag, "aanvraag-mislukt");
+  }
+}
+
+/**
+ * Verwijderen op verzoek van de klant (AVG). Alleen voor een eigenaar: een
+ * medewerker krijgt een melding, vóór er iets met Supabase gebeurt. De
+ * database controleert het daarna zelf nog eens (is_eigenaar()). Het vinkje
+ * is de tweede stap: zonder terug naar de bevestiging. Na afloop naar de
+ * lijst met een melding.
+ */
+export async function verwijderAanvraagOpVerzoek(
+  formData: FormData,
+): Promise<void> {
+  const { client, beheerder: ik } = await beheerder();
+  const velden = leesVelden(formData, ["aanvraag", "bevestig"]);
+  if (ik.rol !== "eigenaar") terug(velden.aanvraag, "avg-alleen-eigenaar");
+  const invoer = avgVerwijderSchema.safeParse(velden);
+  if (!invoer.success) {
+    const id = aanvraagIdSchema.safeParse(velden.aanvraag);
+    redirect(
+      id.success
+        ? metMelding(verwijderBevestigPad(id.data), "avg-bevestig")
+        : metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"),
+    );
+  }
+  const { aanvraag } = invoer.data;
+  switch (
+    await verwijderAanvraagAvg(client, aanvraag, { dataDir: env.DATA_DIR })
+  ) {
+    case "verwijderd":
+      redirect(metMelding(beheerPaden.aanvragen, "aanvraag-verwijderd"));
+    case "verwijderd-deels":
+      redirect(metMelding(beheerPaden.aanvragen, "aanvraag-verwijderd-deels"));
     case "niet-gevonden":
       redirect(metMelding(beheerPaden.aanvragen, "aanvraag-onbekend"));
     case "geen-toegang":

@@ -148,6 +148,19 @@ export const meldingen = {
   "aanvraag-mislukt": fout(
     "Dat lukte niet. Probeer het opnieuw; lukt het niet, neem dan contact op met de ontwikkelaar.",
   ),
+  "avg-alleen-eigenaar": fout(
+    "Alleen een eigenaar kan een aanvraag verwijderen.",
+  ),
+  "avg-bevestig": fout(
+    "Vink aan dat de klant om verwijdering heeft gevraagd en dat je weet dat het niet terug te draaien is.",
+    "bevestig",
+  ),
+  "aanvraag-verwijderd": gelukt(
+    "De aanvraag is verwijderd, met de bijlagen, de notities en de kopie op de server. De maandtotalen blijven staan.",
+  ),
+  "aanvraag-verwijderd-deels": gelukt(
+    "De aanvraag is verwijderd. Een deel van de bestanden kon nog niet worden weggehaald; dat gebeurt vanzelf bij het dagelijkse opruimen.",
+  ),
   "download-mislukt": fout(
     "Het bestand kon niet worden opgehaald. Probeer het opnieuw.",
   ),
@@ -174,7 +187,7 @@ export function metMelding(
 ): string {
   const query = new URLSearchParams({ melding: code });
   if (volgende !== undefined) query.set("volgende", volgende);
-  return `${pad}?${query.toString()}`;
+  return `${pad}${pad.includes("?") ? "&" : "?"}${query.toString()}`;
 }
 
 /** De fouttekst voor een veld, als de melding bij dat veld hoort. */

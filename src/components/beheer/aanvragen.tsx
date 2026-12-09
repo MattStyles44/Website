@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import {
   handelAanvraagMailAf,
   markeerAanvraagKlantGecontacteerd,
+  verwijderAanvraagOpVerzoek,
   voegAanvraagNotitieToe,
   wijzigAanvraagStatus,
   wijzigAanvraagVerdacht,
@@ -39,7 +40,11 @@ import {
   type AanvraagStatus,
   type Filters,
 } from "@/lib/beheer/filters";
-import { aanvraagPad, beheerPaden } from "@/lib/beheer/paden";
+import {
+  aanvraagPad,
+  beheerPaden,
+  verwijderBevestigPad,
+} from "@/lib/beheer/paden";
 import { maxNotitieLengte } from "@/lib/beheer/schemas";
 import { formatKortMoment } from "@/lib/beheer/weergave";
 import type { Regel } from "@/lib/offerte/regels";
@@ -522,6 +527,96 @@ export function MailAfhandelFormulier({ id }: { id: string }) {
     <form action={handelAanvraagMailAf}>
       <AanvraagVeld id={id} />
       <VerzendKnop>Mail als afgehandeld markeren</VerzendKnop>
+    </form>
+  );
+}
+
+/**
+ * Verwijderen op verzoek van de klant (AVG), alleen voor een eigenaar. Twee
+ * stappen, ook zonder JavaScript: eerst een link naar de bevestiging
+ * (`?verwijderen=bevestigen`), dan dit formulier met een verplicht vinkje.
+ * De server controleert rol en vinkje opnieuw; de database ook de rol.
+ */
+export function AvgVerwijderen({
+  id,
+  bevestigen,
+  fout,
+}: {
+  id: string;
+  /** Of de bevestigingsstap open staat. */
+  bevestigen: boolean;
+  fout?: string;
+}) {
+  if (!bevestigen) {
+    return (
+      <>
+        <p>
+          Vraagt de klant om zijn gegevens te verwijderen? Dan kun je deze
+          aanvraag hier direct verwijderen, in plaats van te wachten tot de
+          bewaartermijn van 12 maanden voorbij is.
+        </p>
+        <div>
+          <Knop
+            href={`${verwijderBevestigPad(id)}#verwijderen`}
+            variant="secundair"
+          >
+            Aanvraag verwijderen…
+          </Knop>
+        </div>
+      </>
+    );
+  }
+  const foutId = "bevestig-fout";
+  return (
+    <form
+      action={verwijderAanvraagOpVerzoek}
+      aria-label="Aanvraag verwijderen op verzoek van de klant"
+      className="flex flex-col gap-4 rounded-veld border-2 border-fout p-4 sm:p-6"
+    >
+      <AanvraagVeld id={id} />
+      <h3 className="text-xl">Weet je het zeker?</h3>
+      <p>Dit verwijdert direct en definitief:</p>
+      <ul className="list-disc pl-6">
+        <li>alle gegevens van deze aanvraag;</li>
+        <li>de bijlagen en de notities;</li>
+        <li>de kopie op de server van de website.</li>
+      </ul>
+      <p>
+        Dit is niet terug te draaien. De maandtotalen (alleen aantallen) blijven
+        staan. In het logboek staat daarna alleen dat jij een aanvraag met dit
+        nummer hebt verwijderd, zonder gegevens van de klant. Staat de aanvraag
+        ook in je mailbox? Verwijder de mail dan zelf.
+      </p>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="font-semibold">Bevestiging</legend>
+        <div className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            id="bevestig"
+            name="bevestig"
+            value="ja"
+            required
+            aria-invalid={fout ? true : undefined}
+            aria-describedby={fout ? foutId : undefined}
+            className="mt-1 size-5 shrink-0 accent-blauw"
+          />
+          <label htmlFor="bevestig">
+            De klant heeft gevraagd om verwijdering, en ik weet dat dit niet
+            terug te draaien is.
+          </label>
+        </div>
+        {fout ? (
+          <p id={foutId} className="font-semibold text-fout">
+            {fout}
+          </p>
+        ) : null}
+      </fieldset>
+      <div className="flex flex-wrap items-center gap-3">
+        <VerzendKnop>Definitief verwijderen</VerzendKnop>
+        <Knop href={aanvraagPad(id)} variant="tekst">
+          Annuleren
+        </Knop>
+      </div>
     </form>
   );
 }

@@ -62,6 +62,10 @@ export function logregelTekst(regel: Logregel): string {
       return "Mislukte mail afgehandeld";
     case "aanvraag_verwijderd":
       return "Aanvraag verwijderd";
+    case "aanvraag_verwijderd_avg":
+      return "Aanvraag verwijderd op verzoek van de klant";
+    case "aanvraag_opgeruimd":
+      return "Aanvraag opgeruimd na de bewaartermijn";
     default:
       return regel.actie.replace(/_/g, " ");
   }

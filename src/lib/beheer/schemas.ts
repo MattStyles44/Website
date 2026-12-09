@@ -224,6 +224,15 @@ export const klantContactSchema = z.object({
   kanaal: z.enum(contactKanalen),
 });
 
+/**
+ * Verwijderen op verzoek van de klant (AVG): de aanvraag en het vinkje dat
+ * de eigenaar weet dat het niet terug te draaien is.
+ */
+export const avgVerwijderSchema = z.object({
+  aanvraag: aanvraagIdSchema,
+  bevestig: z.literal("ja"),
+});
+
 /** De adresdelen van een download: aanvraag en bijlage (uuid). */
 export const downloadSchema = z.object({
   id: aanvraagIdSchema,
