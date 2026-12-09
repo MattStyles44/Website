@@ -255,7 +255,7 @@ describe("bevroren maandcijfers", () => {
        reactie_op_tijd, reactie_beoordeeld, per_categorie, klikken)
     values ($1, $2, 0, 0, $3, 0, 0, 0, 0, $4, '{"whatsapp": {"kop": 1, "menu": 5}}')
     on conflict (maand) do update set
-      aanvragen = excluded.aanvragen, grote_klussen = excluded.grote_klussen,
+      maand = excluded.maand, aanvragen = excluded.aanvragen, grote_klussen = excluded.grote_klussen,
       spam = excluded.spam, gewonnen = excluded.gewonnen,
       verloren = excluded.verloren, open = excluded.open,
       reactie_op_tijd = excluded.reactie_op_tijd,

@@ -106,8 +106,10 @@ grant insert (
   maand, aanvragen, grote_klussen, spam, gewonnen, verloren, open,
   reactie_op_tijd, reactie_beoordeeld, per_categorie, klikken, vastgelegd
 ) on table public.maandcijfers to service_role;
+-- maand staat erbij omdat een upsert van PostgREST elke meegestuurde kolom
+-- in de update zet, ook de sleutel.
 grant update (
-  aanvragen, grote_klussen, spam, gewonnen, verloren, open,
+  maand, aanvragen, grote_klussen, spam, gewonnen, verloren, open,
   reactie_op_tijd, reactie_beoordeeld, per_categorie, klikken, vastgelegd
 ) on table public.maandcijfers to service_role;
 
