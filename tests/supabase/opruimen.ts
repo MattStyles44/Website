@@ -67,3 +67,33 @@ export async function verwijderMaandcijfers(
     await client.end();
   }
 }
+
+/**
+ * Verwijdert testaanvragen rechtstreeks uit de lokale database (rijen, met
+ * bijlage-rijen en notities via cascade, en hun tombstones). Voor het
+ * opruimen na een test: verwijder_aanvraag eist een bijdrage zodra de maand
+ * in maandcijfers staat, en testgegevens horen niet in de cijfers. De
+ * bestanden in de bucket haalt de test zelf weg (Storage API).
+ */
+export async function verwijderAanvragenLokaal(
+  dbUrl: string,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  if (!isLokaal(dbUrl) || isGehosteSupabase(dbUrl)) {
+    throw new Error(`Opruimen geweigerd: ${dbUrl} is niet de lokale database.`);
+  }
+  const client = new pg.Client({ connectionString: dbUrl });
+  await client.connect();
+  try {
+    await client.query("delete from public.aanvragen where id = any($1)", [
+      [...ids],
+    ]);
+    await client.query(
+      "delete from public.verwijderde_aanvragen where id = any($1)",
+      [[...ids]],
+    );
+  } finally {
+    await client.end();
+  }
+}

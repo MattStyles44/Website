@@ -33,7 +33,7 @@ import { maakRecord } from "@/lib/offerte/opslag";
 import { supabaseOpslag } from "@/lib/offerte/supabase-opslag";
 import { maakServiceClient, supabaseKoppeling } from "@/lib/supabase/server";
 
-import { verwijderAccounts } from "./opruimen";
+import { verwijderAanvragenLokaal, verwijderAccounts } from "./opruimen";
 
 const url = inject("supabaseUrl");
 const publishable = inject("supabasePublishableKey");
@@ -211,9 +211,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const id of aanvragen) {
-    await service.rpc("verwijder_aanvraag", { aanvraag: id });
-  }
+  await verwijderAanvragenLokaal(inject("supabaseDbUrl"), aanvragen);
   await service.from("verwijderde_aanvragen").delete().in("id", aanvragen);
   await verwijderAccounts(inject("supabaseDbUrl"), accounts);
 });

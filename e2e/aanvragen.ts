@@ -11,7 +11,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { verwijderAanvragenLokaal } from "../tests/supabase/opruimen";
 import { e2eDataDir, markering } from "./data";
+import { lokaleSupabase } from "./doel";
 import { service } from "./hulp";
 
 export interface TestAanvraag {
@@ -127,10 +129,15 @@ export async function zetAanvraag(opties: {
   return { id, naam: opties.naam, bijlage, ...(map ? { map } : {}) };
 }
 
-/** Verwijdert de testaanvragen van deze run (rijen en bestanden). */
+/**
+ * Verwijdert de testaanvragen van deze run (rijen rechtstreeks in de lokale
+ * database, zodat ze ook niet als bijdrage in de maandcijfers komen, en de
+ * bestanden via de Storage API).
+ */
 export async function ruimAanvragenOp(): Promise<void> {
-  for (const id of gezet.splice(0)) {
-    await service.rpc("verwijder_aanvraag", { aanvraag: id });
+  const ids = gezet.splice(0);
+  await verwijderAanvragenLokaal(lokaleSupabase().db, ids);
+  for (const id of ids) {
     await service.storage.from("bijlagen").remove([`${id}/bijlage-1.pdf`]);
   }
 }
