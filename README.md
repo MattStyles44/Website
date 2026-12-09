@@ -65,49 +65,180 @@ See `.env.example`. Add new variables to the schema in `src/env.ts` and to
 
 ## Deploy (own server / VPS)
 
-Production runs as one Node.js process (`npm start`) behind a reverse proxy
-(nginx or Caddy) with HTTPS. Vercel is only used for preview deployments of
-pull requests (`vercel.json` pins them to Frankfurt).
+Production runs as **one** Node.js process (`next start`) behind Caddy with
+HTTPS, on a VPS in the EU. Vercel is only used for preview deployments of
+pull requests (`vercel.json` pins them to Frankfurt). The files are in
+`deploy/`; the go-live order is in "Go-live checklist" below.
+
+**Why this setup.** One small site on one server: built on the server
+itself, kept as releases, run by systemd. No Docker and no image registry:
+`DATA_DIR` must stay on the one host anyway (see "One instance with
+`DATA_DIR`"), and `npm run supabase:sync` and `npm run supabase:schema` need
+the source and the dev dependencies (`tsx`) next to the build. So no
+`output: "standalone"` either: it would leave those out and save nothing
+when building on the server. `next start` is what the Next.js self-hosting
+guide covers for `after()`, Proxy, image optimisation and graceful
+shutdown. Caddy because it gets and renews the certificate itself and
+holds requests during a restart (see below).
+
+| File                    | Goes to                             | What                                                          |
+| ----------------------- | ----------------------------------- | ------------------------------------------------------------- |
+| `deploy/signup.service` | `/etc/systemd/system/`              | `next start` on `127.0.0.1:3000` as user `signup`             |
+| `deploy/Caddyfile`      | `/etc/caddy/Caddyfile`              | HTTPS, `X-Real-IP`, body limit, compression, no-store         |
+| `deploy/deploy.sh`      | runs from `/srv/signup/repo/deploy` | build, schema check, switch, health, rollback, smoke test     |
+| `deploy/migraties.sh`   | runs from a checkout                | `supabase db push` with a dry run first and a check after     |
+| settings                | `/etc/signup/signup.env`            | from `.env.example`; mode `640`, owner `root`, group `signup` |
+
+### Server, once
+
+Commands as root (or with `sudo`) on a Debian or Ubuntu server with
+Node.js 22 or newer at `/usr/bin/node`, `git`, `curl` and Caddy 2 (its
+official package):
+
+1. **User and code:** `useradd --system --create-home --home-dir
+/srv/signup --shell /bin/bash signup`, then as `signup`:
+   `git clone <repository URL> /srv/signup/repo` (a private repository
+   needs a read-only deploy key).
+2. **Settings:** `install -d -m 750 -o root -g signup /etc/signup` and
+   `install -m 640 -o root -g signup /srv/signup/repo/.env.example
+/etc/signup/signup.env`; fill it in (see "Environment variables" below).
+   Values with spaces go between double quotes, e.g.
+   `MAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"`: the file is read by
+   systemd and by `deploy.sh` (bash).
+3. **Service:** copy `deploy/signup.service` to `/etc/systemd/system/`,
+   `systemctl daemon-reload` and `systemctl enable signup` (it starts with
+   the first deploy). systemd creates `DATA_DIR` (`/var/lib/signup`, mode
+   `700`, owned by `signup`) itself (`StateDirectory`).
+4. **Restart right for the deploy:** `visudo -f /etc/sudoers.d/signup` with
+   the single line
+   `signup ALL=(root) NOPASSWD: /usr/bin/systemctl restart signup.service`.
+5. **Caddy:** copy `deploy/Caddyfile` to `/etc/caddy/Caddyfile`,
+   `caddy validate --config /etc/caddy/Caddyfile` and
+   `systemctl reload caddy`. Open ports 80 and 443 (and nothing for 3000).
+   Caddy gets the certificate once DNS points to the server.
+
+### Deploying a version
+
+```bash
+sudo -u signup /srv/signup/repo/deploy/deploy.sh            # newest main
+sudo -u signup /srv/signup/repo/deploy/deploy.sh <commit>   # a given version, also to roll back
+```
 
 1. **Build per environment.** Canonical URLs, the sitemap, robots and
-   noindex are fixed at build time. Set the variables below _before_
-   `npm run build`. A production build (`APP_URL=https://www.sign-up.nl`)
-   without `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR`, `IP_HEADER`,
-   `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_SECRET_KEY` fails
-   on purpose, so it never goes live. `SANITY_*` is not required: without it
-   the site shows the fixed texts from the code, and without the webhook
-   secret Sanity content still refreshes within hours (`cacheLife("hours")`). If `APP_URL` at start differs from the
-   build, the log says so.
-2. **Environment variables** (see `.env.example`):
-   - `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
-   - `RESEND_API_KEY` and `MAIL_FROM` (domain verified in Resend);
-   - `DATA_DIR`: absolute path outside the app, with a backup. Every quote
-     request is stored there first (`aanvragen/`, suspicious ones in
-     `verdacht/`) and removed after 12 months;
-   - `IP_HEADER`: the header your proxy sets and always overwrites, e.g.
-     `x-real-ip`. Without a proxy, leave it empty;
-   - `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`;
-   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
-     (required in production): log-in on `/beheer`, and every request is
-     also written to Supabase (see "Form to Supabase" below). The secret key
-     stays on the server only.
-3. **Reverse proxy**: pass the visitor IP and allow uploads up to 21 MB.
-   - nginx: `proxy_set_header X-Real-IP $remote_addr;` and
-     `client_max_body_size 21m;`
-   - Caddy: `header_up X-Real-IP {remote_host}` and `request_body { max_size 21MB }`
-4. **Health checks**:
-   - `GET /api/health`: liveness for the process manager or container
-     (always `200` while the app runs);
-   - `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
-     when the internal mail of a stored quote request failed (marker
-     `MAIL-NIET-VERSTUURD.txt` in its folder; delete it after handling),
-     and, only when Supabase is configured, when the last successful sync
-     is more than 30 minutes ago, requests are still missing there after 30
-     minutes, or a request with a failed mail exists only in Supabase. The
-     reason is in the server log (`Gezondheid: …`), never in the response.
-5. **DNS**: change only the A and `www` records; leave the MX records of
-   MXroute as they are. In Sanity, point the webhook to
-   `https://www.sign-up.nl/api/revalidate` with the same secret.
+   noindex are fixed at build time, so `deploy.sh` loads
+   `/etc/signup/signup.env` _before_ `npm run build` (it prints `APP_URL`).
+   A production build (`APP_URL=https://www.sign-up.nl`) without
+   `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR`, `IP_HEADER`, `SUPABASE_URL`,
+   `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_SECRET_KEY` fails on purpose, so
+   it never goes live. `SANITY_*` is not required: without it the site
+   shows the fixed texts from the code, and without the webhook secret
+   Sanity content still refreshes within hours (`cacheLife("hours")`). If
+   `APP_URL` at start differs from the build, the log says so.
+2. **Schema check:** `npm run supabase:schema` must find at least the
+   schema version of the new code (`verwachteSchemaVersie`); otherwise the
+   deploy stops and the old version keeps running. Apply migrations first
+   (see "Apply the migrations to the cloud project").
+3. **Switch and restart:** the symlink `/srv/signup/current` moves to the
+   new release and the service restarts. On `SIGTERM` Next.js finishes the
+   requests in flight and pending `after()` work (the copy to Supabase, a
+   click count) before it exits (code 143, which the unit treats as
+   success); systemd waits up to 30 seconds (`TimeoutStopSec`). Meanwhile
+   Caddy holds new requests and retries for up to 30 seconds
+   (`lb_try_duration`) instead of showing an error. **Downtime:** none
+   visible, only a few seconds of delay during the restart. Not a
+   zero-downtime switch with two processes on purpose: the site must run
+   as one process with `DATA_DIR`.
+4. **Health and rollback:** it waits for `GET /api/health` on
+   `127.0.0.1:3000`; without `200` within 60 seconds it switches back to
+   the previous release.
+5. **Clean-up and smoke test:** the newest three releases stay (rolling
+   back to one of those is a deploy of its commit). Then
+   `npm run rooktest` against `APP_URL` (before the DNS change:
+   `SIGNUP_ROOKTEST_URL=http://127.0.0.1:3000`). A failed smoke test does
+   not roll back (the cause may be elsewhere, e.g. a failed mail); the
+   script says so and exits with code 2.
+
+Logs: `journalctl -u signup` (the site, including `LET OP:` and
+`Gezondheid:` lines) and `journalctl -u caddy`. Caddy writes no access log
+(no `log` directive), so no visitor IP addresses are stored by the proxy.
+
+### Environment variables
+
+See `.env.example`. On the server:
+
+- `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
+- `RESEND_API_KEY` and `MAIL_FROM` (domain verified in Resend);
+- `DATA_DIR`: `/var/lib/signup` (created by the service), with a backup.
+  Every quote request is stored there first (`aanvragen/`, suspicious ones
+  in `verdacht/`) and removed after 12 months;
+- `IP_HEADER`: `x-real-ip`, the header Caddy always overwrites
+  (`header_up X-Real-IP {remote_host}`). Without a proxy, leave it empty;
+- `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_WEBHOOK_SECRET`;
+- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`
+  (required in production): log-in on `/beheer`, and every request is also
+  written to Supabase (see "Form to Supabase" below). The secret key stays
+  on the server only.
+
+### Reverse proxy
+
+`deploy/Caddyfile` (`tests/deploy-config.test.ts` keeps it in line with
+the code):
+
+- HTTPS and the redirect from http and from `sign-up.nl` to
+  `www.sign-up.nl`, both by Caddy;
+- `header_up X-Real-IP {remote_host}`: always overwritten, never what the
+  visitor sends;
+- `request_body { max_size 22MiB }`: at least the 21 MiB that Next.js
+  accepts for the form (`bodySizeLimit`), so Next.js gives its own error.
+  Caddy counts `MB` in thousands: `21MB` would be less than `21mb` in
+  Next.js;
+- `encode zstd gzip`, with `compress: false` in `next.config.ts` so Node
+  does not compress as well. Brotli is not in standard Caddy;
+- caching: Caddy caches nothing and leaves `Cache-Control` to Next.js
+  (`immutable` for `/_next/static`, `private, no-store` for dynamic pages).
+  On `/beheer` and `/api` it sets `private, no-store` and `no-store` once
+  more, after the response;
+- `flush_interval -1` so streamed pages are not buffered.
+
+With nginx instead: `proxy_set_header X-Real-IP $remote_addr;`,
+`client_max_body_size 22m;`, `proxy_buffering off;` and the same headers.
+
+### Health checks
+
+- `GET /api/health`: liveness for systemd, the deploy and a monitor
+  (always `200` while the app runs);
+- `GET /api/health/aanvragen`: for an uptime monitor that alerts. `503`
+  when the internal mail of a stored quote request failed (marker
+  `MAIL-NIET-VERSTUURD.txt` in its folder; handle it on `/beheer`); when
+  the daily clean-up has not succeeded for 48 hours; and, only when
+  Supabase is configured, when the last successful sync is more than 30
+  minutes ago, requests are still missing there after 30 minutes, or a
+  request with a failed mail exists only in Supabase. The reason is in the
+  server log (`Gezondheid: …`), never in the response.
+
+### Smoke test
+
+`npm run rooktest -- https://www.sign-up.nl` (`scripts/rooktest.mts`,
+checks in `src/lib/rooktest.ts`): home page, some service pages, `404` for
+an unknown page, `robots.txt` and `sitemap.xml` (production: indexing
+allowed, sitemap on `www.sign-up.nl`; any other address: a preview, so
+everything `noindex`), security headers, `X-Robots-Tag` only on `/beheer`
+and `/api`, compression (a warning only), `/api/health`,
+`/api/health/aanvragen` (a `503` is an error, with where to find the
+reason), `/beheer` redirects to log-in, `/privacy` with the KvK number,
+every old URL of `src/content/redirects.ts` permanently (`301`/`308`) to a
+page that answers `200`, and the WhatsApp route to `wa.me`. Only `GET` and
+`HEAD`: it sends no form, does not log in and is never counted as a click
+(the WhatsApp route is asked with `HEAD`). `--productie` expects the
+production site at another address, e.g. on the server before the DNS
+change. Exit code `0` when nothing failed. Tests: `tests/rooktest.test.ts`
+(fake fetch) and `e2e/rooktest.spec.ts` (against `next start` in CI).
+
+### DNS
+
+Change only the A records of `sign-up.nl` and `www`; leave the MX records
+of MXroute as they are (see the checklist). In Sanity, point the webhook to
+`https://www.sign-up.nl/api/revalidate` with the same secret.
 
 Limits of the quote form:
 
@@ -151,15 +282,46 @@ No self-hosted Supabase.
   `mail_mislukt`, new notes and changes to admins are logged automatically
   by triggers, with who and when set by the database.
 
-### Apply the migration
+### Apply the migrations to the cloud project
 
 1. Create a project on supabase.com in region **Frankfurt (eu-central-1)**.
-2. Apply `supabase/migrations/*.sql`, either:
-   - with the [Supabase CLI](https://supabase.com/docs/guides/cli):
-     `supabase link --project-ref <ref>` and then `supabase db push`; or
-   - by pasting each migration, in order, into the SQL editor of the
-     dashboard.
-3. Configure Auth as described in "Admin area: login" below (sign-ups off,
+   Keep the database password in a password manager, never in the
+   repository.
+2. Apply `supabase/migrations/*.sql` with `deploy/migraties.sh`, from a
+   checkout of the version you are about to deploy (on your own computer or
+   on the server), with the [Supabase CLI](https://supabase.com/docs/guides/cli)
+   in the same version as CI (`.github/workflows/ci.yml`) and after
+   `supabase login`:
+
+   ```bash
+   SUPABASE_PROJECT_REF=<ref> deploy/migraties.sh
+   ```
+
+   `<ref>` is the part before `.supabase.co` (not a secret). The script runs
+   `supabase link` (it asks for the database password, or reads
+   `SUPABASE_DB_PASSWORD`), shows `supabase migration list` and
+   `supabase db push --dry-run`, asks you to type `ja`, runs
+   `supabase db push`, and then checks with
+   `npm run supabase:schema -- --gelijk` that `schema_versie()` is exactly
+   `verwachteSchemaVersie` and that every service of
+   `src/content/diensten.ts` is allowed. That check reads `SUPABASE_URL`
+   and `SUPABASE_SECRET_KEY` from `.env.local` (never committed) or from
+   the environment; on the server, load `/etc/signup/signup.env` first
+   (`set -a; . /etc/signup/signup.env; set +a`). Do not type the secret key
+   on the command line (shell history). If the CLI cannot reach the database
+   (the direct connection can be IPv6-only), use the connection string of
+   the session pooler from the dashboard (Connect) with
+   `supabase db push --db-url`, then run `npm run supabase:schema -- --gelijk`
+   yourself.
+   **Never** run `supabase db reset`, `npm run test:db` or
+   `npm run test:supabase` against the cloud project.
+
+3. Order with a deploy: migrations first, then the code. The deploy refuses
+   to switch while the database is older than the code
+   (`npm run supabase:schema` in `deploy/deploy.sh`); the running version
+   keeps working with a newer schema, because the start-up check accepts a
+   database that is ahead.
+4. Configure Auth as described in "Admin area: login" below (sign-ups off,
    MFA on, URLs, Dutch e-mails, own SMTP).
 
 ### Schema version
@@ -174,6 +336,9 @@ the database has at least that version and that it allows every category
 and service of `src/content/diensten.ts` (`toegestane_diensten()`), and
 logs a clear `LET OP:` line for each problem (for example a forgotten
 `supabase db push`). This replaces the earlier check on `zoek_account` only.
+The same check runs by hand with `npm run supabase:schema` (read-only;
+`--gelijk` requires exactly the version of the code), in `deploy/deploy.sh`
+before switching and in `deploy/migraties.sh` after `supabase db push`.
 
 ### First owner
 

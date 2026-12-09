@@ -1,0 +1,60 @@
+# systemd-dienst voor de website van SignUp Reclame (VPS).
+# Plaats: /etc/systemd/system/signup.service, daarna:
+#   systemctl daemon-reload && systemctl enable --now signup
+# Controleren: systemd-analyze verify /etc/systemd/system/signup.service
+#
+# Eén proces (`next start`) op 127.0.0.1:3000, alleen bereikbaar via de
+# reverse proxy (deploy/Caddyfile). Bewust één instantie: DATA_DIR, de
+# markering van een mislukte mail, de synchronisatie en de limieten in het
+# geheugen gaan uit van één proces (README, "One instance with DATA_DIR").
+
+[Unit]
+Description=Website SignUp Reclame (Next.js)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=signup
+Group=signup
+# De actieve versie: een symlink naar releases/<versie> (deploy/deploy.sh).
+# systemd volgt de link bij het starten, dus een herstart pakt de nieuwe versie.
+WorkingDirectory=/srv/signup/current
+# Alle instellingen (zie .env.example), alleen leesbaar voor root en signup.
+EnvironmentFile=/etc/signup/signup.env
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+# Rechtstreeks node, niet via npm: dan krijgt Next.js zelf het stopsignaal.
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
+
+# Netjes stoppen: bij SIGTERM rondt Next.js lopende verzoeken en werk in
+# after() af (de kopie naar Supabase, het tellen van een klik) en stopt dan
+# met code 143. Ruim 30 seconden de tijd; daarna pas hard stoppen.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+
+# DATA_DIR=/var/lib/signup: systemd maakt de map aan, van signup, alleen
+# voor signup leesbaar. Neem hem op in de backup.
+StateDirectory=signup
+StateDirectoryMode=0700
+
+# Afscherming: het proces mag alleen in DATA_DIR en in de releases schrijven
+# (Next.js bewaart daar zijn cache, .next/cache).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/signup/releases
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
