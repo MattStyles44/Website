@@ -34,6 +34,7 @@ const navigatieItems = [
   { sleutel: "start", label: "Start", href: beheerPaden.start },
   { sleutel: "aanvragen", label: "Aanvragen", href: beheerPaden.aanvragen },
   { sleutel: "cijfers", label: "Cijfers", href: beheerPaden.cijfers },
+  { sleutel: "hulp", label: "Hulp", href: beheerPaden.hulp },
 ] as const;
 
 export type NavigatieItem = (typeof navigatieItems)[number]["sleutel"];
