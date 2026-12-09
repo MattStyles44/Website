@@ -14,6 +14,8 @@ export const site = {
   },
   whatsapp: "https://wa.me/31651556433",
   email: "info@sign-up.nl",
+  // Aangeleverd door de eigenaar op 9 december 2026.
+  kvk: "42173927",
   materialen: ["Oracal 751C", "3M 2080", "Avery Dennison SW900"],
 } as const;
 
