@@ -9,11 +9,14 @@ const aandacht = { http: 503, body: { status: "aandacht" } } as const;
  * De stand voor /api/health/aanvragen: "aandacht" (HTTP 503) als er aanvragen
  * zijn waarvan de interne mail niet is aangekomen, of (alleen als Supabase is
  * ingesteld) als de kopie in Supabase achterloopt of Supabase onbereikbaar
- * is. Aantallen en redenen blijven binnen: het adres is openbaar. De reden
+ * is, en (met DATA_DIR) als het dagelijkse opruimen al 48 uur niet lukte. Aantallen en redenen blijven binnen: het adres is openbaar. De reden
  * staat in het log; wie het moet weten, kijkt daar en in DATA_DIR.
  */
 export async function gezondheid(
-  opslag: Pick<AanvraagOpslag, "telMailMislukt" | "supabaseProbleem">,
+  opslag: Pick<
+    AanvraagOpslag,
+    "telMailMislukt" | "supabaseProbleem" | "opruimProbleem"
+  >,
   nu: Date = new Date(),
 ): Promise<{ http: number; body: Gezondheid }> {
   let aantal: number;
@@ -36,6 +39,19 @@ export async function gezondheid(
       }
     } catch (fout) {
       console.error("Gezondheid: status van Supabase niet te lezen.", fout);
+      return aandacht;
+    }
+  }
+
+  if (opslag.opruimProbleem !== undefined) {
+    try {
+      const probleem = await opslag.opruimProbleem(nu);
+      if (probleem !== undefined) {
+        console.warn(`Gezondheid: ${probleem}`);
+        return aandacht;
+      }
+    } catch (fout) {
+      console.error("Gezondheid: status van het opruimen niet te lezen.", fout);
       return aandacht;
     }
   }

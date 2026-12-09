@@ -13,6 +13,7 @@
  * De schijf blijft bepalend: lukt Supabase niet, dan slaagt de aanvraag toch,
  * en zet de synchronisatie (supabase-sync.ts) hem er later alsnog in.
  */
+import { beoordeelOpruimStatus, leesOpruimStatus } from "@/lib/beheer/opruimen";
 import {
   logOpslag,
   maakRecord,
@@ -112,6 +113,23 @@ export function metSupabaseStatus(
   };
 }
 
+/** De opslag, plus de stand van het dagelijkse opruimen (DATA_DIR/opruimen.json). */
+export function metOpruimStatus(
+  opslag: AanvraagOpslag,
+  map: string,
+  opgestart: () => Date = procesGestart,
+): AanvraagOpslag {
+  return {
+    ...opslag,
+    async opruimProbleem(nu) {
+      return beoordeelOpruimStatus(await leesOpruimStatus(map), {
+        nu,
+        opgestart: opgestart(),
+      });
+    },
+  };
+}
+
 type Instellingen = SupabaseInstellingen & {
   DATA_DIR?: string;
   NODE_ENV?: string;
@@ -143,9 +161,9 @@ export function kiesOpslag(instellingen: Instellingen): AanvraagOpslag {
     meldEenKeer(
       "Supabase is niet ingesteld (SUPABASE_URL en SUPABASE_SECRET_KEY): aanvragen staan alleen in DATA_DIR, niet in de beheeromgeving.",
     );
-    return schijfOpslag(map);
+    return metOpruimStatus(schijfOpslag(map), map);
   }
-  return metSupabaseStatus(schijfOpslag(map), map);
+  return metOpruimStatus(metSupabaseStatus(schijfOpslag(map), map), map);
 }
 
 /** De kopie in Supabase, of `undefined` als DATA_DIR of Supabase ontbreekt. */

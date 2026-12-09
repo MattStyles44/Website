@@ -13,7 +13,8 @@
  * achtergrond, of het databaseschema bij de code past: de schemaversie en
  * de toegestane diensten (src/lib/beheer/migratie.ts), en legt het elke dag
  * de maandcijfers vast
- * (src/lib/beheer/maandcijfers-taak.ts).
+ * (src/lib/beheer/maandcijfers-taak.ts). Elke dag ruimt het op na de
+ * bewaartermijn (src/lib/beheer/opruim-taak.ts).
  */
 import {
   appUrlAfwijking,
@@ -23,6 +24,7 @@ import {
   productieProbleem,
 } from "@/env";
 import { startMaandcijfers } from "@/lib/beheer/maandcijfers-taak";
+import { startOpruimen } from "@/lib/beheer/opruim-taak";
 import { controleerBeheerMigratie } from "@/lib/beheer/migratie";
 import { controleerOpslagMap } from "@/lib/offerte/opslag";
 import { startSupabaseSync } from "@/lib/offerte/kies-opslag";
@@ -47,4 +49,7 @@ export async function registreerNode(): Promise<void> {
     });
     startMaandcijfers(env);
   }
+  // Dagelijks opruimen na de bewaartermijn (Supabase en DATA_DIR), voor het
+  // eerst vijf minuten na het starten; niet blokkerend.
+  if (!isBuildFase()) startOpruimen(env);
 }

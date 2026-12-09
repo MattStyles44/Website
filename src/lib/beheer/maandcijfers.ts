@@ -115,12 +115,31 @@ export type Vastleggen =
 /**
  * Legt de afgesloten, nog complete maanden vast (upsert). Met de geheime
  * sleutel aanroepen (alleen de server schrijft). Gooit nooit.
+ *
+ * `maanden` (JJJJ-MM): alleen deze maanden, voor het opruimen
+ * (src/lib/beheer/opruimen.ts): een verlopen maand die nog niet definitief
+ * is vastgelegd, wordt vlak voor het opruimen vastgelegd, met dezelfde
+ * berekening. Alleen afgesloten maanden; de lopende maand nooit.
  */
 export async function legMaandcijfersVast(
   client: SupabaseClient,
   nu: Date = new Date(),
+  maanden?: readonly string[],
 ): Promise<Vastleggen> {
-  const periode = vastTeLeggen(nu);
+  const huidige = maandVan(nu);
+  const gekozen =
+    maanden === undefined
+      ? undefined
+      : [...new Set(maanden)]
+          .filter((maand) => /^\d{4}-\d{2}$/.test(maand) && maand < huidige)
+          .sort();
+  if (gekozen !== undefined && gekozen.length === 0) {
+    return { soort: "gelukt", maanden: [] };
+  }
+  const periode: Periode =
+    gekozen === undefined
+      ? vastTeLeggen(nu)
+      : { van: gekozen[0] ?? huidige, tot: gekozen.at(-1) ?? huidige };
   try {
     const [gegevens, start] = await Promise.all([
       haalCijferGegevens(client, periode),
@@ -129,15 +148,15 @@ export async function legMaandcijfersVast(
     if (gegevens.soort === "mislukt" || start.soort === "mislukt") {
       return { soort: "mislukt", fout: "gegevens ophalen mislukte" };
     }
-    const maanden = maandenVanaf(
-      maandenTussen(periode.van, periode.tot),
+    const vastTe = maandenVanaf(
+      gekozen ?? maandenTussen(periode.van, periode.tot),
       start.maand,
     );
-    if (maanden.length === 0) return { soort: "gelukt", maanden };
+    if (vastTe.length === 0) return { soort: "gelukt", maanden: vastTe };
     const cijfers = berekenCijfers({
       aanvragen: gegevens.aanvragen,
       reacties: gegevens.reacties,
-      maanden,
+      maanden: vastTe,
       nu,
     });
     const rijen = cijfers.maanden.map((maand) =>
@@ -148,7 +167,7 @@ export async function legMaandcijfersVast(
       { onConflict: "maand" },
     );
     if (error) return { soort: "mislukt", fout: error.message };
-    return { soort: "gelukt", maanden };
+    return { soort: "gelukt", maanden: vastTe };
   } catch (fout) {
     return {
       soort: "mislukt",

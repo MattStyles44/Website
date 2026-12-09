@@ -13,9 +13,15 @@
  * de totalen van de afgesloten maanden, zonder persoonsgegevens. Dat doet de
  * server ook elke dag zelf; hier kan het met de hand, bijvoorbeeld vlak voor
  * het opruimen van oude aanvragen.
+ *
+ * Tot slot ruimt het op na de bewaartermijn (src/lib/beheer/opruimen.ts):
+ * hele verlopen maanden in Supabase, losse bestanden in de bucket, oude
+ * tombstones, mislukte codes en logregels, en verlopen aanvragen op schijf.
+ * Ook dat doet de server elke dag zelf.
  */
 import { env } from "@/env";
 import { legMaandcijfersVastNu } from "@/lib/beheer/maandcijfers-taak";
+import { ruimOpNu } from "@/lib/beheer/opruim-taak";
 import { supabaseOpslag } from "@/lib/offerte/supabase-opslag";
 import { synchroniseerMetStatus } from "@/lib/offerte/supabase-sync";
 import { heeftSupabase, supabaseKoppeling } from "@/lib/supabase/server";
@@ -53,17 +59,44 @@ async function synchroniseer(): Promise<number> {
   }
 }
 
+async function vastleggen(): Promise<number> {
+  if (!heeftSupabase(env)) return 0;
+  const maandcijfers = await legMaandcijfersVastNu(env);
+  if (maandcijfers.soort !== "gelukt") return 1;
+  console.info(
+    `Maandcijfers vastgelegd: ${maandcijfers.maanden[0] ?? "-"} tot en met ${maandcijfers.maanden.at(-1) ?? "-"}.`,
+  );
+  return 0;
+}
+
+async function opruimen(): Promise<number> {
+  const run = await ruimOpNu(env);
+  switch (run.soort) {
+    case "niets":
+      return 0;
+    case "bezet":
+      console.error(
+        "Opruimen: er loopt al een synchronisatie of opruimronde. Probeer het zo opnieuw.",
+      );
+      return 1;
+    case "mislukt":
+      return 1;
+    case "klaar": {
+      const { supabase, schijf, gelukt } = run.uitkomst;
+      console.info(
+        `Opgeruimd: ${supabase?.maanden.reduce((som, m) => som + m.aanvragen, 0) ?? 0} aanvragen in Supabase, ${supabase?.bestanden ?? 0} bestanden, ${(schijf?.verlopen ?? 0) + (schijf?.verwijderd ?? 0)} mappen op schijf.`,
+      );
+      return gelukt ? 0 : 1;
+    }
+  }
+}
+
 async function main(): Promise<number> {
   const sync = await synchroniseer();
-  if (!heeftSupabase(env)) return sync;
-  const maandcijfers = await legMaandcijfersVastNu(env);
-  if (maandcijfers.soort === "gelukt") {
-    console.info(
-      `Maandcijfers vastgelegd: ${maandcijfers.maanden[0] ?? "-"} tot en met ${maandcijfers.maanden.at(-1) ?? "-"}.`,
-    );
-    return sync;
-  }
-  return 1;
+  const maandcijfers = await vastleggen();
+  // Na de maandcijfers: een maand gaat pas weg als hij definitief vastligt.
+  const opgeruimd = await opruimen();
+  return Math.max(sync, maandcijfers, opgeruimd);
 }
 
 process.exitCode = await main();
