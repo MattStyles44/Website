@@ -29,6 +29,14 @@ const adres =
     ? undefined
     : `${vestiging.straat}, ${vestiging.postcode} ${vestiging.plaats}`;
 
+/**
+ * Hoe lang de mails in de mailbox en de back-ups bewaard blijven. Nog niet
+ * vastgesteld (open punt in README): zolang dit `undefined` is, noemt de
+ * verklaring geen termijn. Vul het in als zin, bijvoorbeeld
+ * "Mails bewaren we … en back-ups …".
+ */
+const mailEnBackupTermijn: string | undefined = undefined;
+
 const contactRegels = [
   `E-mail: ${site.email}`,
   `Telefoon: ${site.telefoon.weergave}`,
@@ -102,9 +110,17 @@ export const privacyVerklaring = {
       id: "bewaren",
       titel: "Hoe lang we ze bewaren",
       lijst: [
-        `Je aanvraag en je bestanden: ${bewaarMaanden} maanden na ontvangst. Daarna verwijdert de website ze automatisch. In de beheeromgeving gebeurt dat per kalendermaand, dus uiterlijk een maand later.`,
+        `Je aanvraag en je bestanden op de website en in de beheeromgeving: ${bewaarMaanden} maanden na ontvangst. Daarna verwijdert de website ze automatisch. In de beheeromgeving gebeurt dat per kalendermaand, dus uiterlijk een maand later.`,
         "Het logboek van de beheeromgeving (wie wanneer de status wijzigde of een notitie toevoegde): 24 maanden. Daarin staan geen naam of contactgegevens van jou, alleen het nummer van de aanvraag.",
         "Totalen per maand, zoals het aantal aanvragen per dienst: langer, maar dat zijn alleen aantallen, zonder gegevens van jou.",
+      ],
+      slot: [
+        [
+          `Je aanvraag komt ook per e-mail binnen in de mailbox van ${site.naam}, en van de server worden back-ups gemaakt. Daarin staat je aanvraag dus ook; die kopieën vallen niet onder het automatisch verwijderen na ${bewaarMaanden} maanden.`,
+          mailEnBackupTermijn,
+        ]
+          .filter((zin) => zin !== undefined)
+          .join(" "),
       ],
     },
     {

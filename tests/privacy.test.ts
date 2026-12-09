@@ -49,7 +49,12 @@ describe("privacyverklaring", () => {
   });
 
   it("noemt de bewaartermijnen, de klikteller en geen tracking-cookies", () => {
-    expect(tekst).toContain("12 maanden na ontvangst");
+    expect(tekst).toContain(
+      "op de website en in de beheeromgeving: 12 maanden na ontvangst",
+    );
+    // Eerlijk over de kopieën buiten de website.
+    expect(tekst).toContain("mailbox");
+    expect(tekst).toContain("back-ups");
     expect(tekst).toContain("24 maanden");
     expect(tekst).toMatch(/alleen aantallen/);
     expect(tekst).toContain("geen cookies om je te volgen");
