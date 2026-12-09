@@ -2,7 +2,8 @@
  * Een import en een verwijdering van dezelfde aanvraag tegelijk: ze nemen
  * hetzelfde slot (aanvraag_slot) en gebeuren dus na elkaar. Een import mag
  * een verwijdering die nog niet is vastgelegd niet inhalen, en een
- * verwijdering wacht op een lopende import. Dit kan alleen met twee
+ * verwijdering wacht op een lopende import, ook een verwijdering op verzoek
+ * (AVG) door de eigenaar. Dit kan alleen met twee
  * verbindingen en vastgelegde gegevens; die worden na afloop verwijderd (de
  * logregel aanvraag_verwijderd blijft: het logboek is alleen aan te vullen).
  */
@@ -11,13 +12,17 @@ import { randomBytes } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { aanvraagRij, verbind } from "./hulp";
+import { aanvraagRij, jwtClaims, verbind } from "./hulp";
 
-const ids = [1, 2].map(() => `gelijktijdig-${randomBytes(6).toString("hex")}`);
+const ids = [1, 2, 3].map(
+  () => `gelijktijdig-${randomBytes(6).toString("hex")}`,
+);
 
 let a: Client;
 let b: Client;
 let pidB: number | undefined;
+/** Bijdragen met een hoger id komen van deze tests (en gaan na afloop weg). */
+let bijdrageVanaf = 0;
 
 beforeAll(async () => {
   a = await verbind();
@@ -26,6 +31,10 @@ beforeAll(async () => {
     "select pg_backend_pid() as pid",
   );
   pidB = rows[0]?.pid;
+  const { rows: hoogste } = await a.query<{ id: string }>(
+    "select coalesce(max(id), 0) as id from public.verwijderde_bijdragen",
+  );
+  bijdrageVanaf = Number(hoogste[0]?.id ?? 0);
 });
 
 afterAll(async () => {
@@ -37,6 +46,9 @@ afterAll(async () => {
       "delete from public.verwijderde_aanvragen where id = any ($1)",
       [ids],
     );
+    await a.query("delete from public.verwijderde_bijdragen where id > $1", [
+      bijdrageVanaf,
+    ]);
   } finally {
     await a.end();
     await b.end();
@@ -123,4 +135,55 @@ it("laat een verwijdering wachten op een lopende import, en verwijdert daarna", 
     [id],
   );
   expect(rows).toEqual([{ aanvragen: 0, tombstones: 1 }]);
+});
+
+it("laat een AVG-verwijdering wachten op een lopende import, en verwijdert daarna met bijdrage", async () => {
+  const id = ids[2] ?? "";
+  const eigenaar = "00000000-0000-4000-8000-0000000000aa";
+  // De eigenaar bestaat alleen in de transactie van B (niet vastgelegd).
+  await b.query("begin");
+  await b.query("insert into auth.users (id, email) values ($1, $2)", [
+    eigenaar,
+    "gelijktijdig-eigenaar@example.com",
+  ]);
+  await b.query(
+    "insert into public.beheerders (user_id, naam, rol) values ($1, 'Eigenaar', 'eigenaar')",
+    [eigenaar],
+  );
+  const { rows: voor } = await b.query<{ aantal: number }>(
+    "select count(*)::int as aantal from public.verwijderde_bijdragen",
+  );
+
+  await a.query("begin");
+  await a.query("select public.importeer_aanvraag($1::jsonb, '[]'::jsonb)", [
+    rij(id),
+  ]);
+
+  await b.query("set local role authenticated");
+  await b.query("select set_config('request.jwt.claims', $1, true)", [
+    JSON.stringify(jwtClaims(eigenaar, "authenticated")),
+  ]);
+  const verwijderB = b
+    .query<{ was: boolean }>(
+      "select public.verwijder_aanvraag_avg($1) as was",
+      [id],
+    )
+    .then((uitkomst) => uitkomst.rows[0]?.was);
+  expect(await wachtTotBWacht()).toBe(true);
+
+  await a.query("commit");
+  expect(await verwijderB).toBe(true);
+  await b.query("reset role");
+  const { rows } = await b.query(
+    `select (select count(*)::int from public.aanvragen where id = $1) as aanvragen,
+            (select count(*)::int from public.verwijderde_aanvragen where id = $1) as tombstones,
+            (select count(*)::int from public.verwijderde_bijdragen) - $2::int as bijdragen,
+            (select count(*)::int from public.logboek
+              where aanvraag_id = $1 and actie = 'aanvraag_verwijderd_avg'
+                and wie = $3) as log`,
+    [id, voor[0]?.aantal ?? 0, eigenaar],
+  );
+  expect(rows).toEqual([{ aanvragen: 0, tombstones: 1, bijdragen: 1, log: 1 }]);
+  // Alles van B terug (ook de verwijdering); de import van A ruimt afterAll op.
+  await b.query("rollback");
 });

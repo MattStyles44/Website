@@ -12,6 +12,10 @@
  *   kunnen niet uit elkaar lopen. Idempotent (upsert op de maand). Een maand
  *   waarvan het opruimen al begonnen is (ouder dan 11 afgesloten maanden),
  *   wordt niet meer overschreven: hij blijft zoals hij het laatst was.
+ *   Verwijderde aanvragen (opgeruimd of op verzoek) tellen mee via hun
+ *   anonieme bijdrage (verwijderde_bijdragen, zie de migratie
+ *   …_opruimen_avg.sql): zo dalen de vastgelegde totalen niet door een
+ *   verwijdering.
  * - Lezen (de pagina, met de sessie van de beheerder): maanden die ouder
  *   zijn dan de bewaartermijn komen hieruit, nieuwere live uit de aanvragen.
  *   De klikken komen altijd live uit klik_tellingen (die blijft bestaan);
@@ -25,6 +29,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   berekenCijfers,
+  cijferBijdrageKolommen,
+  type CijferBijdrage,
   maandenTussen,
   maandPlus,
   maandVan,
@@ -141,11 +147,16 @@ export async function legMaandcijfersVast(
       ? vastTeLeggen(nu)
       : { van: gekozen[0] ?? huidige, tot: gekozen.at(-1) ?? huidige };
   try {
-    const [gegevens, start] = await Promise.all([
+    const [gegevens, start, bijdragen] = await Promise.all([
       haalCijferGegevens(client, periode),
       haalStartMaand(client),
+      haalBijdragen(client, periode),
     ]);
-    if (gegevens.soort === "mislukt" || start.soort === "mislukt") {
+    if (
+      gegevens.soort === "mislukt" ||
+      start.soort === "mislukt" ||
+      bijdragen === undefined
+    ) {
       return { soort: "mislukt", fout: "gegevens ophalen mislukte" };
     }
     const vastTe = maandenVanaf(
@@ -156,6 +167,7 @@ export async function legMaandcijfersVast(
     const cijfers = berekenCijfers({
       aanvragen: gegevens.aanvragen,
       reacties: gegevens.reacties,
+      bijdragen,
       maanden: vastTe,
       nu,
     });
@@ -174,6 +186,27 @@ export async function legMaandcijfersVast(
       fout: fout instanceof Error ? fout.message : String(fout),
     };
   }
+}
+
+/**
+ * De bijdragen van verwijderde aanvragen in de periode (tabel
+ * verwijderde_bijdragen; alleen de server mag die lezen), of `undefined`
+ * als het ophalen mislukte.
+ */
+export async function haalBijdragen(
+  client: SupabaseClient,
+  periode: Periode,
+): Promise<CijferBijdrage[] | undefined> {
+  return alleRijen<CijferBijdrage>((begin, eind) =>
+    client
+      .from("verwijderde_bijdragen")
+      .select(cijferBijdrageKolommen)
+      .gte("maand", `${periode.van}-01`)
+      .lte("maand", `${periode.tot}-01`)
+      .order("id", { ascending: true })
+      .range(begin, eind)
+      .returns<CijferBijdrage[]>(),
+  );
 }
 
 export type OpgeslagenMaanden =

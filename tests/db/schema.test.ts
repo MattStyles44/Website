@@ -235,6 +235,7 @@ describe("RLS en rechten", () => {
       "mislukte_codes",
       "notities",
       "verwijderde_aanvragen",
+      "verwijderde_bijdragen",
     ]);
     expect(rows.every((rij) => rij.rls)).toBe(true);
   });
@@ -299,7 +300,9 @@ describe("RLS en rechten", () => {
       "ruim_logboek_op",
       "ruim_maand_op",
       "tel_klik",
+      "verwijder_aanvraag",
       "verwijder_aanvraag_avg",
+      "verwijder_aanvraag_via",
       "wis_mislukte_codes",
       "zoek_account",
     ]);

@@ -1,21 +1,27 @@
 -- Beheeromgeving, fase 6: opruimen na de bewaartermijn en verwijderen op
 -- verzoek van de klant (AVG).
 --
--- 1. Maandcijfers bevriezen. Een vastgelegde maand waarin aanvragen zijn
---    verwijderd (opgeruimd, of eerder op verzoek), krijgt bevroren gezet.
---    Daarna kan geen enkel getal van die maand nog omlaag: een trigger
---    neemt bij elke wijziging per kolom (en per sleutel in de jsonb-kolommen)
---    het maximum van oud en nieuw. Gekozen boven weigeren, omdat de server
---    elke dag de laatste 11 maanden in één upsert vastlegt: een geweigerde
---    rij zou die hele upsert laten mislukken. Gekozen boven herberekenen met
---    een correctie, omdat de rekenregels (werkdagen, eerste reactie) in
---    TypeScript staan (src/lib/beheer/cijfers.ts) en niet in SQL horen te
---    worden nagebouwd. Gevolg: in een bevroren maand gaan getallen nog wel
---    omhoog (bijv. gewonnen als een overgebleven aanvraag wordt gewonnen),
---    maar nooit omlaag; open kan daardoor iets te hoog blijven.
---    bevroren is niet terug te zetten en niet rechtstreeks te schrijven (geen
---    kolomrecht); alleen de functies hieronder zetten hem.
--- 2. ruim_maand_op(maand): ruimt één hele maand op (Nederlandse kalender),
+-- 1. Eén route om te verwijderen: verwijder_aanvraag_via(aanvraag, actie)
+--    (security definer, voor niemand rechtstreeks aan te roepen). Hij neemt
+--    het slot per nummer, vergrendelt de rij (select … for update), legt de
+--    anonieme bijdrage van de aanvraag aan de maandcijfers vast
+--    (verwijderde_bijdragen), markeert de maand als bevroren, schrijft de
+--    tombstone, verwijdert de aanvraag en logt, alles in één transactie.
+--    verwijder_aanvraag (de server), ruim_maand_op (opruimen) en
+--    verwijder_aanvraag_avg (de eigenaar) lopen er allemaal doorheen.
+-- 2. Maandcijfers blijven exact. De bijdrage bevat alleen maand, categorie,
+--    dienst, status, spam, grote klus, de uitkomst van de reactietermijn en
+--    de reactietijd in werktijd: geen nummer, geen tijdstip, geen
+--    persoonsgegevens. De vastlegging in TypeScript (src/lib/beheer/
+--    maandcijfers.ts, dezelfde rekenregels als /beheer/cijfers) telt de
+--    resterende aanvragen plus de bijdragen op. Zo gaan vastgelegde totalen
+--    niet omlaag door een verwijdering, en blijven latere statuswijzigingen
+--    van de overige aanvragen gewoon meetellen. De reactie wordt bij het
+--    verwijderen berekend met werktijd() en termijn_einde(), gelijk aan
+--    werktijdMs() en termijnEinde() in src/lib/beheer/cijfers.ts (test:db
+--    vergelijkt ze). bevroren is alleen een vlag (er is in deze maand
+--    verwijderd); hij blokkeert niets.
+-- 3. ruim_maand_op(maand): ruimt één hele maand op (Nederlandse kalender),
 --    alleen als de bewaartermijn van de laatst mogelijke aanvraag van die
 --    maand voorbij is (dezelfde rekenregel als bewaren_tot) EN de maand
 --    definitief is vastgelegd (maandcijfers.vastgelegd na het einde van de
@@ -23,84 +29,26 @@
 --    berekening staat in TypeScript; de server legt een ontbrekende maand
 --    eerst vast (src/lib/beheer/opruimen.ts) en roept dan deze functie aan.
 --    De garantie zit zo in de database: zonder definitieve cijfers geen
---    opruiming. Elke aanvraag gaat via dezelfde route als
---    verwijder_aanvraag (slot per nummer, tombstone en verwijderen in één
---    transactie).
--- 3. verwijder_aanvraag_avg(aanvraag): verwijderen op verzoek van de klant,
+--    opruiming.
+-- 4. verwijder_aanvraag_avg(aanvraag): verwijderen op verzoek van de klant,
 --    alleen door een actieve eigenaar met MFA (is_eigenaar(), met de JWT van
---    de eigenaar). Zelfde route, logregel aanvraag_verwijderd_avg (zonder
---    persoonsgegevens; wie = de eigenaar), en bevriest de maand als die al
---    is vastgelegd.
--- 4. Bestanden: een policy laat een eigenaar de bestanden van een
+--    de eigenaar). Logregel aanvraag_verwijderd_avg (wie = de eigenaar).
+-- 5. Bestanden: een policy laat een eigenaar de bestanden van een
 --    verwijderde aanvraag uit de bucket halen (met zijn eigen JWT, na
 --    verwijder_aanvraag_avg). op_te_ruimen_bestanden() geeft de server de
 --    bestanden in de bucket zonder aanvraag: van verwijderde aanvragen
 --    meteen, van halve uploads na een veilige marge. De server verwijdert
 --    ze daarna via de Storage API (rijen verwijderen haalt geen bestanden
 --    weg).
--- 5. ruim_hulptabellen_op(): tombstones die niet meer nodig zijn, en oude
+-- 6. ruim_hulptabellen_op(): tombstones die niet meer nodig zijn, en oude
 --    mislukte codes.
 
--- 1. Maandcijfers bevriezen ----------------------------------------------------
+-- Maandcijfers -----------------------------------------------------------------
 
+-- Gezet bij de eerste verwijdering in een vastgelegde maand. Alleen een
+-- vlag; de server kan hem niet schrijven (geen kolomrecht).
 alter table public.maandcijfers add column bevroren timestamptz;
 
--- Per sleutel het maximum van twee jsonb-objecten met getallen; een object
--- als waarde (klikken: soort -> plek -> aantal) gaat een niveau dieper.
-create function public.jsonb_maximum(oud jsonb, nieuw jsonb)
-returns jsonb
-language sql
-immutable
-set search_path = ''
-as $$
-  select coalesce(jsonb_object_agg(
-    sleutel,
-    case
-      when jsonb_typeof(o.waarde) = 'object' or jsonb_typeof(n.waarde) = 'object'
-        then public.jsonb_maximum(
-          case when jsonb_typeof(o.waarde) = 'object' then o.waarde else '{}'::jsonb end,
-          case when jsonb_typeof(n.waarde) = 'object' then n.waarde else '{}'::jsonb end
-        )
-      when jsonb_typeof(o.waarde) = 'number' and jsonb_typeof(n.waarde) = 'number'
-        then to_jsonb(greatest((o.waarde)::numeric, (n.waarde)::numeric))
-      else coalesce(n.waarde, o.waarde)
-    end
-  ), '{}'::jsonb)
-  from jsonb_each(coalesce(oud, '{}'::jsonb)) as o (sleutel, waarde)
-  full join jsonb_each(coalesce(nieuw, '{}'::jsonb)) as n (sleutel, waarde)
-    using (sleutel);
-$$;
-
-create function public.bewaak_bevroren_maand()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
-begin
-  if old.bevroren is null then
-    return new;
-  end if;
-  new.bevroren := old.bevroren;
-  new.aanvragen := greatest(old.aanvragen, new.aanvragen);
-  new.grote_klussen := greatest(old.grote_klussen, new.grote_klussen);
-  new.spam := greatest(old.spam, new.spam);
-  new.gewonnen := greatest(old.gewonnen, new.gewonnen);
-  new.verloren := greatest(old.verloren, new.verloren);
-  new.open := greatest(old.open, new.open);
-  new.reactie_op_tijd := greatest(old.reactie_op_tijd, new.reactie_op_tijd);
-  new.reactie_beoordeeld :=
-    greatest(old.reactie_beoordeeld, new.reactie_beoordeeld);
-  new.per_categorie := public.jsonb_maximum(old.per_categorie, new.per_categorie);
-  new.klikken := public.jsonb_maximum(old.klikken, new.klikken);
-  return new;
-end;
-$$;
-
-create trigger maandcijfers_bevroren
-  before update on public.maandcijfers
-  for each row execute function public.bewaak_bevroren_maand();
-
--- De server schrijft alle kolommen behalve bevroren (zie hierboven).
 revoke insert, update on table public.maandcijfers from service_role;
 grant insert (
   maand, aanvragen, grote_klussen, spam, gewonnen, verloren, open,
@@ -112,6 +60,38 @@ grant update (
   maand, aanvragen, grote_klussen, spam, gewonnen, verloren, open,
   reactie_op_tijd, reactie_beoordeeld, per_categorie, klikken, vastgelegd
 ) on table public.maandcijfers to service_role;
+
+-- De anonieme bijdrage van elke verwijderde aanvraag aan de maandcijfers.
+-- Alleen de server leest (de vastlegging); niemand schrijft rechtstreeks:
+-- alleen verwijder_aanvraag_via. Geen nummer en geen tijdstip van de
+-- aanvraag, dus geen bewaartermijn.
+create table public.verwijderde_bijdragen (
+  id bigint generated always as identity primary key,
+  maand date not null check (extract(day from maand) = 1),
+  categorie text not null,
+  dienst text,
+  status public.aanvraag_status not null,
+  verdacht boolean not null,
+  grote_klus boolean not null,
+  -- Zoals ReactieSoort in src/lib/beheer/cijfers.ts, op het moment van
+  -- verwijderen.
+  reactie text not null check (
+    reactie in ('op-tijd', 'te-laat', 'te-laat-zonder', 'binnen-termijn')
+  ),
+  -- De reactietijd in werktijd (ms), alleen met een reactie.
+  reactie_werktijd_ms bigint check (reactie_werktijd_ms >= 0)
+);
+
+create index verwijderde_bijdragen_maand_idx
+  on public.verwijderde_bijdragen (maand);
+
+alter table public.verwijderde_bijdragen enable row level security;
+
+revoke all on table public.verwijderde_bijdragen
+from public, anon, authenticated, service_role;
+revoke all on sequence public.verwijderde_bijdragen_id_seq
+from public, anon, authenticated, service_role;
+grant select on table public.verwijderde_bijdragen to service_role;
 
 -- Maanden (Nederlandse kalender) --------------------------------------------
 
@@ -146,18 +126,18 @@ as $$
   select date_trunc('month', tijd at time zone 'Europe/Amsterdam')::date;
 $$;
 
--- Of de bewaartermijn van elke aanvraag uit deze maand voorbij is: die van
--- een aanvraag op het laatste moment van de maand, met de rekenregel van
--- bewaren_tot (ontvangen plus 12 maanden in UTC). Die regel stijgt mee met
--- ontvangen, dus dan is hij voor de hele maand voorbij.
-create function public.maand_verlopen(maand date)
+-- Of de bewaartermijn van elke aanvraag uit deze maand op `op` voorbij is:
+-- die van een aanvraag op het laatste moment van de maand, met de
+-- rekenregel van bewaren_tot (ontvangen plus 12 maanden in UTC). Die regel
+-- stijgt mee met ontvangen, dus dan is hij voor de hele maand voorbij.
+create function public.maand_verlopen(maand date, op timestamptz default now())
 returns boolean
 language sql
 stable
 set search_path = ''
 as $$
   select ((public.maand_einde(maand) at time zone 'UTC') + interval '12 months')
-    at time zone 'UTC' <= now();
+    at time zone 'UTC' <= op;
 $$;
 
 -- Of de maand definitief is vastgelegd: vastgelegd na het einde van de maand.
@@ -175,19 +155,87 @@ as $$
   );
 $$;
 
--- Verwijderen ------------------------------------------------------------------
+-- Werktijd (gelijk aan src/lib/beheer/cijfers.ts) -----------------------------
 
--- De ene route om een aanvraag te verwijderen: slot per nummer, tombstone en
--- verwijderen (met bijlage-rijen en notities, via cascade) in één
--- transactie, met een logregel (actie) zonder persoonsgegevens als er een
--- aanvraag was. Alleen voor de functies hieronder (geen rechten).
-create function public.verwijder_aanvraag_via(aanvraag text, actie text)
-returns boolean
+-- De tijd tussen twee momenten waarin zaterdag en zondag (in Nederland) niet
+-- meetellen. Gelijk aan werktijdMs().
+create function public.werktijd(van timestamptz, tot timestamptz)
+returns interval
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce(sum(
+    greatest(
+      interval '0',
+      least(d.eind, werktijd.tot) - greatest(d.begin, werktijd.van)
+    )
+  ), interval '0')
+  from (
+    select
+      dag::date::timestamp at time zone 'Europe/Amsterdam' as begin,
+      (dag::date + 1)::timestamp at time zone 'Europe/Amsterdam' as eind
+    from generate_series(
+      (werktijd.van at time zone 'Europe/Amsterdam')::date::timestamp,
+      (werktijd.tot at time zone 'Europe/Amsterdam')::date::timestamp,
+      interval '1 day'
+    ) as dag
+    where extract(isodow from dag) < 6
+  ) as d
+  where werktijd.tot > werktijd.van;
+$$;
+
+-- Het moment waarop 24 uur op werkdagen na ontvangst verstrijkt. Gelijk aan
+-- termijnEinde().
+create function public.termijn_einde(ontvangen timestamptz)
+returns timestamptz
 language plpgsql
+stable
 set search_path = ''
 as $$
 declare
-  was_er boolean;
+  rest interval := interval '24 hours';
+  dag date := (ontvangen at time zone 'Europe/Amsterdam')::date;
+  start timestamptz;
+  beschikbaar interval;
+begin
+  loop
+    if extract(isodow from dag) < 6 then
+      start := greatest(
+        dag::timestamp at time zone 'Europe/Amsterdam',
+        ontvangen
+      );
+      beschikbaar := (dag + 1)::timestamp at time zone 'Europe/Amsterdam'
+        - start;
+      if beschikbaar >= rest then
+        return start + rest;
+      end if;
+      rest := rest - greatest(beschikbaar, interval '0');
+    end if;
+    dag := dag + 1;
+  end loop;
+end;
+$$;
+
+-- Verwijderen ------------------------------------------------------------------
+
+-- De ene route om een aanvraag te verwijderen. Onder het slot per nummer en
+-- met de rij vergrendeld: de bijdrage aan de maandcijfers, de maand als
+-- bevroren markeren, de tombstone, het verwijderen (met bijlage-rijen en
+-- notities, via cascade) en een logregel (actie) zonder persoonsgegevens,
+-- in één transactie. De tombstone komt er ook als de aanvraag er niet
+-- (meer) is. Security definer zonder rechten voor wie dan ook: alleen de
+-- functies hieronder roepen hem aan.
+create function public.verwijder_aanvraag_via(aanvraag text, actie text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  rij record;
+  eerste timestamptz;
+  einde timestamptz;
 begin
   if actie is null or actie not in (
     'aanvraag_verwijderd', 'aanvraag_opgeruimd', 'aanvraag_verwijderd_avg'
@@ -198,19 +246,66 @@ begin
   perform public.aanvraag_slot(aanvraag);
   insert into public.verwijderde_aanvragen (id) values (aanvraag)
   on conflict (id) do nothing;
-  delete from public.aanvragen as a where a.id = aanvraag;
-  was_er := found;
-  if was_er then
-    insert into public.logboek (actie, aanvraag_id) values (actie, aanvraag);
+
+  select a.ontvangen, a.categorie, a.dienst, a.status, a.verdacht,
+    a.grote_klus
+  into rij
+  from public.aanvragen as a
+  where a.id = aanvraag
+  for update;
+  if not found then
+    return false;
   end if;
-  return was_er;
+
+  -- De eerste reactie: het eerste vastgelegde contact na ontvangst (zoals
+  -- eersteReacties() en reactieActies in cijfers.ts).
+  select min(l.tijd) into eerste
+  from public.logboek as l
+  where l.aanvraag_id = aanvraag
+    and l.actie = 'klant_gecontacteerd'
+    and l.tijd >= rij.ontvangen;
+  einde := public.termijn_einde(rij.ontvangen);
+
+  insert into public.verwijderde_bijdragen (
+    maand, categorie, dienst, status, verdacht, grote_klus, reactie,
+    reactie_werktijd_ms
+  ) values (
+    public.maand_van(rij.ontvangen),
+    rij.categorie,
+    rij.dienst,
+    rij.status,
+    rij.verdacht,
+    rij.grote_klus,
+    case
+      when eerste is null and now() > einde then 'te-laat-zonder'
+      when eerste is null then 'binnen-termijn'
+      when eerste <= einde then 'op-tijd'
+      else 'te-laat'
+    end,
+    case
+      when eerste is null then null
+      else round(
+        extract(epoch from public.werktijd(rij.ontvangen, eerste)) * 1000
+      )::bigint
+    end
+  );
+
+  update public.maandcijfers as m
+  set bevroren = coalesce(m.bevroren, now())
+  where m.maand = public.maand_van(rij.ontvangen);
+
+  delete from public.aanvragen as a where a.id = aanvraag;
+  insert into public.logboek (actie, aanvraag_id) values (actie, aanvraag);
+  return true;
 end;
 $$;
 
--- Zoals in fase 2, nu via dezelfde route.
+-- Zoals in fase 2, nu via dezelfde route. Security definer, omdat
+-- verwijder_aanvraag_via voor niemand rechtstreeks aan te roepen is.
 create or replace function public.verwijder_aanvraag(aanvraag text)
 returns boolean
 language plpgsql
+security definer
 set search_path = ''
 as $$
 begin
@@ -239,9 +334,8 @@ $$;
 
 -- Ruimt één hele maand op. Weigert een maand die nog niet volledig voorbij
 -- de bewaartermijn is, of waarvan de maandcijfers niet definitief zijn
--- vastgelegd. Bevriest de maandcijfers vóór de eerste aanvraag weggaat.
--- Geeft het aantal verwijderde aanvragen. Alleen voor de server. Security
--- definer: bevroren heeft geen kolomrecht, ook niet voor de server.
+-- vastgelegd. Geeft het aantal verwijderde aanvragen. Alleen voor de
+-- server.
 create function public.ruim_maand_op(maand date)
 returns integer
 language plpgsql
@@ -261,8 +355,8 @@ begin
     raise exception 'ruim_maand_op: % is nog niet volledig voorbij de bewaartermijn.', eerste
       using errcode = 'check_violation';
   end if;
-  -- Het slot op de rij houdt een gelijktijdige upsert tegen tot het einde
-  -- van de transactie; daarna bewaakt de trigger de bevroren maand.
+  -- Het slot op de rij houdt een gelijktijdige vastlegging tegen tot het
+  -- einde van de transactie.
   perform 1 from public.maandcijfers as m
   where m.maand = eerste
   for update;
@@ -270,9 +364,6 @@ begin
     raise exception 'ruim_maand_op: de maandcijfers van % zijn niet definitief vastgelegd.', eerste
       using errcode = 'check_violation';
   end if;
-  update public.maandcijfers as m
-  set bevroren = coalesce(m.bevroren, now())
-  where m.maand = eerste;
 
   for nummer in
     select a.id
@@ -291,18 +382,15 @@ $$;
 
 -- Verwijderen op verzoek van de klant (AVG). Alleen een actieve eigenaar met
 -- MFA en een sessie van hooguit 12 uur; altijd met de JWT van de eigenaar
--- aanroepen (wie in het logboek). Bevriest de maand als die al is
--- vastgelegd, zodat de totalen niet omlaag gaan. Geeft true als er een
--- aanvraag was; de tombstone komt er ook als hij er niet (meer) was, zodat
--- een kopie die alleen op schijf staat niet alsnog binnenkomt.
+-- aanroepen (wie in het logboek). Geeft true als er een aanvraag was; de
+-- tombstone komt er ook als hij er niet (meer) was, zodat een kopie die
+-- alleen op schijf staat niet alsnog binnenkomt.
 create function public.verwijder_aanvraag_avg(aanvraag text)
 returns boolean
 language plpgsql
 security definer
 set search_path = ''
 as $$
-declare
-  ontvangen timestamptz;
 begin
   if not public.is_eigenaar() then
     raise exception 'Alleen voor een eigenaar.'
@@ -311,14 +399,6 @@ begin
   if aanvraag is null or aanvraag !~ '^[A-Za-z0-9-]{8,64}$' then
     raise exception 'Ongeldig aanvraagnummer.'
       using errcode = 'invalid_parameter_value';
-  end if;
-  select a.ontvangen into ontvangen
-  from public.aanvragen as a
-  where a.id = aanvraag;
-  if ontvangen is not null then
-    update public.maandcijfers as m
-    set bevroren = coalesce(m.bevroren, now())
-    where m.maand = public.maand_van(ontvangen);
   end if;
   return public.verwijder_aanvraag_via(aanvraag, 'aanvraag_verwijderd_avg');
 end;
@@ -451,13 +531,13 @@ $$;
 -- Rechten ---------------------------------------------------------------------
 
 revoke all on function
-  public.jsonb_maximum(jsonb, jsonb),
-  public.bewaak_bevroren_maand(),
   public.maand_begin(date),
   public.maand_einde(date),
   public.maand_van(timestamptz),
-  public.maand_verlopen(date),
+  public.maand_verlopen(date, timestamptz),
   public.maand_definitief(date),
+  public.werktijd(timestamptz, timestamptz),
+  public.termijn_einde(timestamptz),
   public.verwijder_aanvraag_via(text, text),
   public.op_te_ruimen_maanden(),
   public.ruim_maand_op(date),
@@ -469,7 +549,7 @@ revoke all on function
   public.ruim_hulptabellen_op()
 from public, anon, authenticated, service_role;
 
--- verwijder_aanvraag is vervangen; de rechten blijven, maar zeker is zeker.
+-- verwijder_aanvraag is vervangen (nu security definer): alleen de server.
 revoke all on function public.verwijder_aanvraag(text)
 from public, anon, authenticated, service_role;
 grant execute on function public.verwijder_aanvraag(text) to service_role;
@@ -482,17 +562,17 @@ grant execute on function
 to service_role;
 
 -- Security invoker: wat de server aanroept, moet de server zelf mogen.
+-- verwijder_aanvraag_via staat hier bewust niet bij.
 grant execute on function
   public.maand_begin(date),
   public.maand_einde(date),
   public.maand_van(timestamptz),
-  public.maand_verlopen(date),
+  public.maand_verlopen(date, timestamptz),
   public.maand_definitief(date),
-  public.verwijder_aanvraag_via(text, text),
+  public.werktijd(timestamptz, timestamptz),
+  public.termijn_einde(timestamptz),
   public.bijlagen_marge(),
-  public.tombstone_bewaartermijn(),
-  public.jsonb_maximum(jsonb, jsonb),
-  public.bewaak_bevroren_maand()
+  public.tombstone_bewaartermijn()
 to service_role;
 
 grant execute on function

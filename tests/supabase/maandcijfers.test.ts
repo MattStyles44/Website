@@ -19,6 +19,7 @@ import {
 } from "@/lib/beheer/cijfers";
 import { haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
 import {
+  haalBijdragen,
   haalMaandcijfers,
   haalStartMaand,
   legMaandcijfersVast,
@@ -168,9 +169,20 @@ describe("maandcijfers", () => {
       tot: vorige,
     });
     if (live.soort !== "gelukt") throw new Error("mislukt");
+    // Plus de bijdragen van verwijderde aanvragen (alleen de server leest
+    // die): de vastgelegde maand telt ze mee.
+    const bijdragen = await haalBijdragen(service, {
+      van: vorige,
+      tot: vorige,
+    });
+    expect(bijdragen).toBeDefined();
+    expect(await haalBijdragen(beheerder, { van: vorige, tot: vorige })).toBe(
+      undefined,
+    );
     const [maand] = berekenCijfers({
       aanvragen: live.aanvragen,
       reacties: live.reacties,
+      bijdragen,
       maanden: [vorige],
       nu,
     }).maanden;

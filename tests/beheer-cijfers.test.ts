@@ -437,6 +437,66 @@ describe("berekenCijfers", () => {
     ]);
   });
 
+  it("telt de bijdragen van verwijderde aanvragen mee, met hun reactie", () => {
+    const zonder = berekenCijfers({
+      aanvragen: [c],
+      reacties: [],
+      maanden: ["2026-11"],
+      nu,
+    });
+    const met = berekenCijfers({
+      aanvragen: [c],
+      reacties: [],
+      bijdragen: [
+        {
+          maand: "2026-11-01",
+          categorie: "voertuigreclame",
+          dienst: "autobelettering",
+          status: "gewonnen",
+          verdacht: false,
+          grote_klus: true,
+          reactie: "op-tijd",
+          reactie_werktijd_ms: 3_600_000,
+        },
+        {
+          maand: "2026-11-01",
+          categorie: "voertuigreclame",
+          dienst: null,
+          status: "nieuw",
+          verdacht: true,
+          grote_klus: false,
+          reactie: "te-laat-zonder",
+          reactie_werktijd_ms: null,
+        },
+        // Buiten de gevraagde maanden: telt niet.
+        {
+          maand: "2026-09-01",
+          categorie: "voertuigreclame",
+          dienst: null,
+          status: "gewonnen",
+          verdacht: false,
+          grote_klus: false,
+          reactie: "op-tijd",
+          reactie_werktijd_ms: 1,
+        },
+      ],
+      maanden: ["2026-11"],
+      nu,
+    });
+    const [voor] = zonder.maanden;
+    const [na] = met.maanden;
+    expect(na).toMatchObject({
+      aanvragen: (voor?.aanvragen ?? 0) + 1,
+      groteKlussen: (voor?.groteKlussen ?? 0) + 1,
+      spam: (voor?.spam ?? 0) + 1,
+      gewonnen: (voor?.gewonnen ?? 0) + 1,
+      reactieOpTijd: (voor?.reactieOpTijd ?? 0) + 1,
+      reactieBeoordeeld: (voor?.reactieBeoordeeld ?? 0) + 1,
+    });
+    expect(na?.perCategorie.voertuigreclame).toBe(1);
+    expect(met.reactie.mediaanMs).toBe(3_600_000);
+  });
+
   it("is leeg zonder aanvragen", () => {
     const leeg = berekenCijfers({
       aanvragen: [],

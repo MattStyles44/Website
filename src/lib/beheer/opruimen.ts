@@ -10,8 +10,8 @@
  *       (legMaandcijfersVast, dezelfde berekening als /beheer/cijfers);
  *       lukt dat niet, dan blijft die maand staan;
  *    c. ruim_maand_op(maand): de database weigert zelf een maand zonder
- *       definitieve cijfers, bevriest de cijfers en verwijdert elke aanvraag
- *       via de tombstone-route.
+ *       definitieve cijfers en verwijdert elke aanvraag via de ene
+ *       verwijderroute (met de anonieme bijdrage aan de maandcijfers).
  * 2. Bestanden in de bucket die geen aanvraag meer hebben
  *    (op_te_ruimen_bestanden()): van verwijderde aanvragen meteen, van een
  *    halve upload na twee dagen. Via de Storage API, in porties.
