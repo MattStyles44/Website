@@ -20,7 +20,7 @@ import {
   type Filters,
 } from "@/lib/beheer/filters";
 import {
-  berekenBijdrage,
+  bijdrageVoorVerwijderen,
   cijferAanvraagKolommen,
   cijferReactieKolommen,
   reactieActies,
@@ -606,7 +606,11 @@ export async function verwijderAanvraagAvg(
   const bijdrage =
     rij.data === null
       ? null
-      : berekenBijdrage(rij.data, reacties.data ?? [], schijf.nu ?? new Date());
+      : bijdrageVoorVerwijderen(
+          rij.data,
+          reacties.data ?? [],
+          schijf.nu ?? new Date(),
+        );
 
   const { data: was, error } = await client.rpc("verwijder_aanvraag_avg", {
     aanvraag: id,

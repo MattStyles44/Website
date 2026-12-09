@@ -329,6 +329,7 @@ describe("verwijderen als eigenaar", () => {
         grote_klus: true,
         reactie: "te-laat-zonder",
         reactie_werktijd_minuten: null,
+        eerste_reactie: null,
       },
     });
     expect(client.verwijderdePaden).toEqual([`${aanvraag}/bijlage-1.pdf`]);

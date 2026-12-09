@@ -895,7 +895,9 @@ transaction:
    random `uuid` as key. Only `service_role` can read it; nobody can write
    it directly;
 2. marks the month in `maandcijfers` as `bevroren` (a flag: "requests were
-   deleted in this month"; the server cannot set or clear it);
+   deleted in this month"; the server cannot set or clear it). A month that
+   is recorded for the first time while contributions for it already exist
+   is marked by an insert trigger;
 3. writes the tombstone, deletes the request (attachments rows and notes by
    cascade) and writes the log entry.
 
@@ -906,17 +908,22 @@ database only checks its form (known statuses and outcomes, minutes a
 non-negative integer exactly when there was a response) and that it matches
 the locked row (month, category, service, status, spam, large job);
 otherwise it refuses (`check_violation`; the GDPR action then says the
-request just changed). A contact recorded between reading and deleting is
-not detected (a matter of seconds). When is it required?
+request just changed). The contribution also carries `eerste_reactie`, the
+first recorded contact the site saw (or null): only for this check, not
+stored. Under the per-id lock the database compares it with the log;
+`markeer_klant_gecontacteerd` takes the same lock, so a contact recorded
+between reading and deleting is always detected. When is it required?
 
 - `verwijder_aanvraag_avg`: always.
-- `verwijder_aanvraag` (scripts, tests): only when the month is already in
-  `maandcijfers`; without a recorded total there is nothing to protect.
-  The site itself never calls it.
+- `verwijder_aanvraag` (scripts, tests): required unless the request is
+  in the running month (`maand_einde > now()`), which has never been
+  recorded. The site itself never calls it.
 - `ruim_maand_op`: not needed. The month is final, outside the window that
   is recorded daily, and from then on locked: a trigger refuses any change
-  of the counts of a month that is expired and `bevroren` (it would go
-  down, its requests are gone).
+  of the counts of a month that is expired, final and `bevroren` (it would
+  go down, its requests are gone). A correction of such a month is only
+  possible for a superuser who disables the trigger
+  `maandcijfers_opgeruimd`.
 
 **One snapshot:** `legMaandcijfersVast()` reads requests, responses,
 contributions and clicks with one RPC, `cijfer_gegevens(van, tot, acties)`
