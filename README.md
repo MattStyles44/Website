@@ -81,13 +81,14 @@ guide covers for `after()`, Proxy, image optimisation and graceful
 shutdown. Caddy because it gets and renews the certificate itself and
 holds requests during a restart (see below).
 
-| File                    | Goes to                             | What                                                          |
-| ----------------------- | ----------------------------------- | ------------------------------------------------------------- |
-| `deploy/signup.service` | `/etc/systemd/system/`              | `next start` on `127.0.0.1:3000` as user `signup`             |
-| `deploy/Caddyfile`      | `/etc/caddy/Caddyfile`              | HTTPS, `X-Real-IP`, body limit, compression, no-store         |
-| `deploy/deploy.sh`      | runs from `/srv/signup/repo/deploy` | build, schema check, switch, health, rollback, smoke test     |
-| `deploy/migraties.sh`   | runs from a checkout                | `supabase db push` with a dry run first and a check after     |
-| settings                | `/etc/signup/signup.env`            | from `.env.example`; mode `640`, owner `root`, group `signup` |
+| File                        | Goes to                             | What                                                      |
+| --------------------------- | ----------------------------------- | --------------------------------------------------------- |
+| `deploy/signup.service`     | `/etc/systemd/system/`              | `next start` on `127.0.0.1:3000` as user `signup`         |
+| `deploy/Caddyfile`          | `/etc/caddy/Caddyfile`              | HTTPS, `X-Real-IP`, body limit, compression, no-store     |
+| `deploy/deploy.sh`          | runs from `/srv/signup/repo/deploy` | build, schema check, switch, health, rollback, smoke test |
+| `deploy/env-lezen.sh`       | used by `deploy.sh`                 | reads the settings exactly like systemd, without `source` |
+| `deploy/migraties.sh`       | runs from a checkout                | `supabase db push` with a dry run first and a check after |
+| `deploy/signup.env.example` | `/etc/signup/signup.env`            | the settings; mode `640`, owner `root`, group `signup`    |
 
 ### Server, once
 
@@ -100,11 +101,18 @@ official package):
    `git clone <repository URL> /srv/signup/repo` (a private repository
    needs a read-only deploy key).
 2. **Settings:** `install -d -m 750 -o root -g signup /etc/signup` and
-   `install -m 640 -o root -g signup /srv/signup/repo/.env.example
-/etc/signup/signup.env`; fill it in (see "Environment variables" below).
-   Values with spaces go between double quotes, e.g.
-   `MAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"`: the file is read by
-   systemd and by `deploy.sh` (bash).
+   `install -m 640 -o root -g signup
+/srv/signup/repo/deploy/signup.env.example /etc/signup/signup.env`; fill
+   it in (see "Environment variables" below). Not `.env.example`: that one
+   has `NODE_ENV=development`. The file is read by systemd
+   (`EnvironmentFile=`) and by `deploy.sh`, so only lines both read the
+   same are allowed (`deploy/env-lezen.sh`, tested in
+   `tests/deploy-config.test.ts`): `NAME=value` without spaces, a value with
+   spaces between double quotes (`MAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"`),
+   no `\`, `$` or backtick, comments on their own line, and only the names
+   of `deploy/signup.env.example`. `NODE_ENV` is set by the service itself
+   (`/usr/bin/env NODE_ENV=production` in `ExecStart`, which the file cannot
+   override); the deploy refuses any other value.
 3. **Service:** copy `deploy/signup.service` to `/etc/systemd/system/`,
    `systemctl daemon-reload` and `systemctl enable signup` (it starts with
    the first deploy). systemd creates `DATA_DIR` (`/var/lib/signup`, mode
@@ -120,13 +128,28 @@ official package):
 ### Deploying a version
 
 ```bash
-sudo -u signup /srv/signup/repo/deploy/deploy.sh            # newest main
-sudo -u signup /srv/signup/repo/deploy/deploy.sh <commit>   # a given version, also to roll back
+sudo -u signup /srv/signup/repo/deploy/deploy.sh                    # newest main
+sudo -u signup /srv/signup/repo/deploy/deploy.sh origin/<branch>    # a branch on GitHub
+sudo -u signup /srv/signup/repo/deploy/deploy.sh <full commit SHA>  # a given version, also to roll back
 ```
 
-1. **Build per environment.** Canonical URLs, the sitemap, robots and
-   noindex are fixed at build time, so `deploy.sh` loads
-   `/etc/signup/signup.env` _before_ `npm run build` (it prints `APP_URL`).
+Only `origin/<branch>` or a full 40-character SHA: no local branches or
+tags of the checkout, no short SHA.
+
+0. **The script of the release runs.** The checkout `/srv/signup/repo` is
+   never updated (only fetched). The script there fetches, extracts the
+   version into `releases/<time>-<commit>` and then `exec`s
+   `deploy/deploy.sh` of that release, so the deploy always runs the script
+   that belongs to the code. The lock (`deploy.lock`, one deploy at a time)
+   carries over.
+1. **Install, then settings, then build.** `npm ci --include=dev
+--ignore-scripts` runs _before_ the settings are loaded, so install
+   scripts of packages never see a secret. `--ignore-scripts` as in CI,
+   where build and tests pass that way. Then the settings are read with
+   `deploy/env-lezen.sh` (never `source`: bash would run a value like
+   `$(…)`) and `npm run build` follows. Canonical URLs, the sitemap,
+   robots and noindex are fixed at build time, so the settings must be
+   loaded before the build (it prints `APP_URL`).
    A production build (`APP_URL=https://www.sign-up.nl`) without
    `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR`, `IP_HEADER`, `SUPABASE_URL`,
    `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_SECRET_KEY` fails on purpose, so
@@ -149,10 +172,16 @@ sudo -u signup /srv/signup/repo/deploy/deploy.sh <commit>   # a given version, a
    zero-downtime switch with two processes on purpose: the site must run
    as one process with `DATA_DIR`.
 4. **Health and rollback:** it waits for `GET /api/health` on
-   `127.0.0.1:3000`; without `200` within 60 seconds it switches back to
-   the previous release.
-5. **Clean-up and smoke test:** the newest three releases stay (rolling
-   back to one of those is a deploy of its commit). Then
+   `127.0.0.1:3000`. Any failure after the switch (no `200` within 60
+   seconds, a failed restart) switches the symlink back to the previous
+   release (only if `current` was a symlink, so never on the first deploy),
+   restarts, waits for health again and says loudly if that fails too. A
+   failure before the switch removes the half-built release; the running
+   version is untouched.
+5. **Clean-up and smoke test:** a healthy release gets a marker
+   `.deploy-ok`; the newest three healthy releases stay, anything else
+   (older, or never healthy) is removed. Rolling back is a deploy of the
+   SHA of an older version. Then
    `npm run rooktest` against `APP_URL` (before the DNS change:
    `SIGNUP_ROOKTEST_URL=http://127.0.0.1:3000`). A failed smoke test does
    not roll back (the cause may be elsewhere, e.g. a failed mail); the
@@ -164,7 +193,7 @@ Logs: `journalctl -u signup` (the site, including `LET OP:` and
 
 ### Environment variables
 
-See `.env.example`. On the server:
+`deploy/signup.env.example` (explanation per variable in `.env.example`). On the server:
 
 - `APP_URL`: `https://www.sign-up.nl` (only this URL is indexed);
 - `RESEND_API_KEY` and `MAIL_FROM` (domain verified in Resend);
@@ -182,7 +211,9 @@ See `.env.example`. On the server:
 ### Reverse proxy
 
 `deploy/Caddyfile` (`tests/deploy-config.test.ts` keeps it in line with
-the code):
+the code; the CI job "Deploy-bestanden" runs `caddy validate` with a fixed,
+checksummed Caddy version, `shellcheck` on `deploy/*.sh` and
+`systemd-analyze verify` on the unit):
 
 - HTTPS and the redirect from http and from `sign-up.nl` to
   `www.sign-up.nl`, both by Caddy;
@@ -227,7 +258,11 @@ and `/api`, compression (a warning only), `/api/health`,
 `/api/health/aanvragen` (a `503` is an error, with where to find the
 reason), `/beheer` redirects to log-in, `/privacy` with the KvK number,
 every old URL of `src/content/redirects.ts` permanently (`301`/`308`) to a
-page that answers `200`, and the WhatsApp route to `wa.me`. Only `GET` and
+page that answers `200`, the WhatsApp route to `wa.me`, and, for the
+production site at `https://www.sign-up.nl`, that `http://` and
+`sign-up.nl` without www go permanently to `https://www.sign-up.nl` with
+the same path (that is Caddy's work, so at another address such as
+`127.0.0.1` this is only a warning that it was not checked). Only `GET` and
 `HEAD`: it sends no form, does not log in and is never counted as a click
 (the WhatsApp route is asked with `HEAD`). `--productie` expects the
 production site at another address, e.g. on the server before the DNS
@@ -261,15 +296,21 @@ server, the Supabase dashboard or a password manager.
 
 - [ ] Lower the TTL of the A records of `sign-up.nl` and `www` a day in
       advance, so the switch and a possible way back are quick.
-- [ ] Resend: add the domain `sign-up.nl` and set the DKIM records it
-      gives. **Extend** the existing SPF record with what Resend asks for
-      (`v=spf1 include:mxroute.com … -all` stays one record); never add a
-      second SPF record. Wait until Resend shows the domain as verified.
-- [ ] Leave the MX records of MXroute as they are. Mind the extra MX record
-      `10 sign-up.nl`: it points to whatever the A record of `sign-up.nl`
-      points to, so after the switch it would send part of the mail to the
-      new server. Settle it with whoever manages the DNS before the switch
-      (`docs/processen.md`).
+- [ ] Resend: add the domain `sign-up.nl` and create the records **exactly
+      as Resend shows them**: an MX and an SPF (TXT) record on
+      `send.sign-up.nl`, and the DKIM (TXT) record
+      `resend._domainkey.sign-up.nl`. Wait until Resend shows the domain as
+      verified.
+- [ ] Do **not** change the SPF record of `sign-up.nl` itself
+      (`v=spf1 include:mxroute.com -all`) or the MX records: mail keeps
+      running through MXroute. The extra MX record `10 sign-up.nl` stays as
+      it is now.
+- [ ] Check for AAAA records (IPv6) of `sign-up.nl` and `www`: point them
+      to the new server, or remove them. Otherwise visitors over IPv6 still
+      reach the old site.
+- [ ] Check for CAA records of `sign-up.nl`: if there are any, they must
+      allow the certificate authority Caddy uses (Let's Encrypt,
+      `letsencrypt.org`). No CAA record means any authority may.
 
 **Supabase (see "Apply the migrations to the cloud project" and "Supabase
 Cloud settings (Auth)")**
@@ -280,12 +321,16 @@ Cloud settings (Auth)")**
 - [ ] Auth: sign-ups off, TOTP on, Site URL and redirect URL, password
       rules, Dutch templates, custom SMTP via Resend, rate limits raised,
       sessions time-boxed (Pro plan).
+- [ ] The owner has an own account with access to the Supabase project
+      (dashboard), to remove the code app of an admin with a new or lost
+      phone (see `/beheer/hulp`, "Nieuwe telefoon of telefoon kwijt").
 
 **Server (see "Deploy (own server / VPS)")**
 
 - [ ] Server, user `signup`, checkout in `/srv/signup/repo`, Node.js 22,
       Caddy.
-- [ ] `/etc/signup/signup.env` filled in (mode `640`): `APP_URL`,
+- [ ] `/etc/signup/signup.env` filled in from `deploy/signup.env.example`
+      (mode `640`, no `NODE_ENV`): `APP_URL`,
       `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR=/var/lib/signup`,
       `IP_HEADER=x-real-ip`, the three `SUPABASE_*` and the `SANITY_*`.
 - [ ] `signup.service` installed and enabled, the sudoers line, the
@@ -298,8 +343,9 @@ Cloud settings (Auth)")**
 
 **Switch**
 
-- [ ] Change the A records of `sign-up.nl` and `www` to the new server.
-      Nothing else in DNS.
+- [ ] Change the A records of `sign-up.nl` and `www` to the new server
+      (`www` may also be a CNAME to `sign-up.nl`), plus the AAAA records
+      from above. Nothing else in DNS.
 - [ ] Caddy has a certificate: `https://www.sign-up.nl` opens without a
       warning, and `http://` and `https://sign-up.nl` end up there.
 - [ ] Smoke test: `npm run rooktest -- https://www.sign-up.nl` (on the
@@ -312,6 +358,9 @@ Cloud settings (Auth)")**
 - [ ] First owner created (see "First owner"), logs in on
       `https://www.sign-up.nl/beheer` and links the code app. Other admins
       are invited on `/beheer/beheerders`.
+- [ ] Data processing agreements (verwerkersovereenkomsten) signed with
+      Supabase, Resend and the VPS provider, before the first real request
+      is stored.
 - [ ] A test request on `/offerte` with an attachment (a small PDF or
       photo): the confirmation mail arrives (not in spam), the internal
       mail arrives with the attachment, and the request is in `/beheer`
@@ -365,13 +414,18 @@ No self-hosted Supabase.
 1. Create a project on supabase.com in region **Frankfurt (eu-central-1)**.
    Keep the database password in a password manager, never in the
    repository.
-2. Apply `supabase/migrations/*.sql` with `deploy/migraties.sh`, from a
-   checkout of the version you are about to deploy (on your own computer or
-   on the server), with the [Supabase CLI](https://supabase.com/docs/guides/cli)
-   in the same version as CI (`.github/workflows/ci.yml`) and after
-   `supabase login`:
+2. Apply `supabase/migrations/*.sql` with `deploy/migraties.sh`, on your
+   own computer, from a clean checkout of exactly the version you are about
+   to deploy, after `npm ci` (the check afterwards needs `tsx`; the script
+   refuses without `node_modules` or with local changes in `supabase/`),
+   with the [Supabase CLI](https://supabase.com/docs/guides/cli) in the same
+   version as CI (`.github/workflows/ci.yml`) and after `supabase login`.
+   Not a step of `deploy.sh` on purpose: it needs the Supabase CLI, a
+   Supabase login and the database password, which do not belong on the
+   web server.
 
    ```bash
+   git checkout <full commit SHA> && npm ci
    SUPABASE_PROJECT_REF=<ref> deploy/migraties.sh
    ```
 
@@ -384,9 +438,8 @@ No self-hosted Supabase.
    `verwachteSchemaVersie` and that every service of
    `src/content/diensten.ts` is allowed. That check reads `SUPABASE_URL`
    and `SUPABASE_SECRET_KEY` from `.env.local` (never committed) or from
-   the environment; on the server, load `/etc/signup/signup.env` first
-   (`set -a; . /etc/signup/signup.env; set +a`). Do not type the secret key
-   on the command line (shell history). If the CLI cannot reach the database
+   the environment. Do not type the secret key on the command line (shell
+   history). If the CLI cannot reach the database
    (the direct connection can be IPv6-only), use the connection string of
    the session pooler from the dashboard (Connect) with
    `supabase db push --db-url`, then run `npm run supabase:schema -- --gelijk`
