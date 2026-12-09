@@ -83,7 +83,7 @@ export const beheerHulp = {
           soort: "stappen",
           stappen: [
             "Heb je je oude telefoon nog? Kijk of je code-app de codes kan overzetten naar je nieuwe telefoon. Lukt dat, dan ben je klaar.",
-            "Lukt dat niet, vraag dan een eigenaar om je code-app te verwijderen. Dat kan alleen in het dashboard van Supabase: Authentication, Users, jouw account, MFA factors. Is er geen andere eigenaar, vraag het dan aan de ontwikkelaar.",
+            "Lukt dat niet, vraag dan een eigenaar om je code-app te verwijderen. Dat kan alleen in het dashboard van Supabase (Authentication, Users, jouw account, MFA factors). Daarvoor heeft die eigenaar een eigen account bij Supabase nodig; dat wordt bij de livegang geregeld. Heeft geen eigenaar dat, of ben jij de enige eigenaar, vraag het dan aan de ontwikkelaar.",
             "Klik daarna bij het inloggen op ‘Wachtwoord vergeten’ en vraag een link aan.",
             "Open de link uit de mail, kies een wachtwoord en koppel de code-app op je nieuwe telefoon.",
           ],

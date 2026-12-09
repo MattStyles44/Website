@@ -304,6 +304,17 @@ describe("inhoud van de handleiding", () => {
     }
   });
 
+  it("nieuwe telefoon: de eigenaar heeft toegang tot het Supabase-dashboard nodig", () => {
+    const telefoon = JSON.stringify(
+      beheerHulp.onderdelen.find(
+        (onderdeel) => onderdeel.id === "nieuwe-telefoon",
+      ),
+    );
+    expect(telefoon).toContain("dashboard van Supabase");
+    expect(telefoon).toContain("eigen account bij Supabase");
+    expect(telefoon).toContain("livegang");
+  });
+
   it("schrijft je/jij, niet u", () => {
     expect(tekst).not.toMatch(/\b(u|uw)\b/i);
   });
