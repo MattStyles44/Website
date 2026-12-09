@@ -251,6 +251,84 @@ Limits of the quote form:
   e-mail address, kept in memory of the single server process (reset on
   restart). The honeypot and the fill-in time stop simple bots.
 
+## Go-live checklist
+
+In this order. Each step names where the details are. Nothing here needs a
+secret in the repository: keys go into `/etc/signup/signup.env` on the
+server, the Supabase dashboard or a password manager.
+
+**DNS and mail (domain `sign-up.nl`, DNS at TransIP, see `docs/processen.md`)**
+
+- [ ] Lower the TTL of the A records of `sign-up.nl` and `www` a day in
+      advance, so the switch and a possible way back are quick.
+- [ ] Resend: add the domain `sign-up.nl` and set the DKIM records it
+      gives. **Extend** the existing SPF record with what Resend asks for
+      (`v=spf1 include:mxroute.com … -all` stays one record); never add a
+      second SPF record. Wait until Resend shows the domain as verified.
+- [ ] Leave the MX records of MXroute as they are. Mind the extra MX record
+      `10 sign-up.nl`: it points to whatever the A record of `sign-up.nl`
+      points to, so after the switch it would send part of the mail to the
+      new server. Settle it with whoever manages the DNS before the switch
+      (`docs/processen.md`).
+
+**Supabase (see "Apply the migrations to the cloud project" and "Supabase
+Cloud settings (Auth)")**
+
+- [ ] Project in region Frankfurt (eu-central-1).
+- [ ] Migrations applied with `deploy/migraties.sh`; the check at the end
+      says "Het databaseschema past bij deze code".
+- [ ] Auth: sign-ups off, TOTP on, Site URL and redirect URL, password
+      rules, Dutch templates, custom SMTP via Resend, rate limits raised,
+      sessions time-boxed (Pro plan).
+
+**Server (see "Deploy (own server / VPS)")**
+
+- [ ] Server, user `signup`, checkout in `/srv/signup/repo`, Node.js 22,
+      Caddy.
+- [ ] `/etc/signup/signup.env` filled in (mode `640`): `APP_URL`,
+      `RESEND_API_KEY`, `MAIL_FROM`, `DATA_DIR=/var/lib/signup`,
+      `IP_HEADER=x-real-ip`, the three `SUPABASE_*` and the `SANITY_*`.
+- [ ] `signup.service` installed and enabled, the sudoers line, the
+      Caddyfile validated and loaded; ports 80 and 443 open, 3000 closed.
+- [ ] First deploy:
+      `sudo -u signup env SIGNUP_ROOKTEST_URL=http://127.0.0.1:3000 /srv/signup/repo/deploy/deploy.sh`.
+      It must end with "Klaar" and a smoke test without errors.
+- [ ] Backup of `DATA_DIR` (`/var/lib/signup`) set up in the server's
+      backup (see "Backups and recovery").
+
+**Switch**
+
+- [ ] Change the A records of `sign-up.nl` and `www` to the new server.
+      Nothing else in DNS.
+- [ ] Caddy has a certificate: `https://www.sign-up.nl` opens without a
+      warning, and `http://` and `https://sign-up.nl` end up there.
+- [ ] Smoke test: `npm run rooktest -- https://www.sign-up.nl` (on the
+      server in `/srv/signup/current`, or from any checkout). No errors.
+- [ ] Sanity webhook to `https://www.sign-up.nl/api/revalidate` with the
+      same secret.
+
+**By hand, once**
+
+- [ ] First owner created (see "First owner"), logs in on
+      `https://www.sign-up.nl/beheer` and links the code app. Other admins
+      are invited on `/beheer/beheerders`.
+- [ ] A test request on `/offerte` with an attachment (a small PDF or
+      photo): the confirmation mail arrives (not in spam), the internal
+      mail arrives with the attachment, and the request is in `/beheer`
+      with the attachment downloadable. Then delete it as owner
+      ("Verwijderen op verzoek van de klant") and delete both mails.
+
+**Monitoring**
+
+- [ ] An uptime monitor that alerts by mail on both
+      `https://www.sign-up.nl/api/health` (the site is up) and
+      `https://www.sign-up.nl/api/health/aanvragen` (`503`: a mail did not
+      arrive, the copy in Supabase lags behind, or the clean-up fails; the
+      reason is in `journalctl -u signup`). Which service is a choice; a
+      free plan of an uptime service that checks every few minutes is
+      enough. Alerts go to whoever can act on them (see `/beheer/hulp`,
+      "Als de site een storing meldt").
+
 ## Admin area: database (Supabase)
 
 Foundation for the admin dashboard for quote requests: tables, access rules
@@ -1259,6 +1337,27 @@ live calculation plus the contributions) and
   statement if relevant.
 - Whether a contact person or data protection officer must be named: not
   in the docs, left out.
+
+## Admin area: help page (phase 7)
+
+`/beheer/hulp` is a short manual in Dutch for the admins (log-in and code
+app, a new phone, the list and filters, status, notes, "Klant
+gecontacteerd", attachments, spam, a failed mail, figures and CSV, and for
+owners: inviting admins and deleting on request; plus what to do when the
+monitor reports a problem). Linked in the admin navigation (Start,
+Aanvragen, Cijfers, Hulp).
+
+- **Access** like every admin page: `paginaToegang()`, the proxy
+  (`Cache-Control: private, no-store`, `X-Robots-Tag: noindex`). It reads
+  no data. Owner-only topics are shown to everyone, marked "Alleen voor
+  een eigenaar".
+- **Text** in `src/content/beheer-hulp.ts`, so it can be changed without
+  touching the page. Statuses, channels, spam choices and the monthly
+  target come from the code itself.
+- Tests: `tests/beheer-hulp.test.ts` (access without session, with `aal1`,
+  expired, without or with an inactive admin row; every topic present;
+  every button and field the text names exists in the admin code) and
+  `e2e/handleiding.spec.ts`.
 
 ## Admin area: login (phase 3)
 
