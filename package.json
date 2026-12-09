@@ -19,7 +19,8 @@
     "supabase:sync": "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/supabase-sync.mts",
     "supabase:schema": "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/supabase-schema.mts",
     "test:supabase": "vitest run --config vitest.supabase.config.mts",
-    "test:e2e": "playwright test --trace off"
+    "test:e2e": "playwright test --trace off",
+    "rooktest": "node --import tsx scripts/rooktest.mts"
   },
   "dependencies": {
     "@portabletext/react": "8.0.1",
