@@ -201,7 +201,7 @@ describe("deployscript", () => {
       "npm run --silent supabase:schema",
       'wissel_naar "$RELEASE"',
       "gewisseld=true",
-      '\nsudo systemctl restart "$DIENST"\n',
+      'if ! sudo systemctl restart "$DIENST"; then\n  herstart_mislukt=true',
       "wacht_op_health || stop",
       'touch "$RELEASE/$OK_MARKERING"',
       "npm run --silent rooktest",
@@ -218,11 +218,34 @@ describe("deployscript", () => {
       /if \[\[ -L "\$BASIS\/current" \]\]; then\n\s+VORIGE="\$\(readlink -f "\$BASIS\/current"\)"/,
     );
     // Na het terugzetten ook op health wachten, en luid melden als dat faalt.
-    expect(actief).toContain(
-      'if sudo systemctl restart "$DIENST" && wacht_op_health; then',
+    expect(actief).toMatch(
+      /if ! sudo systemctl restart "\$DIENST"; then\n\s+printf '\\nFOUT: sudo systemctl restart %s mislukte bij het terugzetten[^\n]*\n\s+elif wacht_op_health; then/,
     );
     expect(actief).toContain("OOK DE VORIGE VERSIE REAGEERT NIET");
+    // Weigerde sudo of systemctl de herstart, dan draait het oude proces nog:
+    // alleen de symlink terug, met een eigen melding (geen "offline").
+    const herstart = actief.slice(
+      actief.indexOf('if [[ "$herstart_mislukt" == true ]]; then'),
+      actief.indexOf('if [[ -z "$VORIGE" ]]; then'),
+    );
+    expect(herstart).toContain('wissel_naar "$VORIGE"');
+    expect(herstart).toContain("Het draaiende proces is niet herstart");
+    expect(herstart).not.toContain('systemctl restart "$DIENST"\n');
+    expect(herstart).not.toContain("OFFLINE");
     expect(actief).not.toContain("9>&-");
+  });
+
+  it("draait alleen met het echte slot, en nooit op de actieve release", () => {
+    expect(actief).toContain(
+      'if ! [[ /proc/self/fd/9 -ef "$BASIS/deploy.lock" ]] || ! flock -n 9 2>/dev/null; then',
+    );
+    expect(actief).toContain(
+      'if [[ -L "$BASIS/current" && "$(readlink -f "$BASIS/current")" == "$RELEASE" ]]; then',
+    );
+    // Beide controles vóór de trap die de release kan verwijderen.
+    expect(actief.indexOf("/proc/self/fd/9")).toBeLessThan(
+      actief.indexOf("trap bij_afloop EXIT"),
+    );
   });
 
   it("telt alleen gezonde releases bij de laatste 3", () => {
@@ -238,6 +261,11 @@ describe("deployscript", () => {
     );
     expect(zonder).toContain("npm run --silent supabase:schema -- --gelijk");
     expect(zonder).toContain("node_modules/.package-lock.json");
+    // Zonder git-checkout weigeren, niet stil de controle overslaan.
+    expect(zonder).toContain(
+      "git rev-parse --verify --quiet HEAD >/dev/null ||",
+    );
+    expect(zonder).not.toContain("2>/dev/null)");
   });
 
   it("de scripts zijn uitvoerbaar", () => {
@@ -295,7 +323,7 @@ describe("instellingen van de server lezen (deploy/env-lezen.sh)", () => {
 
   it("leest waarden letterlijk, zoals systemd", () => {
     const { ok, uit } = leesEnv(
-      '# commentaar\n; ook commentaar\n\nMAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"\nSANITY_WEBHOOK_SECRET="met # en spaties"\nNODE_ENV=production\nRESEND_API_KEY=re_abc_123',
+      '# commentaar\n; ook commentaar\n\n   \n\t\n  # ingesprongen commentaar\n\t; ook ingesprongen\nMAIL_FROM="SignUp Reclame <offerte@sign-up.nl>"\nSANITY_WEBHOOK_SECRET="met # en spaties"\nNODE_ENV=production\nRESEND_API_KEY=re_abc_123',
     );
     expect(ok, uit).toBe(true);
     expect(uit).toContain("MAIL_FROM=SignUp Reclame <offerte@sign-up.nl>\n");
@@ -313,6 +341,7 @@ describe("instellingen van de server lezen (deploy/env-lezen.sh)", () => {
     ["spaties rond =", "APP_NAME = x"],
     ["commentaar achter een waarde", "APP_URL=https://www.sign-up.nl # prod"],
     ["een carriage return", "APP_URL=https://www.sign-up.nl\r"],
+    ["een ingesprongen instelling", "  APP_NAME=x"],
   ])("weigert %s, zonder de inhoud te tonen", (_naam, regel) => {
     const { ok, uit } = leesEnv(`APP_URL=https://www.sign-up.nl\n${regel}\n`);
     expect(ok).toBe(false);

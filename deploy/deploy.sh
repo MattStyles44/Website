@@ -99,9 +99,18 @@ COMMIT="${SIGNUP_DEPLOY_COMMIT:?}"
   stop "Start de deploy met $BASIS/repo/deploy/deploy.sh, niet met dit script uit een release."
 [[ "$(cd "$(dirname "$0")/.." && pwd)" == "$RELEASE" ]] ||
   stop "Dit script hoort bij een andere release dan $RELEASE."
-flock -n 9 2>/dev/null || stop "Het slot van de deploy ontbreekt; start via $BASIS/repo/deploy/deploy.sh."
+# fd 9 moet echt deploy.lock zijn (geopend door deel A) en wij houden het slot.
+if ! [[ /proc/self/fd/9 -ef "$BASIS/deploy.lock" ]] || ! flock -n 9 2>/dev/null; then
+  stop "Het slot van de deploy ontbreekt; start via $BASIS/repo/deploy/deploy.sh."
+fi
+# Nooit de actieve release opnieuw gebruiken: de trap hieronder verwijdert de
+# release bij een fout.
+if [[ -L "$BASIS/current" && "$(readlink -f "$BASIS/current")" == "$RELEASE" ]]; then
+  stop "$RELEASE is de actieve versie; start een nieuwe deploy via $BASIS/repo/deploy/deploy.sh."
+fi
 
 gewisseld=false
+herstart_mislukt=false
 VORIGE=""
 
 wacht_op_health() {
@@ -132,13 +141,28 @@ bij_afloop() {
     printf 'De deploy stopte vóór het wisselen; de vorige versie draait door. De halve release is verwijderd.\n' >&2
     exit "$status"
   fi
+  if [[ "$herstart_mislukt" == true ]]; then
+    # Herstarten lukte niet (sudo of systemctl weigerde): het draaiende
+    # proces is in de regel niet gestopt en draait nog met de vorige versie.
+    # Alleen de symlink terugzetten; niet nog eens herstarten.
+    if [[ -n "$VORIGE" ]]; then
+      wissel_naar "$VORIGE"
+    else
+      rm -f -- "$BASIS/current"
+    fi
+    rm -rf -- "$RELEASE"
+    printf 'FOUT: sudo systemctl restart %s mislukte (rechten in /etc/sudoers.d/signup, of de dienst bestaat niet). Het draaiende proces is niet herstart en draait nog met de vorige versie; current is teruggezet. Controleer: systemctl status %s\n' "$DIENST" "$DIENST" >&2
+    exit "$status"
+  fi
   if [[ -z "$VORIGE" ]]; then
     printf '\n!!! De eerste versie start niet goed en er is geen vorige om naar terug te gaan.\n!!! Kijk in: journalctl -u %s -n 100 (de release blijft staan: %s)\n' "$DIENST" "$RELEASE" >&2
     exit "$status"
   fi
   printf '\nTerug naar de vorige versie: %s\n' "$VORIGE" >&2
   wissel_naar "$VORIGE"
-  if sudo systemctl restart "$DIENST" && wacht_op_health; then
+  if ! sudo systemctl restart "$DIENST"; then
+    printf '\nFOUT: sudo systemctl restart %s mislukte bij het terugzetten. current wijst naar de vorige versie, maar die is niet gestart. Controleer: systemctl status %s\n' "$DIENST" "$DIENST" >&2
+  elif wacht_op_health; then
     rm -rf -- "$RELEASE"
     printf 'De vorige versie draait weer. Kijk waarom de nieuwe niet startte: journalctl -u %s -n 100\n' "$DIENST" >&2
   else
@@ -181,7 +205,10 @@ wissel_naar "$RELEASE"
 gewisseld=true
 # De dienst start via systemd zelf en erft dus niets van dit script (ook het
 # slot niet).
-sudo systemctl restart "$DIENST"
+if ! sudo systemctl restart "$DIENST"; then
+  herstart_mislukt=true
+  stop "Herstarten van $DIENST mislukte."
+fi
 
 stap "Wachten op /api/health"
 wacht_op_health || stop "De nieuwe versie reageert niet binnen 60 seconden."

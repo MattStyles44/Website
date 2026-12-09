@@ -11,7 +11,8 @@
 # daar kan een geheim in staan).
 #
 # Toegestaan per regel:
-# - leeg, of commentaar dat begint met # of ;
+# - leeg of alleen witruimte, of commentaar dat (na eventuele witruimte)
+#   begint met # of ;
 # - NAAM=waarde zonder spaties, aanhalingstekens, \, $, ` of #
 # - NAAM="waarde" met spaties, zonder ", \, $ of ` erin
 # NAAM moet in de lijst met toegestane namen staan (deploy/signup.env.example):
@@ -43,7 +44,8 @@ lees_env_bestand() {
 
   while IFS= read -r regel || [[ -n $regel ]]; do
     nr=$((nr + 1))
-    if [[ -z $regel || $regel =~ ^[#\;] ]]; then
+    # Leeg, alleen witruimte, of commentaar (ook ingesprongen), zoals systemd.
+    if [[ $regel =~ ^[[:space:]]*$ || $regel =~ ^[[:space:]]*[#\;] ]]; then
       continue
     fi
     if [[ $regel =~ $zonder_aanhalingstekens || $regel =~ $met_aanhalingstekens ]]; then
