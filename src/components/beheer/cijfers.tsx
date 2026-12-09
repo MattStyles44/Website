@@ -1,8 +1,9 @@
 /**
  * De onderdelen van /beheer/cijfers, als Server Components zonder
- * JavaScript: vanaf `sm` tabellen met een caption en kopcellen met scope,
+ * JavaScript: vanaf `md` tabellen met een caption en kopcellen met scope,
  * daaronder per rij een kaart met een definitielijst (geen horizontaal
- * scrollen). Balken in CSS; een balk staat altijd naast het getal als tekst
+ * scrollen; op 640 px is een tabel met zes kolommen te krap). Opeenvolgende
+ * maanden zonder gegevens staan samen op één regel. Balken in CSS; een balk staat altijd naast het getal als tekst
  * (en is voor schermlezers verborgen), zodat niets alleen met kleur of
  * lengte wordt gezegd. Getallen in de Nederlandse notatie (getalTekst).
  */
@@ -14,6 +15,7 @@ import {
   doelPerMaand,
   maandenTussen,
   maandNaam,
+  maandReeksNaam,
   vergelijkMetDoel,
   type Cijfers,
   type DienstCijfer,
@@ -29,7 +31,11 @@ import {
   procentTekst,
 } from "@/lib/beheer/cijfer-weergave";
 import { aanvraagStatussen, statusNamen } from "@/lib/beheer/filters";
-import { voorStart, type MaandRegel } from "@/lib/beheer/overzicht";
+import {
+  groepeerMaanden,
+  voorStart,
+  type MaandRegel,
+} from "@/lib/beheer/overzicht";
 import { beheerPaden } from "@/lib/beheer/paden";
 import { klikPlekNamen, klikSoortNamen } from "@/lib/klikken";
 import { cn } from "@/lib/utils";
@@ -98,7 +104,7 @@ export interface TabelRegel {
 }
 
 /**
- * Een tabel vanaf `sm`, en daaronder dezelfde rijen als kaarten: per rij de
+ * Een tabel vanaf `md`, en daaronder dezelfde rijen als kaarten: per rij de
  * titel en een definitielijst met de koppen als termen. De versie die niet
  * past, is verborgen (display: none), dus ook voor schermlezers: er wordt
  * niets dubbel voorgelezen. De tabel heeft een caption (geen aria-label
@@ -120,7 +126,7 @@ export function CijferTabel({
 }) {
   return (
     <>
-      <table className={cn(tabelKlassen, "hidden sm:table")}>
+      <table className={cn(tabelKlassen, "hidden md:table")}>
         <caption className={cn(titelKlassen, "mb-3 text-left")}>
           {titel}
         </caption>
@@ -177,7 +183,7 @@ export function CijferTabel({
           ))}
         </tbody>
       </table>
-      <div className="flex flex-col gap-3 sm:hidden">
+      <div className="flex flex-col gap-3 md:hidden">
         <h3 id={`${id}-kop`} className={titelKlassen}>
           {titel}
         </h3>
@@ -294,6 +300,18 @@ const bronTeksten: Record<MaandRegel["bron"], string | undefined> = {
   "geen-gegevens": "geen gegevens",
 };
 
+const geenGegevensTekst = "Geen gegevens: van vóór de eerste aanvraag of klik.";
+
+/** Eén regel voor een reeks maanden zonder gegevens. */
+function geenGegevensRegel(van: string, tot: string): TabelRegel {
+  return {
+    sleutel: `geen-${van}-${tot}`,
+    titel: maandReeksNaam(van, tot),
+    ondertitel: "geen gegevens",
+    leeg: geenGegevensTekst,
+  };
+}
+
 export function MaandTabel({ maanden }: { maanden: readonly MaandRegel[] }) {
   const max = Math.max(
     doelPerMaand.max + 5,
@@ -315,34 +333,41 @@ export function MaandTabel({ maanden }: { maanden: readonly MaandRegel[] }) {
         { kop: "Reactie binnen 24 uur" },
         { kop: "Spam (apart)" },
       ]}
-      regels={[...maanden].reverse().map(({ maand, bron, cijfer }) => ({
-        sleutel: maand,
-        titel: maandNaam(maand),
-        ondertitel: bronTeksten[bron],
-        ...(cijfer === undefined
-          ? {
-              leeg:
-                bron === "geen-gegevens"
-                  ? "Geen gegevens: van vóór de eerste aanvraag of klik."
-                  : "Geen cijfers: deze maand is niet vastgelegd.",
-            }
-          : {
-              cellen: [
-                <Balk
-                  key="aanvragen"
-                  waarde={cijfer.aanvragen}
-                  max={max}
-                  markeringen={[doelPerMaand.min, doelPerMaand.max]}
-                />,
-                getalTekst(cijfer.groteKlussen),
-                <DoelTekst key="doel" maand={cijfer} />,
-                cijfer.reactieBeoordeeld === 0
-                  ? "–"
-                  : `${getalTekst(cijfer.reactieOpTijd)} van ${getalTekst(cijfer.reactieBeoordeeld)}`,
-                getalTekst(cijfer.spam),
-              ],
-            }),
-      }))}
+      regels={groepeerMaanden(
+        [...maanden].reverse(),
+        (regel) => regel.maand,
+        (regel) => regel.bron === "geen-gegevens",
+      ).map((groep): TabelRegel => {
+        if (groep.soort === "geen-gegevens") {
+          return geenGegevensRegel(groep.van, groep.tot);
+        }
+        const { maand, bron, cijfer } = groep.item;
+        return {
+          sleutel: maand,
+          titel: maandNaam(maand),
+          ondertitel: bronTeksten[bron],
+          ...(cijfer === undefined
+            ? {
+                leeg: "Geen cijfers: deze maand is niet vastgelegd.",
+              }
+            : {
+                cellen: [
+                  <Balk
+                    key="aanvragen"
+                    waarde={cijfer.aanvragen}
+                    max={max}
+                    markeringen={[doelPerMaand.min, doelPerMaand.max]}
+                  />,
+                  getalTekst(cijfer.groteKlussen),
+                  <DoelTekst key="doel" maand={cijfer} />,
+                  cijfer.reactieBeoordeeld === 0
+                    ? "–"
+                    : `${getalTekst(cijfer.reactieOpTijd)} van ${getalTekst(cijfer.reactieBeoordeeld)}`,
+                  getalTekst(cijfer.spam),
+                ],
+              }),
+        };
+      })}
     />
   );
 }
@@ -527,21 +552,30 @@ export function KlikOverzicht({
           { kop: "WhatsApp", balk: true },
           { kop: "Telefoon", balk: true },
         ]}
-        regels={[...klikken.maanden].reverse().map((maand) => ({
-          sleutel: maand.maand,
-          titel: maandNaam(maand.maand),
-          ...(voorStart(maand.maand, start)
-            ? {
-                ondertitel: "geen gegevens",
-                leeg: "Geen gegevens: van vóór de eerste aanvraag of klik.",
-              }
+        regels={groepeerMaanden(
+          [...klikken.maanden].reverse(),
+          (maand) => maand.maand,
+          (maand) => voorStart(maand.maand, start),
+        ).map((groep): TabelRegel =>
+          groep.soort === "geen-gegevens"
+            ? geenGegevensRegel(groep.van, groep.tot)
             : {
+                sleutel: groep.item.maand,
+                titel: maandNaam(groep.item.maand),
                 cellen: [
-                  <Balk key="whatsapp" waarde={maand.whatsapp} max={max} />,
-                  <Balk key="telefoon" waarde={maand.telefoon} max={max} />,
+                  <Balk
+                    key="whatsapp"
+                    waarde={groep.item.whatsapp}
+                    max={max}
+                  />,
+                  <Balk
+                    key="telefoon"
+                    waarde={groep.item.telefoon}
+                    max={max}
+                  />,
                 ],
-              }),
-        }))}
+              },
+        )}
       />
       {klikken.plekken.length === 0 ? (
         <p>Nog geen klikken in deze periode.</p>

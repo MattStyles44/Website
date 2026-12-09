@@ -585,15 +585,17 @@ no-store`, `Content-Disposition: attachment`. One row per request (not a
   it is at most a few hundred requests; the rules (working days, clock
   change, first response) are easier to read and test in TypeScript, and
   the page and the export share the same code.
-- **Display**: from `sm` up, tables with a caption and `th scope`; below
-  `sm`, every row is a card with a definition list (no horizontal scrolling,
-  no minimum widths). The version that does not fit is `display: none`, so
+- **Display**: from `md` up, tables with a caption and `th scope`; below
+  `md`, every row is a card with a definition list (no horizontal scrolling,
+  no minimum widths; at 640 px a six-column table is too cramped). The version that does not fit is `display: none`, so
   screen readers never get both. Bars in CSS with the number next to them
   (bars are hidden from screen readers), an empty state. All numbers in one
   Dutch notation (`Intl.NumberFormat` with `nl-NL`,
   `src/lib/beheer/cijfer-weergave.ts`): `1.234`, `42%`, `3 uur 25 min`.
 - **Before go-live**: months before the first request or click show "geen
-  gegevens" instead of 0 below the target.
+  gegevens" instead of 0 below the target; consecutive months like that
+  are merged into one row ("januari t/m mei 2026"), in the tables and the
+  cards.
 - **Known categories and services only**: tables `categorieen` and
   `diensten` (migration `…_aanvragen_diensten.sql`) with foreign keys from
   `aanvragen` (`aanvragen_categorie_bekend`, and `aanvragen_dienst_bekend`

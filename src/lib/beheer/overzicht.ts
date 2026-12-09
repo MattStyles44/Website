@@ -57,6 +57,39 @@ export function voorStart(maand: string, start: string | undefined): boolean {
   return start === undefined || maand < start;
 }
 
+/** Een maand, of een aaneengesloten reeks maanden zonder gegevens. */
+export type MaandGroep<T> =
+  | { soort: "maand"; item: T }
+  | { soort: "geen-gegevens"; van: string; tot: string };
+
+/**
+ * Voegt opeenvolgende maanden zonder gegevens samen tot één groep, zodat de
+ * pagina "januari t/m mei 2026: geen gegevens" toont in plaats van vijf
+ * lege regels. De volgorde blijft zoals hij was (ook nieuwste eerst).
+ */
+export function groepeerMaanden<T>(
+  items: readonly T[],
+  maand: (item: T) => string,
+  zonderGegevens: (item: T) => boolean,
+): MaandGroep<T>[] {
+  const groepen: MaandGroep<T>[] = [];
+  for (const item of items) {
+    const vorige = groepen.at(-1);
+    if (!zonderGegevens(item)) {
+      groepen.push({ soort: "maand", item });
+    } else if (vorige?.soort === "geen-gegevens") {
+      vorige.tot = maand(item);
+    } else {
+      groepen.push({
+        soort: "geen-gegevens",
+        van: maand(item),
+        tot: maand(item),
+      });
+    }
+  }
+  return groepen;
+}
+
 /** Zet live gegevens en vastgelegde maanden samen tot één overzicht. */
 export function combineerOverzicht(invoer: {
   periode: Periode;

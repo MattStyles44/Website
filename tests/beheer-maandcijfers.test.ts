@@ -8,7 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
-import type { MaandCijfer } from "@/lib/beheer/cijfers";
+import { maandReeksNaam, type MaandCijfer } from "@/lib/beheer/cijfers";
 import {
   eersteLiveMaand,
   haalStartMaand,
@@ -22,7 +22,11 @@ import {
   type MaandcijferRij,
 } from "@/lib/beheer/maandcijfers";
 import { startMaandcijfers } from "@/lib/beheer/maandcijfers-taak";
-import { combineerOverzicht, voorStart } from "@/lib/beheer/overzicht";
+import {
+  combineerOverzicht,
+  groepeerMaanden,
+  voorStart,
+} from "@/lib/beheer/overzicht";
 
 const nu = new Date("2026-12-08T12:00:00Z");
 
@@ -230,6 +234,48 @@ describe("combineerOverzicht", () => {
       klikken: [],
     });
     expect(leeg.maanden[0]?.bron).toBe("geen-gegevens");
+  });
+});
+
+describe("maanden zonder gegevens samenvoegen", () => {
+  it("voegt opeenvolgende maanden zonder gegevens samen, nieuwste eerst", () => {
+    const maanden = [
+      "2026-07",
+      "2026-06",
+      "2026-05",
+      "2026-04",
+      "2026-03",
+      "2026-02",
+      "2026-01",
+    ];
+    const start = "2026-06";
+    expect(
+      groepeerMaanden(
+        maanden,
+        (maand) => maand,
+        (maand) => voorStart(maand, start),
+      ),
+    ).toEqual([
+      { soort: "maand", item: "2026-07" },
+      { soort: "maand", item: "2026-06" },
+      { soort: "geen-gegevens", van: "2026-05", tot: "2026-01" },
+    ]);
+    // Een losse lege maand tussen gevulde maanden blijft een eigen groep.
+    expect(
+      groepeerMaanden(
+        ["a", "", "b", "", ""],
+        (item) => item,
+        (item) => item === "",
+      ).map((groep) => groep.soort),
+    ).toEqual(["maand", "geen-gegevens", "maand", "geen-gegevens"]);
+  });
+
+  it("noemt een reeks maanden kort", () => {
+    expect(maandReeksNaam("2026-05", "2026-01")).toBe("januari t/m mei 2026");
+    expect(maandReeksNaam("2026-03", "2026-03")).toBe("maart 2026");
+    expect(maandReeksNaam("2025-11", "2026-02")).toBe(
+      "november 2025 t/m februari 2026",
+    );
   });
 });
 

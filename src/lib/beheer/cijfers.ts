@@ -108,6 +108,20 @@ export function maandNaam(maand: string): string {
   return maandFormaat.format(new Date(Date.UTC(jaar ?? 0, (nummer ?? 1) - 1)));
 }
 
+/**
+ * Een reeks maanden kort: "mei 2026", "januari t/m mei 2026" of
+ * "november 2025 t/m februari 2026". Volgorde maakt niet uit.
+ */
+export function maandReeksNaam(a: string, b: string): string {
+  const [van, tot] = a <= b ? [a, b] : [b, a];
+  if (van === tot) return maandNaam(van);
+  if (van.slice(0, 4) === tot.slice(0, 4)) {
+    const alleenMaand = maandNaam(van).replace(/ \d{4}$/, "");
+    return `${alleenMaand} t/m ${maandNaam(tot)}`;
+  }
+  return `${maandNaam(van)} t/m ${maandNaam(tot)}`;
+}
+
 /** Of een dag (JJJJ-MM-DD) een werkdag is: maandag tot en met vrijdag. */
 export function isWerkdag(datum: string): boolean {
   const [jaar, maand, dag] = datum.split("-").map(Number);

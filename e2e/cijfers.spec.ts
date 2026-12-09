@@ -86,8 +86,13 @@ test("cijfers bekijken, periode kiezen en de CSV downloaden", async ({
 
   const perMaand = page.getByRole("table", { name: "Aanvragen per maand" });
   await expect(perMaand).toBeVisible();
-  // Standaard 12 maanden; de huidige loopt nog.
-  await expect(perMaand.locator("tbody tr")).toHaveCount(12);
+  // Standaard 12 maanden; de huidige loopt nog. Maanden vóór de eerste
+  // aanvraag of klik staan samen op één regel.
+  await expect(page.getByLabel("Van", { exact: true })).toHaveValue(maand(11));
+  await expect(page.getByLabel("Tot en met")).toHaveValue(maand(0));
+  await expect(perMaand.locator("tbody tr").last()).toContainText(
+    /geen gegevens|vastgelegd|niet bewaard|het doel/,
+  );
   await expect(perMaand.locator("tbody tr").first()).toContainText(
     "Maand loopt nog",
   );
