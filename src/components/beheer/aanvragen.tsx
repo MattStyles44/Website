@@ -583,9 +583,9 @@ export function AvgVerwijderen({
       </ul>
       <p>
         Dit is niet terug te draaien. De maandtotalen (alleen aantallen) blijven
-        staan. In het logboek staat daarna alleen dat jij een aanvraag met dit
-        nummer hebt verwijderd, zonder gegevens van de klant. Staat de aanvraag
-        ook in je mailbox? Verwijder de mail dan zelf.
+        kloppen. Het logboek bevat alleen het nummer van de aanvraag, geen
+        gegevens van de klant. Staat de aanvraag ook in je mailbox? Verwijder de
+        mail dan zelf.
       </p>
       <fieldset className="flex flex-col gap-2">
         <legend className="font-semibold">Bevestiging</legend>
@@ -612,7 +612,7 @@ export function AvgVerwijderen({
         ) : null}
       </fieldset>
       <div className="flex flex-wrap items-center gap-3">
-        <VerzendKnop>Definitief verwijderen</VerzendKnop>
+        <VerzendKnop variant="gevaar">Definitief verwijderen</VerzendKnop>
         <Knop href={aanvraagPad(id)} variant="tekst">
           Annuleren
         </Knop>

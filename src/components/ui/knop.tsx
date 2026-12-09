@@ -7,7 +7,13 @@ import type {
 import { MerkLink } from "@/components/ui/merk-link";
 import { cn } from "@/lib/utils";
 
-export type KnopVariant = "primair" | "secundair" | "tekst" | "licht";
+export type KnopVariant =
+  | "primair"
+  | "secundair"
+  | "tekst"
+  | "licht"
+  /** Voor iets dat niet terug te draaien is (verwijderen). */
+  | "gevaar";
 export type KnopGrootte = "normaal" | "groot";
 
 interface KnopBasis {
@@ -42,12 +48,16 @@ const varianten: Record<KnopVariant, string> = {
   tekst:
     "text-blauw underline decoration-2 underline-offset-4 hover:text-navy hover:decoration-navy focus-visible:outline-(--kleur-focus)",
   licht: "bg-wit text-navy hover:bg-vlak focus-visible:outline-wit",
+  // Wit op de kleur fout: contrast 6,5:1 (WCAG AA); hover naar navy.
+  gevaar:
+    "bg-fout text-wit hover:bg-navy focus-visible:outline-(--kleur-focus)",
 };
 
 const groottes: Record<KnopVariant, Record<KnopGrootte, string>> = {
   primair: { normaal: "px-6 py-2.5", groot: "min-h-14 px-8 py-3.5 text-lg" },
   secundair: { normaal: "px-6 py-2", groot: "min-h-14 px-8 py-3 text-lg" },
   licht: { normaal: "px-6 py-2.5", groot: "min-h-14 px-8 py-3.5 text-lg" },
+  gevaar: { normaal: "px-6 py-2.5", groot: "min-h-14 px-8 py-3.5 text-lg" },
   tekst: { normaal: "px-2 py-2.5", groot: "min-h-14 px-2 py-3.5 text-lg" },
 };
 
