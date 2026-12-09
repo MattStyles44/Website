@@ -83,7 +83,7 @@ npm run build
 
 stap "Databaseschema controleren"
 npm run --silent supabase:schema ||
-  stop "Het databaseschema past niet bij deze versie. Pas eerst de migraties toe (deploy/migraties.sh). De vorige versie draait door."
+  stop "Het databaseschema past niet bij deze versie, of Supabase is niet bereikbaar (zie hierboven). Ontbreken er migraties, pas ze dan eerst toe (deploy/migraties.sh). De vorige versie draait door."
 
 stap "Wisselen naar de nieuwe versie"
 VORIGE="$(readlink -f "$BASIS/current" || true)"
