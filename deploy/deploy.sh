@@ -89,7 +89,8 @@ stap "Wisselen naar de nieuwe versie"
 VORIGE="$(readlink -f "$BASIS/current" || true)"
 ln -sfn "$RELEASE" "$BASIS/current.nieuw"
 mv -Tf "$BASIS/current.nieuw" "$BASIS/current"
-sudo systemctl restart "$DIENST"
+# 9>&-: het slot van de deploy niet doorgeven aan wat er start.
+sudo systemctl restart "$DIENST" 9>&-
 
 stap "Wachten op /api/health"
 gezond=false
@@ -105,7 +106,8 @@ if [[ "$gezond" != true ]]; then
     echo "De nieuwe versie reageert niet. Terug naar $VORIGE." >&2
     ln -sfn "$VORIGE" "$BASIS/current.nieuw"
     mv -Tf "$BASIS/current.nieuw" "$BASIS/current"
-    sudo systemctl restart "$DIENST"
+    # 9>&-: het slot van de deploy niet doorgeven aan wat er start.
+    sudo systemctl restart "$DIENST" 9>&-
   fi
   stop "De nieuwe versie startte niet goed. Kijk in: journalctl -u $DIENST -n 100"
 fi
