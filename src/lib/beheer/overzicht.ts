@@ -5,6 +5,15 @@
  * klik_tellingen. Maanden van vóór de eerste aanvraag of klik hebben geen
  * gegevens (vóór de livegang): die staan er als "geen gegevens", niet als 0
  * onder het doel. Alles met de sessie-client van de beheerder.
+ *
+ * Een afgesloten maand waarin aanvragen zijn verwijderd (bevroren, bijv. na
+ * een verwijdering op verzoek) komt uit maandcijfers, ook binnen de
+ * bewaartermijn: de live berekening ziet de verwijderde aanvraag niet meer,
+ * de vastgelegde rij telt zijn anonieme bijdrage wel mee (beheerders mogen
+ * de bijdragen zelf niet lezen). Gekozen boven een aggregaat over de
+ * bijdragen voor beheerders: één bron voor de maandtotalen, geen extra
+ * toegang. Nadeel: zo'n maand loopt tot een dag achter op statuswijzigingen
+ * (de server legt dagelijks vast). Andere maanden blijven live.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -12,6 +21,7 @@ import {
   berekenCijfers,
   berekenKlikken,
   maandenTussen,
+  maandVan,
   type CijferAanvraag,
   type CijferReactie,
   type Cijfers,
@@ -127,10 +137,20 @@ export function combineerOverzicht(invoer: {
       return [maand.maand, maand];
     }),
   );
+  const bevroren = new Set(
+    invoer.opgeslagen
+      .filter((rij) => rij.bevroren !== undefined && rij.bevroren !== null)
+      .map((rij) => rij.maand.slice(0, 7)),
+  );
+  const huidige = maandVan(invoer.nu);
   const alleMaanden = maandenTussen(invoer.periode.van, invoer.periode.tot);
   const maanden: MaandRegel[] = alleMaanden.map((maand) => {
     if (voorStart(maand, invoer.start)) return { maand, bron: "geen-gegevens" };
     const liveMaand = liveMaanden.get(maand);
+    const opgeslagen = vastgelegd.get(maand);
+    if (liveMaand && maand < huidige && bevroren.has(maand) && opgeslagen) {
+      return { maand, bron: "vastgelegd", cijfer: opgeslagen };
+    }
     if (liveMaand) return { maand, bron: "live", cijfer: liveMaand };
     const oud = vastgelegd.get(maand);
     return oud
@@ -159,15 +179,16 @@ export async function haalOverzicht(
   nu: Date,
   start: string | undefined,
 ): Promise<Overzicht | undefined> {
-  const { oud, live } = splitsPeriode(periode, nu);
+  const { live } = splitsPeriode(periode, nu);
   const [liveGegevens, opgeslagen, klikken] = await Promise.all([
     live ? haalCijferGegevens(client, live) : undefined,
-    oud ? haalMaandcijfers(client, oud.van, oud.tot) : undefined,
+    // Ook de afgesloten live maanden: daarvan telt een bevroren rij.
+    haalMaandcijfers(client, periode.van, periode.tot),
     haalKlikRijen(client, periode),
   ]);
   if (
     liveGegevens?.soort === "mislukt" ||
-    opgeslagen?.soort === "mislukt" ||
+    opgeslagen.soort === "mislukt" ||
     klikken === undefined
   ) {
     return undefined;
@@ -185,7 +206,7 @@ export async function haalOverzicht(
           },
         }
       : {}),
-    opgeslagen: opgeslagen?.rijen ?? [],
+    opgeslagen: opgeslagen.rijen,
     klikken,
   });
 }
