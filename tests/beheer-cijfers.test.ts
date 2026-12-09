@@ -303,14 +303,38 @@ describe("berekenCijfers", () => {
     reacties: [
       // a: vrijdag 30 oktober 9:00, reactie maandag 2 november 10:00 (te laat:
       // vrijdag 15 uur + maandag 10 uur = 25 uur).
-      { aanvraag_id: a.id, tijd: "2026-11-02T09:00:00Z" },
-      { aanvraag_id: a.id, tijd: "2026-11-03T09:00:00Z" },
+      {
+        aanvraag_id: a.id,
+        tijd: "2026-11-02T09:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
+      {
+        aanvraag_id: a.id,
+        tijd: "2026-11-03T09:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
       // b: reactie vóór ontvangst telt niet; daarna binnen een uur.
-      { aanvraag_id: b.id, tijd: "2026-10-31T23:00:00Z" },
-      { aanvraag_id: b.id, tijd: "2026-11-02T00:00:00Z" },
+      {
+        aanvraag_id: b.id,
+        tijd: "2026-10-31T23:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
+      {
+        aanvraag_id: b.id,
+        tijd: "2026-11-02T00:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
       // Spam en onbekende aanvragen tellen niet.
-      { aanvraag_id: spam.id, tijd: "2026-11-16T10:00:00Z" },
-      { aanvraag_id: "onbekend", tijd: "2026-11-16T10:00:00Z" },
+      {
+        aanvraag_id: spam.id,
+        tijd: "2026-11-16T10:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
+      {
+        aanvraag_id: "onbekend",
+        tijd: "2026-11-16T10:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
     ],
     maanden: maandenTussen("2026-10", "2026-12"),
     nu,
@@ -427,13 +451,80 @@ describe("berekenCijfers", () => {
     expect(leeg.diensten).toEqual([]);
   });
 
+  it("telt alleen vastgelegd contact, geen notitie of statuswijziging", () => {
+    const eerste = eersteReacties(
+      [a],
+      [
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-10-30T09:00:00Z",
+          actie: "notitie_toegevoegd",
+        },
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-10-30T10:00:00Z",
+          actie: "status_gewijzigd",
+        },
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-11-04T09:00:00Z",
+          actie: "klant_gecontacteerd",
+        },
+      ],
+    );
+    expect(eerste.get(a.id)?.toISOString()).toBe("2026-11-04T09:00:00.000Z");
+    const zonder = berekenCijfers({
+      aanvragen: [a],
+      reacties: [
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-10-30T09:00:00Z",
+          actie: "notitie_toegevoegd",
+        },
+      ],
+      maanden: ["2026-10"],
+      nu,
+    });
+    expect(zonder.reactie).toMatchObject({ opTijd: 0, teLaatZonder: 1 });
+  });
+
+  it("telt contact binnen 24 uur op werkdagen als op tijd", () => {
+    const binnen = berekenCijfers({
+      aanvragen: [a],
+      // Vrijdag 30 oktober 9:00 (UTC 8:00) ontvangen, vrijdag 14:00 gebeld.
+      reacties: [
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-10-30T13:00:00Z",
+          actie: "klant_gecontacteerd",
+        },
+      ],
+      maanden: ["2026-10"],
+      nu,
+    });
+    expect(binnen.reactie).toMatchObject({ opTijd: 1, beoordeeld: 1 });
+    expect(binnen.reactie.mediaanMs).toBe(5 * 60 * 60 * 1000);
+  });
+
   it("neemt per aanvraag de vroegste reactie na ontvangst", () => {
     const eerste = eersteReacties(
       [a],
       [
-        { aanvraag_id: a.id, tijd: "2026-11-03T09:00:00Z" },
-        { aanvraag_id: a.id, tijd: "2026-11-02T09:00:00Z" },
-        { aanvraag_id: a.id, tijd: "2026-10-29T09:00:00Z" },
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-11-03T09:00:00Z",
+          actie: "klant_gecontacteerd",
+        },
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-11-02T09:00:00Z",
+          actie: "klant_gecontacteerd",
+        },
+        {
+          aanvraag_id: a.id,
+          tijd: "2026-10-29T09:00:00Z",
+          actie: "klant_gecontacteerd",
+        },
       ],
     );
     expect(eerste.get(a.id)?.toISOString()).toBe("2026-11-02T09:00:00.000Z");

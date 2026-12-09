@@ -2,8 +2,9 @@
  * De klikteller voor WhatsApp en telefoon (src/lib/klikken.ts,
  * src/lib/klikken-server.ts en de routes /contact/whatsapp en
  * /contact/telefoon): vaste bestemming (geen open redirect), plekken uit
- * een vaste lijst, geen telling bij bots, prefetches of te veel klikken, en
- * niets tellen zonder Supabase.
+ * een vaste lijst, alleen echte navigaties op de eigen site (Fetch Metadata,
+ * anders de Referer), geen telling bij bots, prefetches, een ontbrekende
+ * IP-header of te veel klikken, en niets tellen zonder Supabase.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,11 +40,16 @@ vi.mock("@/lib/klikken-server", async (origineel) => {
 });
 
 import { POST as telefoon } from "@/app/(site)/contact/telefoon/route";
-import { GET as whatsapp } from "@/app/(site)/contact/whatsapp/route";
+import {
+  GET as whatsapp,
+  HEAD as whatsappHead,
+} from "@/app/(site)/contact/whatsapp/route";
 import { MerkLink } from "@/components/ui/merk-link";
 import { site } from "@/content/site";
 import {
   isBot,
+  isEigenMelding,
+  isKlikNavigatie,
   isTellerLink,
   isVoorladen,
   klikPlekken,
@@ -52,8 +58,10 @@ import {
 } from "@/lib/klikken";
 import {
   beoordeelKlik,
+  eigenOrigins,
   klikLimiet,
   leesKlikPlek,
+  maakIpWaarschuwing,
   telKlik,
 } from "@/lib/klikken-server";
 import { maakRateLimiter } from "@/lib/offerte/spam";
@@ -65,6 +73,14 @@ const { telKlik: echteTelKlik } = await vi.importActual<
 const browser =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 let volgnummer = 0;
+
+/** Fetch Metadata van een gewone klik op een link op de eigen site. */
+const navigatie = {
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "document",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-user": "?1",
+};
 
 /** Koppen van een gewone browser, elk verzoek een eigen IP-adres. */
 function koppen(extra: Record<string, string> = {}): Headers {
@@ -134,12 +150,30 @@ describe("echte klik of niet", () => {
       "",
       "Googlebot/2.1",
       "Mozilla/5.0 (compatible; bingbot/2.0)",
+      "Mozilla/5.0 (compatible; Applebot/0.1)",
+      "Mozilla/5.0 (Linux; Android 7.0;) (compatible; PetalBot;)",
+      "TelegramBot (like TwitterBot)",
+      "Slackbot-LinkExpanding 1.0",
       "WhatsApp/2.23.20",
       "facebookexternalhit/1.1",
+      "meta-externalagent/1.1",
       "curl/8.0",
+      "python-requests/2.32",
+      "Go-http-client/2.0",
       "Mozilla/5.0 HeadlessChrome/140.0",
+      "Some crawler bot",
     ]) {
       expect(isBot(agent), String(agent)).toBe(true);
+    }
+  });
+
+  it("telt een telefoon met 'bot' in de naam (Cubot) gewoon mee", () => {
+    for (const agent of [
+      "Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36",
+      "Mozilla/5.0 (Linux; Android 13; Cubot KingKong 9 Build/TP1A) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    ]) {
+      expect(isBot(agent), agent).toBe(false);
     }
   });
 
@@ -152,44 +186,174 @@ describe("echte klik of niet", () => {
     expect(isVoorladen(new Headers({ "sec-purpose": "prefetch" }))).toBe(true);
   });
 
+  const eigen = ["https://www.signup-reclame.nl"];
+  const navigeer = (koppen: Record<string, string>, methode = "GET") =>
+    isKlikNavigatie({ methode, koppen: new Headers(koppen) }, eigen);
+
+  it("telt alleen een echte navigatie op de eigen site (Fetch Metadata)", () => {
+    expect(navigeer(navigatie)).toBe(true);
+    // Zonder Sec-Fetch-User (bijv. een navigatie met het toetsenbord in een
+    // oudere browser) telt het ook.
+    expect(navigeer({ ...navigatie, "sec-fetch-user": "" })).toBe(true);
+    for (const [naam, koppen] of [
+      [
+        "<img>",
+        {
+          ...navigatie,
+          "sec-fetch-mode": "no-cors",
+          "sec-fetch-dest": "image",
+        },
+      ],
+      [
+        "fetch no-cors",
+        {
+          ...navigatie,
+          "sec-fetch-mode": "no-cors",
+          "sec-fetch-dest": "empty",
+        },
+      ],
+      [
+        "fetch cors",
+        { ...navigatie, "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
+      ],
+      ["iframe", { ...navigatie, "sec-fetch-dest": "iframe" }],
+      [
+        "link op een andere site",
+        { ...navigatie, "sec-fetch-site": "cross-site" },
+      ],
+      ["subdomein", { ...navigatie, "sec-fetch-site": "same-site" }],
+      [
+        "getypt adres of bladwijzer",
+        { ...navigatie, "sec-fetch-site": "none" },
+      ],
+      ["alleen Sec-Fetch-Site", { "sec-fetch-site": "same-origin" }],
+    ] as const) {
+      expect(navigeer(koppen), naam).toBe(false);
+    }
+  });
+
+  it("telt HEAD en andere methodes nooit", () => {
+    expect(navigeer(navigatie, "HEAD")).toBe(false);
+    expect(navigeer(navigatie, "POST")).toBe(false);
+  });
+
+  it("zonder Fetch Metadata: alleen met een Referer van de eigen site", () => {
+    expect(navigeer({ referer: "https://www.signup-reclame.nl/contact" })).toBe(
+      true,
+    );
+    expect(navigeer({})).toBe(false);
+    expect(navigeer({ referer: "https://kwaad.example/" })).toBe(false);
+    expect(navigeer({ referer: "https://signup-reclame.nl/" })).toBe(false);
+    expect(navigeer({ referer: "geen adres" })).toBe(false);
+  });
+
+  it("een telefoonmelding komt van de eigen site (Sec-Fetch-Site, Origin of Referer)", () => {
+    const melding = (koppen: Record<string, string>, methode = "POST") =>
+      isEigenMelding({ methode, koppen: new Headers(koppen) }, eigen);
+    expect(melding({ "sec-fetch-site": "same-origin" })).toBe(true);
+    expect(melding({ "sec-fetch-site": "cross-site" })).toBe(false);
+    expect(
+      melding({
+        "sec-fetch-site": "cross-site",
+        origin: "https://www.signup-reclame.nl",
+      }),
+    ).toBe(false);
+    expect(melding({ origin: "https://www.signup-reclame.nl" })).toBe(true);
+    expect(melding({ referer: "https://www.signup-reclame.nl/contact" })).toBe(
+      true,
+    );
+    expect(melding({ origin: "null" })).toBe(false);
+    expect(melding({})).toBe(false);
+    expect(melding({ "sec-fetch-site": "same-origin" }, "GET")).toBe(false);
+  });
+
+  it("kent de eigen origins: die van het verzoek en APP_URL", () => {
+    expect(
+      eigenOrigins(
+        "http://127.0.0.1:3000/contact/whatsapp",
+        "https://www.signup-reclame.nl",
+      ),
+    ).toEqual(["http://127.0.0.1:3000", "https://www.signup-reclame.nl"]);
+  });
+
+  const instellingen = {
+    IP_HEADER: "x-real-ip",
+    APP_URL: "https://www.signup-reclame.nl",
+  };
+  const klik = (koppen: Record<string, string>, methode = "GET") => ({
+    method: methode,
+    url: "https://www.signup-reclame.nl/contact/whatsapp?plek=kop",
+    headers: new Headers({ "user-agent": browser, ...navigatie, ...koppen }),
+  });
+
   it("begrenst per IP-adres (alleen uit IP_HEADER), zonder het te bewaren", () => {
     const limiet = maakRateLimiter(klikLimiet);
-    const instellingen = { IP_HEADER: "x-real-ip" };
-    const van = (ip: string) =>
-      new Headers({ "user-agent": browser, "x-real-ip": ip });
+    const opties = { instellingen, nu: 1000, limiet };
     for (let i = 0; i < klikLimiet.max; i += 1) {
       expect(
-        beoordeelKlik(van("198.51.100.7"), instellingen, 1000, limiet),
+        beoordeelKlik(
+          klik({ "x-real-ip": "198.51.100.7" }),
+          "whatsapp",
+          opties,
+        ),
       ).toBe("tellen");
     }
-    expect(beoordeelKlik(van("198.51.100.7"), instellingen, 1000, limiet)).toBe(
-      "te-vaak",
-    );
-    expect(beoordeelKlik(van("198.51.100.8"), instellingen, 1000, limiet)).toBe(
-      "tellen",
-    );
-    // Een eigen X-Forwarded-For van de bezoeker telt niet als IP.
-    const zonderHeader = { IP_HEADER: undefined };
     expect(
-      beoordeelKlik(
-        new Headers({
-          "user-agent": browser,
-          "x-forwarded-for": "203.0.113.1",
-        }),
-        zonderHeader,
-        1000,
-        limiet,
-      ),
+      beoordeelKlik(klik({ "x-real-ip": "198.51.100.7" }), "whatsapp", opties),
+    ).toBe("te-vaak");
+    expect(
+      beoordeelKlik(klik({ "x-real-ip": "198.51.100.8" }), "whatsapp", opties),
+    ).toBe("tellen");
+    // Zonder IP_HEADER (ontwikkeling): een eigen X-Forwarded-For van de
+    // bezoeker telt niet als IP; alle bezoekers delen één limiet.
+    expect(
+      beoordeelKlik(klik({ "x-forwarded-for": "203.0.113.1" }), "whatsapp", {
+        ...opties,
+        instellingen: { APP_URL: instellingen.APP_URL },
+      }),
     ).toBe("tellen");
     expect(
-      beoordeelKlik(new Headers({ "user-agent": "Googlebot" }), instellingen),
+      beoordeelKlik(
+        klik({ "user-agent": "Googlebot/2.1" }),
+        "whatsapp",
+        opties,
+      ),
     ).toBe("bot");
+    expect(beoordeelKlik(klik({ rsc: "1" }), "whatsapp", opties)).toBe(
+      "voorladen",
+    );
     expect(
       beoordeelKlik(
-        new Headers({ "user-agent": browser, rsc: "1" }),
-        instellingen,
+        klik({ "x-real-ip": "198.51.100.9" }, "HEAD"),
+        "whatsapp",
+        opties,
       ),
-    ).toBe("voorladen");
+    ).toBe("geen-klik");
+  });
+
+  it("telt niet als IP_HEADER is ingesteld maar ontbreekt, en waarschuwt één keer", () => {
+    const limiet = maakRateLimiter(klikLimiet);
+    const regels: string[] = [];
+    const waarschuw = maakIpWaarschuwing(60_000, (tekst) => regels.push(tekst));
+    const opties = (nu: number) => ({ instellingen, nu, limiet, waarschuw });
+    expect(beoordeelKlik(klik({}), "whatsapp", opties(1000))).toBe("geen-ip");
+    expect(
+      beoordeelKlik(klik({ "x-real-ip": "geen-ip" }), "whatsapp", opties(2000)),
+    ).toBe("geen-ip");
+    expect(regels).toHaveLength(1);
+    expect(regels[0]).toContain("x-real-ip");
+    expect(regels[0]).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+    // Na het interval nog één keer.
+    expect(beoordeelKlik(klik({}), "whatsapp", opties(70_000))).toBe("geen-ip");
+    expect(regels).toHaveLength(2);
+    // Geen gedeelde sleutel: een klik mét IP telt gewoon.
+    expect(
+      beoordeelKlik(
+        klik({ "x-real-ip": "198.51.100.10" }),
+        "whatsapp",
+        opties(70_000),
+      ),
+    ).toBe("tellen");
   });
 });
 
@@ -230,7 +394,7 @@ describe("/contact/whatsapp", () => {
   function verzoek(query: string, extra: Record<string, string> = {}) {
     return whatsapp(
       new Request(`http://localhost/contact/whatsapp${query}`, {
-        headers: koppen(extra),
+        headers: koppen({ ...navigatie, ...extra }),
       }),
     );
   }
@@ -267,6 +431,25 @@ describe("/contact/whatsapp", () => {
   it("stuurt een bot of prefetch door, zonder te tellen", async () => {
     await verzoek("?plek=kop", { "user-agent": "Googlebot/2.1" });
     await verzoek("?plek=kop", { "next-router-prefetch": "1" });
+    await draaiNa();
+    expect(telKlik).not.toHaveBeenCalled();
+  });
+
+  it("stuurt een <img>, fetch, link van een andere site en HEAD door, zonder te tellen", async () => {
+    const varianten: Record<string, string>[] = [
+      { "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" },
+      { "sec-fetch-mode": "no-cors", "sec-fetch-dest": "empty" },
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "none" },
+    ];
+    for (const extra of varianten) {
+      const antwoord = await verzoek("?plek=kop", extra);
+      expect(antwoord.status).toBe(302);
+      expect(antwoord.headers.get("location")).toBe(site.whatsapp);
+    }
+    const kop = await whatsappHead();
+    expect(kop.status).toBe(302);
+    expect(kop.headers.get("location")).toBe(site.whatsapp);
     await draaiNa();
     expect(telKlik).not.toHaveBeenCalled();
   });

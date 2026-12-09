@@ -1,7 +1,9 @@
 /**
  * End-to-end: /beheer/cijfers. Inloggen, de cijfers van geseede aanvragen
  * zien, een periode kiezen en de CSV downloaden (zonder persoonsgegevens).
- * Ook de klikteller: een klik op WhatsApp of het telefoonnummer telt.
+ * Ook de klikteller: een klik op WhatsApp of het telefoonnummer telt. En
+ * de knop "Klant gecontacteerd": het eerste contact staat op de aanvraag en
+ * telt in de cijfers als reactie binnen 24 uur.
  * Zie playwright.config.ts.
  */
 import { readFile } from "node:fs/promises";
@@ -9,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 import { verwijderMaandcijfers } from "../tests/supabase/opruimen";
-import { ruimAanvragenOp, zetAanvraag } from "./aanvragen";
+import { ruimAanvragenOp, zetAanvraag, type TestAanvraag } from "./aanvragen";
 import { lokaleSupabase } from "./doel";
 import {
   logVolledigIn,
@@ -20,6 +22,7 @@ import {
 } from "./hulp";
 
 let eigenaar: Account;
+let vloot: TestAanvraag;
 
 /** De maand (JJJJ-MM) in Nederlandse tijd, `terug` maanden geleden. */
 function maand(terug: number): string {
@@ -42,7 +45,7 @@ test.beforeAll(async () => {
     rol: "eigenaar",
     codeApp: true,
   });
-  await zetAanvraag({
+  vloot = await zetAanvraag({
     naam: "Fleur Visser",
     bedrijf: "Visser Installatietechniek",
     plaats: "Hoogezand",
@@ -83,8 +86,13 @@ test("cijfers bekijken, periode kiezen en de CSV downloaden", async ({
 
   const perMaand = page.getByRole("table", { name: "Aanvragen per maand" });
   await expect(perMaand).toBeVisible();
-  // Standaard 12 maanden; de huidige loopt nog.
-  await expect(perMaand.locator("tbody tr")).toHaveCount(12);
+  // Standaard 12 maanden; de huidige loopt nog. Maanden vóór de eerste
+  // aanvraag of klik staan samen op één regel.
+  await expect(page.getByLabel("Van", { exact: true })).toHaveValue(maand(11));
+  await expect(page.getByLabel("Tot en met")).toHaveValue(maand(0));
+  await expect(perMaand.locator("tbody tr").last()).toContainText(
+    /geen gegevens|vastgelegd|niet bewaard|het doel/,
+  );
   await expect(perMaand.locator("tbody tr").first()).toContainText(
     "Maand loopt nog",
   );
@@ -94,7 +102,11 @@ test("cijfers bekijken, periode kiezen en de CSV downloaden", async ({
   await expect(
     perDienst.getByRole("rowheader", { name: /Lichtbakken/ }),
   ).toBeVisible();
-  await expect(page.getByText("Nog binnen de termijn")).toBeVisible();
+  await expect(
+    page
+      .getByRole("table", { name: "Eerste reactie" })
+      .getByText("Nog binnen de termijn"),
+  ).toBeVisible();
 
   // Periode kiezen: vorige maand tot en met deze maand.
   await page.getByLabel("Van", { exact: true }).selectOption(maand(1));
@@ -135,6 +147,54 @@ test("cijfers bekijken, periode kiezen en de CSV downloaden", async ({
   ]) {
     expect(tekst).not.toContain(persoonsgegeven);
   }
+});
+
+test("klant gecontacteerd: eerste contact op de aanvraag, en in de cijfers binnen 24 uur", async ({
+  page,
+}) => {
+  await logVolledigIn(page, eigenaar);
+  await page.goto(`/beheer/aanvragen/${vloot.id}`);
+  const eerste = page
+    .locator("dt", { hasText: "Eerste contact" })
+    .locator("xpath=following-sibling::dd[1]");
+  await expect(eerste).toHaveText("Nog geen contact vastgelegd.");
+
+  const formulier = page.getByRole("form", {
+    name: "Contact met de klant vastleggen",
+  });
+  await formulier.getByLabel(/Hoe had je contact/).selectOption("telefoon");
+  await formulier.getByRole("button", { name: "Klant gecontacteerd" }).click();
+  await expect(page).toHaveURL(/melding=contact-vastgelegd/);
+  await expect(page.getByRole("status")).toContainText(
+    "Het contact met de klant is vastgelegd",
+  );
+  await expect(eerste).toContainText("via Telefoon, door Cas Cijfers");
+  await expect(
+    page
+      .getByRole("region", { name: "Tijdlijn" })
+      .getByText("Klant gecontacteerd: Telefoon, door Cas Cijfers"),
+  ).toBeVisible();
+
+  // Een tweede contact wordt gelogd, maar het eerste blijft het eerste.
+  await formulier.getByLabel(/Hoe had je contact/).selectOption("e-mail");
+  await formulier.getByRole("button", { name: "Klant gecontacteerd" }).click();
+  await expect(page).toHaveURL(/melding=contact-vastgelegd/);
+  await expect(eerste).toContainText("via Telefoon");
+  await expect(
+    page
+      .getByRole("region", { name: "Tijdlijn" })
+      .getByText("Klant gecontacteerd: E-mail, door Cas Cijfers"),
+  ).toBeVisible();
+
+  // In de cijfers: binnen 24 uur.
+  await page.goto(`/beheer/cijfers?van=${maand(1)}&tot=${maand(0)}`);
+  const reactie = page.getByRole("table", { name: "Eerste reactie" });
+  await expect(
+    reactie.getByRole("row", { name: /^Binnen 24 uur/ }).locator("td"),
+  ).toHaveText("1");
+  await expect(
+    page.getByText(/binnen 24 uur op werkdagen \(1 van 1\)/),
+  ).toBeVisible();
 });
 
 /** Het aantal klikken van vandaag (alle dagen samen) voor soort en plek. */
@@ -213,12 +273,15 @@ test("maanden van vóór de bewaartermijn komen uit de maandcijfers", async ({
     await expect(rij).toContainText("18 van 20");
     // Maanden ertussen zonder vastgelegde cijfers.
     await expect(perMaand.getByText("niet bewaard").first()).toBeVisible();
-    await expect(
-      page
-        .getByRole("table", { name: "Klikken per maand" })
-        .locator("tbody tr")
-        .last(),
-    ).toContainText("7");
+    // De periode begint bij de eerste maand met gegevens: niet eerder.
+    await page.goto(`/beheer/cijfers?van=${maand(15)}&tot=${maand(0)}`);
+    await expect(perMaand.locator("tbody tr")).toHaveCount(15);
+    // Klikken komen live uit klik_tellingen, niet uit maandcijfers.
+    const klikRij = page
+      .getByRole("table", { name: "Klikken per maand" })
+      .locator("tbody tr")
+      .last();
+    await expect(klikRij.locator("td").first()).toHaveText("0");
   } finally {
     await verwijderMaandcijfers(lokaleSupabase().db, [`${oud}-01`]);
   }

@@ -1,34 +1,111 @@
 /**
- * Bij het opstarten: staan de databasefuncties van het inloggen (migratie
- * 20261207090000_beheer_inloggen.sql) in Supabase? Ontbreekt de migratie,
- * dan weigert het beheer elke code (de teller van mislukte codes faalt
- * gesloten) en kan uitnodigen geen bestaand account vinden. Eén goedkope
- * aanroep van zoek_account (alleen voor de server) is genoeg om dat te zien.
+ * Bij het opstarten: past het databaseschema in Supabase bij deze code?
  *
- * Bewust bij het opstarten (instrumentation-node.ts) en niet in
- * /api/health: die endpoints gaan over de aanvragen en worden elke minuut
- * opgevraagd; een ontbrekende migratie verandert niet terwijl de server
- * draait. Het beheer zelf maakt het probleem ook zichtbaar (fail-closed).
+ * 1. De schemaversie (schema_versie(), de tijdstempel van de nieuwste
+ *    migratie) moet minstens `verwachteSchemaVersie` zijn. Ontbreekt een
+ *    migratie (een vergeten `supabase db push`), dan weigert het beheer
+ *    bijvoorbeeld elke code of kan het geen contact vastleggen.
+ * 2. Elke categorie en dienst uit src/content/diensten.ts moet door de
+ *    database zijn toegestaan (toegestane_diensten()). Anders weigert de
+ *    database aanvragen voor die dienst, en blijven ze alleen op schijf.
+ *
+ * Elke nieuwe migratie verhoogt `verwachteSchemaVersie` tot haar eigen
+ * tijdstempel en vervangt schema_versie() (zie README en
+ * tests/beheer-migratie.test.ts).
+ *
+ * Bewust bij het opstarten (instrumentation-node.ts, op de achtergrond, niet
+ * blokkerend) en niet in /api/health: die endpoints gaan over de aanvragen
+ * en worden elke minuut opgevraagd; een ontbrekende migratie verandert niet
+ * terwijl de server draait.
  */
+import { z } from "zod";
+
+import { categorieen } from "@/content/diensten";
 import type { SupabaseKoppeling } from "@/lib/supabase/server";
 
-/** Melding voor het log, of undefined als alles er is. */
+/** De tijdstempel van de nieuwste migratie in supabase/migrations. */
+export const verwachteSchemaVersie = 20261213090000;
+
+const versieSchema = z.coerce.number().int().positive();
+const dienstenSchema = z.array(
+  z.object({ categorie: z.string(), dienst: z.string().nullable() }),
+);
+
+/** Of een fout zegt dat de functie (en dus de migratie) ontbreekt. */
+function ontbreekt(melding: string): boolean {
+  return /PGRST202|could not find the function|does not exist/i.test(melding);
+}
+
+/** De combinaties uit diensten.ts die de database niet toestaat. */
+export function ontbrekendeDiensten(
+  toegestaan: readonly { categorie: string; dienst: string | null }[],
+): string[] {
+  const sleutels = new Set(
+    toegestaan.map((rij) => `${rij.categorie}/${rij.dienst ?? ""}`),
+  );
+  return categorieen.flatMap((categorie) =>
+    [
+      `${categorie.slug}/`,
+      ...categorie.diensten.map((dienst) => `${categorie.slug}/${dienst.slug}`),
+    ].filter((sleutel) => !sleutels.has(sleutel)),
+  );
+}
+
+const pasToe = "Pas de migraties toe (supabase db push).";
+
+/** Meldingen voor het log (zonder "LET OP:"); leeg als alles klopt. */
 export async function controleerBeheerMigratie(
   koppeling: Pick<SupabaseKoppeling, "rpc">,
-): Promise<string | undefined> {
-  let uitkomst;
+): Promise<string[]> {
+  let versie;
+  let diensten;
   try {
-    uitkomst = await koppeling.rpc("zoek_account", {
-      adres: "controle@voorbeeld.invalid",
-    });
+    [versie, diensten] = await Promise.all([
+      koppeling.rpc("schema_versie", {}),
+      koppeling.rpc("toegestane_diensten", {}),
+    ]);
   } catch (fout) {
-    return `Supabase is niet bereikbaar om de beheerfuncties te controleren (${fout instanceof Error ? fout.message : "onbekend"}).`;
+    return [
+      `Supabase is niet bereikbaar om het databaseschema te controleren (${fout instanceof Error ? fout.message : "onbekend"}).`,
+    ];
   }
-  if (uitkomst.error === null) return undefined;
-  const ontbreekt = /PGRST202|could not find the function|does not exist/i.test(
-    uitkomst.error.message,
-  );
-  return ontbreekt
-    ? "Supabase mist de migratie 20261207090000_beheer_inloggen.sql (functie zoek_account ontbreekt). Het beheer weigert dan elke code; pas de migraties toe (supabase db push)."
-    : `De beheerfuncties in Supabase konden niet worden gecontroleerd (${uitkomst.error.message}).`;
+
+  const meldingen: string[] = [];
+  if (versie.error !== null) {
+    meldingen.push(
+      ontbreekt(versie.error.message)
+        ? `Supabase heeft geen schemaversie (functie schema_versie ontbreekt); de code verwacht minstens ${verwachteSchemaVersie}. ${pasToe}`
+        : `De schemaversie in Supabase kon niet worden gelezen (${versie.error.message}).`,
+    );
+  } else {
+    const gelezen = versieSchema.safeParse(versie.data);
+    if (!gelezen.success) {
+      meldingen.push("De schemaversie in Supabase is geen geldig getal.");
+    } else if (gelezen.data < verwachteSchemaVersie) {
+      meldingen.push(
+        `Supabase heeft schemaversie ${gelezen.data}, de code verwacht minstens ${verwachteSchemaVersie}: er ontbreken migraties. ${pasToe}`,
+      );
+    }
+  }
+
+  if (diensten.error !== null) {
+    meldingen.push(
+      ontbreekt(diensten.error.message)
+        ? `Supabase kan de toegestane diensten niet geven (functie toegestane_diensten ontbreekt). ${pasToe}`
+        : `De toegestane diensten in Supabase konden niet worden gelezen (${diensten.error.message}).`,
+    );
+  } else {
+    const rijen = dienstenSchema.safeParse(diensten.data);
+    if (!rijen.success) {
+      meldingen.push("De toegestane diensten uit Supabase zijn onleesbaar.");
+    } else {
+      const missend = ontbrekendeDiensten(rijen.data);
+      if (missend.length > 0) {
+        meldingen.push(
+          `Supabase staat deze categorieën of diensten uit src/content/diensten.ts niet toe: ${missend.join(", ")}. Aanvragen daarvoor komen niet in het beheer. Voeg ze toe met een migratie (tabellen categorieen en diensten). ${pasToe}`,
+        );
+      }
+    }
+  }
+  return meldingen;
 }

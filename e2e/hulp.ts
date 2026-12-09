@@ -36,10 +36,49 @@ export interface Account {
 
 const aangemaakt: string[] = [];
 
-export function totpCode(geheim: string): string {
-  return new OTPAuth.TOTP({
-    secret: OTPAuth.Secret.fromBase32(geheim),
-  }).generate();
+/** De lengte van een tijdstap van de code-app (TOTP), in ms. */
+const stapMs = 30_000;
+
+/** Per sleutel de laatst gebruikte tijdstap: nooit een code twee keer. */
+const laatsteStap = new Map<string, number>();
+
+function totp(geheim: string): OTPAuth.TOTP {
+  return new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(geheim) });
+}
+
+const wacht = (ms: number) =>
+  new Promise<void>((klaar) => setTimeout(klaar, ms));
+
+/**
+ * Een geldige code die voor deze sleutel nog niet is gebruikt. GoTrue
+ * accepteert de huidige tijdstap en die ervoor en erna (skew 1), maar een
+ * code mag niet twee keer worden gebruikt. Daarom de huidige tijdstap, of
+ * als die al gebruikt is de volgende (die is nu al geldig). Is ook die al
+ * gebruikt, dan wachten tot de volgende tijdstap begint: alleen dan, en
+ * niet langer dan nodig.
+ */
+export async function totpCode(geheim: string): Promise<string> {
+  const vorige = laatsteStap.get(geheim);
+  let stap = Math.floor(Date.now() / stapMs);
+  if (vorige !== undefined && vorige >= stap) stap = vorige + 1;
+  const vroegst = (stap - 1) * stapMs;
+  if (Date.now() < vroegst) await wacht(vroegst - Date.now() + 50);
+  laatsteStap.set(geheim, stap);
+  return totp(geheim).generate({ timestamp: stap * stapMs });
+}
+
+/**
+ * Een code die zeker niet klopt (voor de foutmeldingen), zonder een tijdstap
+ * te verbruiken.
+ */
+export function fouteTotpCode(geheim: string): string {
+  const nu = Math.floor(Date.now() / stapMs);
+  const geldig = new Set(
+    [-1, 0, 1, 2].map((verschil) =>
+      totp(geheim).generate({ timestamp: (nu + verschil) * stapMs }),
+    ),
+  );
+  return ["000000", "111111", "222222"].find((code) => !geldig.has(code))!;
 }
 
 /**
@@ -74,7 +113,7 @@ export async function maakAccount(opties2: {
     geheim = inschrijving.data.totp.secret;
     const bevestiging = await client.auth.mfa.challengeAndVerify({
       factorId: inschrijving.data.id,
-      code: totpCode(geheim),
+      code: await totpCode(geheim),
     });
     if (bevestiging.error) throw bevestiging.error;
   }
@@ -109,7 +148,9 @@ export async function logVolledigIn(page: Page, account: Account) {
   await page.goto("/beheer/inloggen");
   await vulInlog(page, account.email);
   await expect(page).toHaveURL(/\/beheer\/mfa$/);
-  await page.getByLabel("Code uit je code-app").fill(totpCode(account.geheim!));
+  await page
+    .getByLabel("Code uit je code-app")
+    .fill(await totpCode(account.geheim!));
   await page.getByRole("button", { name: "Controleren" }).click();
   await expect(page).toHaveURL(/\/beheer$/);
 }

@@ -62,7 +62,7 @@ export function aanvraagRij(id: string) {
     plaats: "Groningen",
     toelichting: "Testaanvraag",
     categorie: "gevelreclame",
-    dienst: "gevelletters",
+    dienst: "3d-freesletters",
     details: { breedte: 300 },
   };
   return {
@@ -89,7 +89,7 @@ export async function voegAanvraagToe(
     `insert into public.aanvragen
        (id, ontvangen, categorie, dienst, naam, bedrijf, email, telefoon,
         plaats, toelichting, details, record)
-     values ($1, $2, 'gevelreclame', 'gevelletters', 'Test Persoon',
+     values ($1, $2, 'gevelreclame', '3d-freesletters', 'Test Persoon',
         'Testbedrijf', 'test@example.com', '0500000000', 'Groningen',
         'Testaanvraag', $3, $4)`,
     [rij.id, rij.ontvangen, rij.details, rij.record],

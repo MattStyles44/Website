@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import {
   dienstTekst,
   Kenmerken,
+  KlantContactFormulier,
   MailAfhandelFormulier,
   NotitieFormulier,
   RegelLijst,
@@ -22,6 +23,7 @@ import { leesAanvraag } from "@/lib/beheer/aanvragen";
 import {
   belLink,
   internationaalNummer,
+  kanaalNaam,
   mailLink,
   whatsappLink,
 } from "@/lib/beheer/contact";
@@ -29,7 +31,12 @@ import { titelMetMelding, veldFout } from "@/lib/beheer/meldingen";
 import { aanvraagPad, beheerPaden, downloadPad } from "@/lib/beheer/paden";
 import { aanvraagIdSchema } from "@/lib/beheer/schemas";
 import { paginaToegang } from "@/lib/beheer/sessie";
-import { formatMoment, logregelTekst, wieNaam } from "@/lib/beheer/weergave";
+import {
+  eersteContact,
+  formatMoment,
+  logregelTekst,
+  wieNaam,
+} from "@/lib/beheer/weergave";
 import { afspraakRegels, grootte, projectRegels } from "@/lib/offerte/regels";
 
 interface Props {
@@ -101,6 +108,7 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
   const { regel, aanvraag, bijlagen, notities, logboek, namen } =
     uitkomst.detail;
   const nummer = internationaalNummer(aanvraag.telefoon);
+  const contact = eersteContact(logboek);
   const mail = mailLink(
     aanvraag.email,
     `Je offerteaanvraag bij SignUp Reclame (${kortNummer(regel.id)})`,
@@ -189,6 +197,35 @@ export default async function AanvraagPagina({ params, searchParams }: Props) {
             </>
           ) : null}
         </div>
+        {/*
+          Een vaste tip, geen melding na een klik: een klik op Mailen of
+          Bellen is nog geen contact, en zo werkt het ook zonder JavaScript.
+        */}
+        <p className="text-inkt-zacht">
+          Gemaild, gebeld of geappt? Leg het contact hieronder vast. Er wordt
+          niets vanzelf vastgelegd.
+        </p>
+        <h3 className="text-xl">Klant gecontacteerd</h3>
+        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
+          <dt className="font-semibold">Eerste contact</dt>
+          <dd>
+            {contact === undefined ? (
+              "Nog geen contact vastgelegd."
+            ) : (
+              <>
+                <time dateTime={contact.tijd}>
+                  {formatMoment(contact.tijd)}
+                </time>
+                , via {kanaalNaam(contact.details.kanaal)}, door{" "}
+                {wieNaam(contact.wie, namen)}
+              </>
+            )}
+          </dd>
+        </dl>
+        <KlantContactFormulier
+          id={regel.id}
+          fout={veldFout(melding, "kanaal")}
+        />
       </BeheerVlak>
 
       <BeheerVlak label="Aanvraag">

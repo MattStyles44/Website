@@ -2,6 +2,7 @@
  * Hoe aanvragen in het dashboard worden getoond: tijden in Nederlandse tijd,
  * en de regels van het logboek als zin. Pure functies, zonder Supabase.
  */
+import { kanaalNaam } from "@/lib/beheer/contact";
 import { statusNamen, type AanvraagStatus } from "@/lib/beheer/filters";
 
 const tijdZone = "Europe/Amsterdam";
@@ -53,6 +54,8 @@ export function logregelTekst(regel: Logregel): string {
         : "Vrijgegeven: geen spam";
     case "notitie_toegevoegd":
       return "Notitie toegevoegd";
+    case "klant_gecontacteerd":
+      return `Klant gecontacteerd: ${kanaalNaam(regel.details.kanaal)}`;
     case "mail_mislukt":
       return "Interne mail niet aangekomen";
     case "mail_afgehandeld":
@@ -62,6 +65,18 @@ export function logregelTekst(regel: Logregel): string {
     default:
       return regel.actie.replace(/_/g, " ");
   }
+}
+
+/**
+ * Het eerste vastgelegde contact met de klant (logregel
+ * klant_gecontacteerd), of `undefined`. Het logboek staat op tijd.
+ */
+export function eersteContact(
+  logboek: readonly Logregel[],
+): Logregel | undefined {
+  return [...logboek]
+    .sort((a, b) => a.tijd.localeCompare(b.tijd) || a.id - b.id)
+    .find((regel) => regel.actie === "klant_gecontacteerd");
 }
 
 /**

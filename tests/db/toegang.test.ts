@@ -94,7 +94,7 @@ describe("anon (niet ingelogd)", () => {
         db.query(
           `insert into public.aanvragen
              (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
-           values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)`,
+           values ($1, $2, 'interieur', 'x', 'x', 'x', 'x', $3)`,
           [rij.id, rij.ontvangen, rij.record],
         ),
       ).rejects.toThrow(geweigerd);
@@ -332,7 +332,7 @@ describe("actieve beheerder (medewerker, met MFA)", () => {
         db.query(
           `insert into public.aanvragen
              (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
-           values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)`,
+           values ($1, $2, 'interieur', 'x', 'x', 'x', 'x', $3)`,
           [rij.id, rij.ontvangen, rij.record],
         ),
       ).rejects.toThrow(geweigerd);

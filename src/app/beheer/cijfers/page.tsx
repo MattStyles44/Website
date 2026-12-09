@@ -24,10 +24,8 @@ import {
   periodeZoekParams,
   type Periode,
 } from "@/lib/beheer/cijfers";
-import {
-  eersteLiveMaand,
-  vroegsteMaandcijfer,
-} from "@/lib/beheer/maandcijfers";
+import { eersteLiveMaand, haalStartMaand } from "@/lib/beheer/maandcijfers";
+import { getalTekst } from "@/lib/beheer/cijfer-weergave";
 import { titelMetMelding } from "@/lib/beheer/meldingen";
 import { haalOverzicht } from "@/lib/beheer/overzicht";
 import { beheerPaden, type MetZoekParams } from "@/lib/beheer/paden";
@@ -50,7 +48,8 @@ function periodeTekst(periode: Periode): string {
  * status en conversie, de reactietijd en de klikken op WhatsApp en telefoon.
  * Alleen lezen, per verzoek met de sessie van de beheerder (RLS geldt);
  * nooit uit een cache. Maanden van vóór de bewaartermijn komen uit de
- * vastgelegde maandcijfers.
+ * vastgelegde maandcijfers; maanden van vóór de eerste aanvraag of klik
+ * hebben geen gegevens.
  */
 export default async function CijfersPagina({ searchParams }: MetZoekParams) {
   const toegang = await paginaToegang(beheerPaden.cijfers);
@@ -66,15 +65,19 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
   const zoekParams = await searchParams;
   const nu = new Date();
   const eersteLive = eersteLiveMaand(nu);
-  const vroegsteOpgeslagen = await vroegsteMaandcijfer(toegang.client);
+  const start = await haalStartMaand(toegang.client);
+  const startMaand = start.soort === "gelukt" ? start.maand : undefined;
   const bereik = kiesbareMaanden(
     nu,
-    vroegsteOpgeslagen !== undefined && vroegsteOpgeslagen < eersteLive
-      ? vroegsteOpgeslagen
+    startMaand !== undefined && startMaand < eersteLive
+      ? startMaand
       : eersteLive,
   );
   const periode = leesPeriode(zoekParams, bereik);
-  const overzicht = await haalOverzicht(toegang.client, periode, nu);
+  const overzicht =
+    start.soort === "mislukt"
+      ? undefined
+      : await haalOverzicht(toegang.client, periode, nu, startMaand);
   const live = overzicht?.live;
 
   return (
@@ -109,11 +112,11 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
             <h2 className="text-2xl">Overzicht: {periodeTekst(periode)}</h2>
             <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
               <dt className="font-semibold">Aanvragen</dt>
-              <dd>{overzicht.totaal.aanvragen}</dd>
+              <dd>{getalTekst(overzicht.totaal.aanvragen)}</dd>
               <dt className="font-semibold">Grote klussen</dt>
-              <dd>{overzicht.totaal.groteKlussen}</dd>
+              <dd>{getalTekst(overzicht.totaal.groteKlussen)}</dd>
               <dt className="font-semibold">Verdacht als spam (apart)</dt>
-              <dd>{overzicht.totaal.spam}</dd>
+              <dd>{getalTekst(overzicht.totaal.spam)}</dd>
             </dl>
             {live === undefined ? null : (
               <div className="flex flex-col gap-2">
@@ -128,9 +131,12 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
                 </div>
                 <p className="text-sm text-inkt-zacht">
                   Per aanvraag de maand, dienst, grote klus, status en
-                  reactietijd, voor {periodeTekst(live.periode)}. Zonder namen,
-                  contactgegevens of nummers. Voor Excel met Nederlandse
-                  instellingen.
+                  reactietijd in hele werkuren, voor{" "}
+                  {periodeTekst(live.periode)}. Zonder namen, contactgegevens,
+                  nummers of tijdstippen, en niet op volgorde van binnenkomst.
+                  Behandel het bestand toch als vertrouwelijk: in een rustige
+                  maand is een regel soms nog aan een klant te koppelen. Voor
+                  Excel met Nederlandse instellingen.
                 </p>
               </div>
             )}
@@ -179,7 +185,10 @@ export default async function CijfersPagina({ searchParams }: MetZoekParams) {
           )}
           <BeheerVlak label="Klikken op WhatsApp en telefoon">
             <h2 className="text-2xl">Klikken op WhatsApp en telefoon</h2>
-            <KlikOverzicht klikken={overzicht.klikken} />
+            <KlikOverzicht
+              klikken={overzicht.klikken}
+              start={overzicht.start}
+            />
           </BeheerVlak>
         </>
       )}

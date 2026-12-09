@@ -157,6 +157,19 @@ No self-hosted Supabase.
 3. Configure Auth as described in "Admin area: login" below (sign-ups off,
    MFA on, URLs, Dutch e-mails, own SMTP).
 
+### Schema version
+
+`schema_versie()` (server only) returns the timestamp of the newest
+migration. **Every new migration must replace it** (`create or replace
+function public.schema_versie()` returning its own timestamp) **and raise
+`verwachteSchemaVersie`** in `src/lib/beheer/migratie.ts` to the same
+number; `tests/beheer-migratie.test.ts` fails otherwise. At start-up (in
+the background, never blocking) the server checks with the secret key that
+the database has at least that version and that it allows every category
+and service of `src/content/diensten.ts` (`toegestane_diensten()`), and
+logs a clear `LET OP:` line for each problem (for example a forgotten
+`supabase db push`). This replaces the earlier check on `zoek_account` only.
+
 ### First owner
 
 1. Authentication > Users > Add user (or invite) with the owner's e-mail.
@@ -302,6 +315,15 @@ for the dashboard. The form never fails because of Supabase.
 - **Clean-up (phase 6):** first record the monthly totals
   (`legMaandcijfersVast()`, see "Monthly totals beyond 12 months"): a
   month must be in `maandcijfers` before its first request is deleted.
+  **Hard requirement, enforced in the database (not only by calling order):**
+  the clean-up function works per whole month, and refuses a month (or
+  records it first, in the same transaction) unless
+  `maandcijfers.vastgelegd` for that month lies after the end of the month
+  (so the totals are final). Recorded totals must never go down because
+  requests were deleted: once the clean-up of a month has started, and
+  after an early deletion on request (GDPR), the stored month is not
+  recalculated from the remaining rows. This is deliberately left for
+  phase 6.
   Delete a request only with
   `verwijder_aanvraag(id)` (also for an early deletion on request, e.g.
   under the GDPR): it writes the tombstone and deletes the request (and its
@@ -497,8 +519,8 @@ and from the admin navigation (Start, Aanvragen, Cijfers).
   with the admin's own JWT (RLS applies: active admin, `aal2`, session at
   most 12 hours). Never the secret key. Only the columns the figures need
   are fetched (`id, ontvangen, status, verdacht, grote_klus, categorie,
-dienst` and, from `logboek`, `aanvraag_id, tijd`): no names or contact
-  details. Fetched in blocks of 1000 rows (the PostgREST `max_rows`).
+dienst` and, from `logboek`, `aanvraag_id, tijd, actie`): no names or
+  contact details. Fetched in blocks of 1000 rows (the PostgREST `max_rows`).
 - **Period**: months in Europe/Amsterdam, chosen with a GET form
   (`?van=JJJJ-MM&tot=JJJJ-MM`, read with zod in
   `src/lib/beheer/cijfers.ts`). Default: the last 12 months including the
@@ -514,15 +536,17 @@ dienst` and, from `logboek`, `aanvraag_id, tijd`): no names or contact
   quote sent) are shown apart and are not part of the conversion.
 - **Response time** ("reactie binnen 24 uur op werkdagen",
   `docs/processen.md`):
-  - _First response_ = the first `logboek` entry by an admin (`wie` set)
-    about the request after it was received: a status change
-    (`status_gewijzigd`) or a note (`notitie_toegevoegd`). Chosen because
-    both are recorded reliably by database triggers, carry who did it, and
-    mean someone picked the request up. Marking spam or handling a failed
-    mail is not a response to the customer; changes by the server (no
-    `wie`) never count. Calling or mailing the customer without a note or
-    status change in the dashboard is not visible, so the figure is a lower
-    bound of how often the promise is kept.
+  - _First response_ = the first time an admin records contact with the
+    customer after the request was received: the button **"Klant
+    gecontacteerd"** on the request (see "Customer contacted" below), a
+    `klant_gecontacteerd` entry in `logboek` with `wie` set. Decision of
+    the owner (8 December 2026). A status change or a note does not
+    count: neither means the customer heard anything. Calling or mailing
+    without pressing the button is not visible, so the figure is a lower
+    bound of how often the promise is kept; the page says so.
+  - _Requests from before the button_ are not derived after the fact
+    (there are no real requests yet): without recorded contact a request
+    counts as not answered. The page shows the definition.
   - _24 hours on working days_ = 24 hours in which Saturday and Sunday (in
     Dutch time) do not count. Counted per calendar day in Europe/Amsterdam,
     so the clock change is correct (a request on Friday 20:00 is due
@@ -542,27 +566,82 @@ no-store`, `Content-Disposition: attachment`. One row per request (not a
   monthly summary: per row is what you want to filter and pivot in Excel,
   the monthly totals are on the page) with only the month, category,
   service, large job, status, response outcome and response time in working
-  hours. No request number, no exact date and time, no name, e-mail,
-  phone, place or message (data minimisation: a row cannot be traced back
-  to a customer). Spam is left out. UTF-8 with a BOM (so Excel reads é and
+  hours (rounded to whole hours). No request number, no exact date and
+  time, no name, e-mail, phone, place or message (data minimisation). Rows
+  are sorted by month, category and service (site order), then by the
+  other columns, never in order of receipt. That is pseudonymisation, not
+  anonymisation: someone who knows the requests can sometimes still link a
+  row in a quiet month to a customer (a rare service, one request that
+  month), so treat the file as confidential, like the dashboard; the page
+  says so. Spam is left out. UTF-8 with a BOM (so Excel reads é and
   &), semicolons as separator and a decimal comma (Excel with Dutch
   settings opens it in columns with a double click; a comma-separated file
-  ends up in one column there). Cells starting with `=`, `+`, `-`, `@`, tab
-  or CR get a leading apostrophe against formula injection, then the usual
-  quoting.
+  ends up in one column there). Cells starting with `=`, `+`, `-`, `@`
+  (also the full-width forms), also after leading whitespace (spaces, NBSP
+  and other Unicode spaces, zero-width characters), or with tab or CR, get
+  a leading apostrophe against formula injection, then the usual quoting.
 - **Calculation**: pure TypeScript functions over the rows
   (`src/lib/beheer/cijfers.ts`), not an RPC. Within the 12-month retention
   it is at most a few hundred requests; the rules (working days, clock
   change, first response) are easier to read and test in TypeScript, and
   the page and the export share the same code.
-- **Display**: tables with a caption and `th scope`, bars in CSS with the
-  number next to them (bars are hidden from screen readers), horizontally
-  scrollable on small screens, an empty state.
+- **Display**: from `md` up, tables with a caption and `th scope`; below
+  `md`, every row is a card with a definition list (no horizontal scrolling,
+  no minimum widths; at 640 px a six-column table is too cramped). The version that does not fit is `display: none`, so
+  screen readers never get both. Bars in CSS with the number next to them
+  (bars are hidden from screen readers), an empty state. All numbers in one
+  Dutch notation (`Intl.NumberFormat` with `nl-NL`,
+  `src/lib/beheer/cijfer-weergave.ts`): `1.234`, `42%`, `3 uur 25 min`.
+- **Before go-live**: months before the first request or click show "geen
+  gegevens" instead of 0 below the target; consecutive months like that
+  are merged into one row ("januari t/m mei 2026"), in the tables and the
+  cards.
+- **Known categories and services only**: tables `categorieen` and
+  `diensten` (migration `…_aanvragen_diensten.sql`) with foreign keys from
+  `aanvragen` (`aanvragen_categorie_bekend`, and `aanvragen_dienst_bekend`
+  on `(categorie, dienst)`; a request without a service skips the second)
+  allow only the categories and services of `src/content/diensten.ts`, also
+  through `importeer_aanvraag()`. Chosen over a check constraint with a
+  list: the list lives in one place in the database and can be queried
+  (`toegestane_diensten()`, server only), adding a service is one insert in
+  a new migration, and a service still used by a request cannot be deleted
+  (the foreign key refuses). `tests/db/diensten.test.ts` compares the
+  tables after all migrations with `diensten.ts`, and the server warns at
+  start-up (see "Schema version"). A request on disk with a service the
+  database lacks is refused by the import.
 - **Limitation: details at most 12 months back.** Requests are deleted
   after 12 months (retention period, phase 6). Per service, status,
   conversion, response time and the CSV export are therefore only for the
   months whose requests still exist. Older months show the monthly totals
   that were recorded (see "Monthly totals beyond 12 months" below).
+
+### Customer contacted
+
+On the request page (`/beheer/aanvragen/<id>`, section "Contact") an
+admin records that the customer was contacted, with the channel:
+telephone, e-mail, WhatsApp, or in person (on location or in the
+workshop). Four channels, because those are the ways SignUp talks to a
+customer; the list is fixed in `contactKanalen` (`src/lib/beheer/contact.ts`)
+and in the migration (a test keeps them equal).
+
+- **Database**: `markeer_klant_gecontacteerd(aanvraag_id, kanaal)`
+  (migration `…_klant_gecontacteerd.sql`), security definer with
+  `search_path ''`, executable only by `authenticated` and only for an
+  active admin with MFA and a session of at most 12 hours
+  (`is_beheerder()`); never with the secret key. It writes one `logboek`
+  entry `klant_gecontacteerd` with only the channel in `details` (no
+  customer data); `wie` and `tijd` come from the existing trigger. The
+  request must exist. Recording again is allowed (every contact is
+  logged); the first one after receipt counts for the response time.
+- **Page**: "Eerste contact: <date and time>, via <channel>, door <name>"
+  and every contact in the timeline. A Server Action (`actieBeheerder()`
+  first, zod, the admin's JWT, Post/Redirect/Get with a message code),
+  works without JavaScript.
+- **No automatic marking, no pop-up after a click**: clicking "Mailen",
+  "Bellen" or "WhatsApp" opens an app, which does not mean the customer was
+  reached. A fixed hint under those buttons ("Gemaild, gebeld of geappt?
+  Leg het contact hieronder vast") puts the form right there, without
+  client JavaScript.
 
 ### Clicks on WhatsApp and phone
 
@@ -587,7 +666,17 @@ and stores no personal data).
   `302` to the fixed `wa.me` link from `src/content/site.ts`. The
   destination never comes from the query (no open redirect); `plek` is
   read with zod and anything unknown becomes `onbekend`. Works without
-  JavaScript. The link is a plain `<a rel="nofollow">`, never `next/link`
+  JavaScript. **Only real navigations on the site count** (the redirect
+  always happens): a `GET` with `Sec-Fetch-Mode: navigate`,
+  `Sec-Fetch-Dest: document` and `Sec-Fetch-Site: same-origin`. So an
+  `<img>`, a `fetch` (no-cors), an iframe, a link on another site or in a
+  mail, a typed address or bookmark (`none`) and `HEAD` (answered with the
+  same redirect, never counted) do not count: the KPI is about clicks on
+  the site. Old browsers without Fetch Metadata count only with a
+  `Referer` from the site itself (the request's origin or `APP_URL`); the
+  site uses the default Referrer-Policy, so a click on the site always has
+  one, and without it the origin of the click is unknown (rather one click
+  too few than one too many). The link is a plain `<a rel="nofollow">`, never `next/link`
   (`MerkLink` checks `isTellerLink`): the router would otherwise prefetch
   it or first try it as an RSC request. The confirmation mail still links
   to `wa.me` directly.
@@ -595,15 +684,21 @@ and stores no personal data).
   small client component (`KlikTeller`, one click listener for the page)
   sends `navigator.sendBeacon("/contact/telefoon", "plek=…")`. Without
   JavaScript a phone click is **not counted** (the call itself works).
-  The POST route only counts same-origin requests (`Sec-Fetch-Site`, when
-  sent), reads at most 200 bytes and always answers `204`.
+  The POST route only counts requests from the site itself
+  (`Sec-Fetch-Site: same-origin`, or without Fetch Metadata an `Origin` or
+  `Referer` of the site), reads at most 200 bytes and always answers `204`.
 - **Abuse**: not counted for bots and link previews (a simple user-agent
-  check; a bot posing as a browser is counted, a known limitation), for
+  check on word boundaries, so a Cubot phone counts; a bot posing as a
+  browser is counted, a known limitation), for
   prefetches and router requests (`Next-Router-Prefetch`, `RSC`,
   `Sec-Purpose`), and after 20 counted clicks per IP address (or IPv6 /64)
   per hour. The IP comes only from `IP_HEADER` and stays in the memory of
-  the process (like the form's limits); it is never stored. Without
-  `IP_HEADER` all visitors share one limit. `robots.txt` disallows both
+  the process (like the form's limits); it is never stored. When
+  `IP_HEADER` is set but missing (or invalid) in a request, the click is
+  **not counted** (no shared key with which one script could use up the
+  limit for everyone) and the log gets one warning per hour per process,
+  without any IP address: the reverse proxy is then misconfigured. Only
+  without `IP_HEADER` (development) do all visitors share one limit. `robots.txt` disallows both
   routes. The counting happens after the response (`after()`), so the
   visitor never waits for Supabase. Without Supabase settings nothing is
   counted and the redirect still works.
@@ -629,22 +724,27 @@ delete); active admins with MFA read it (RLS).
   against the local Supabase checks that a stored month equals the live
   calculation.
 - **Which months**: the closed months whose requests all still exist (the
-  last 11 closed months). They are re-recorded every day, so later status
-  changes and responses are included. A month whose clean-up has started
-  (older than that) is never overwritten: it keeps its last values.
+  last 11 closed months), but only from the month of the first request,
+  click or recorded month with requests (`haalStartMaand()`): no rows of
+  zeros from before go-live, which would read as "below target". They are
+  re-recorded every day, so later status changes and responses are
+  included. A month whose clean-up has started (older than that) is never
+  overwritten: it keeps its last values.
 - **When**: at server start and every 24 hours (`startMaandcijfers` in
   `src/instrumentation-node.ts`, with `SUPABASE_URL` and
   `SUPABASE_SECRET_KEY`; no `DATA_DIR` needed), and by hand with
   `npm run supabase:sync` (after the sync of requests).
-- **On `/beheer/cijfers`**: the period can go back to the earliest
-  recorded month. Months before the retention period come from
-  `maandcijfers` (marked "vastgelegd"; "niet bewaard" when none was
-  recorded), newer months live from the requests. Per service, status,
+- **On `/beheer/cijfers`**: the period can go back to the first month
+  with data. Months before the retention period come from `maandcijfers`
+  (marked "vastgelegd"; "niet bewaard" when none was recorded), newer
+  months live from the requests, and months before the first request or
+  click show "geen gegevens". Clicks always come live from
+  `klik_tellingen` (that table has no retention period and stays); the
+  `klikken` column in `maandcijfers` is only a backup. Per service, status,
   response time and the CSV cover only the live months.
 - **Requirement for phase 6 (clean-up)**: a month must be recorded in
-  `maandcijfers` **before** the first request of that month is deleted.
-  Call `legMaandcijfersVast()` (or `npm run supabase:sync`) right before the
-  clean-up job deletes requests, and stop the clean-up if it fails.
+  `maandcijfers` **before** the first request of that month is deleted,
+  enforced in the database (see "Notes for later phases").
 
 ### Appointment requests
 
@@ -655,26 +755,41 @@ workshop, address). The KPI follows once that form exists.
 
 Tests: `npm test` (`tests/beheer-cijfers.test.ts`: months around month and
 year boundaries and the clock change, working-day deadlines, median,
-conversion at 0, the period schema; `tests/beheer-csv.test.ts`: quoting,
-formula injection, BOM; `tests/beheer-cijfers-toegang.test.ts`: page and
+conversion at 0, the period schema, only recorded contact counts as a
+response; `tests/beheer-csv.test.ts`: quoting, formula injection (also
+after whitespace), BOM, sorting, whole hours;
+`tests/beheer-cijfer-weergave.test.ts`: the Dutch number notation;
+`tests/aanvragen-diensten.test.ts`: the database check equals
+`diensten.ts`; `tests/beheer-klant-contact.test.ts` and
+`tests/beheer-aanvraag-acties.test.ts`: channels, first contact, the
+action refuses before any query without an admin; `tests/beheer-cijfers-toegang.test.ts`: page and
 export without a session, with `aal1`, without or with an inactive admin
 row, with an expired session: no query on requests or the log and never
 the secret key), `npm run test:supabase` (`tests/supabase/cijfers.test.ts`:
 figures from real rows and log entries with the session client; `aal1`
 gets nothing, anon is refused) and `npm run test:e2e`
 (`e2e/cijfers.spec.ts`: log in, figures, choose a period, download the CSV
-and check it holds no personal data).
+and check it holds no personal data; "Klant gecontacteerd" on a request
+shows the first contact and counts as within 24 hours). `npm run test:db`
+(`tests/db/diensten.test.ts`, `tests/db/klant-contact.test.ts`: the
+service check, also through the import; who may record contact).
 
 For the clicks and the monthly totals: `npm test` (`tests/klikken.test.ts`:
-fixed destination, places, bots, prefetches, the IP limit, both routes;
-`tests/beheer-maandcijfers.test.ts`: which months, the row both ways,
-combining stored and live months, recording with a fake client),
+fixed destination, places, bots, prefetches, only real navigations (img,
+no-cors, cross-site and `HEAD` do not count), a missing IP header, the IP
+limit, both routes;
+`tests/beheer-maandcijfers.test.ts`: which months (from the first request
+or click), the row both ways, combining stored and live months and live
+clicks, "geen gegevens" before go-live, recording with a fake client),
 `npm run test:db` (`tests/db/klikken.test.ts`, `tests/db/maandcijfers.test.ts`:
 who may count, write and read), `npm run test:supabase`
 (`tests/supabase/klikken.test.ts`, `tests/supabase/maandcijfers.test.ts`)
 and `npm run test:e2e` (a WhatsApp click redirects to `wa.me` and counts,
 a phone click counts with JavaScript, an old month comes from
-`maandcijfers`).
+`maandcijfers`, a month before that shows "geen gegevens"). The end-to-end
+tests never use a code from the code app twice: per secret they remember
+the last time step and take the next one (valid within GoTrue's skew of
+one step), and only wait when that one is used too.
 
 ### Open points (phase 5)
 
@@ -685,6 +800,8 @@ a phone click counts with JavaScript, an old month comes from
   browser are.
 - **Public holidays** do not count as days off in the response time (see
   above).
+- **Response time needs the button**: contact without "Klant
+  gecontacteerd" does not count (see above).
 
 ## Admin area: login (phase 3)
 
@@ -796,8 +913,8 @@ is checked with zod on the server (`src/lib/beheer/schemas.ts`).
   the database cannot read or record it, the code is refused ("te vaak")
   and the reason is logged. Above 50 rows in the hour nothing more is
   recorded, so the table cannot grow without limit. At start-up the server
-  checks once (in the background) that the functions of this migration
-  exist in Supabase (`src/lib/beheer/migratie.ts`) and logs a
+  checks once (in the background) that the database schema is recent
+  enough (see "Schema version" under "Apply the migration") and logs a
   `LET OP:` line if not; chosen over `/api/health` because a missing
   migration does not change while the server runs, and the admin area
   itself already shows it by refusing codes.

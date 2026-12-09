@@ -29,7 +29,7 @@ async function voegToe(id: string, ontvangen: string, record?: string) {
   const { rows } = await db.query<{ bewaren_tot: Date; status: string }>(
     `insert into public.aanvragen
        (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
-     values ($1, $2, 'x', 'x', 'x', 'x', 'x', $3)
+     values ($1, $2, 'interieur', 'x', 'x', 'x', 'x', $3)
      returning bewaren_tot, status`,
     [id, ontvangen, record ?? aanvraagRij(id).record],
   );
@@ -227,6 +227,8 @@ describe("RLS en rechten", () => {
       "aanvragen",
       "beheerders",
       "bijlagen",
+      "categorieen",
+      "diensten",
       "klik_tellingen",
       "logboek",
       "maandcijfers",
@@ -265,6 +267,7 @@ describe("RLS en rechten", () => {
       "aantal_mislukte_codes",
       "is_beheerder",
       "is_eigenaar",
+      "markeer_klant_gecontacteerd",
       "markeer_mail_afgehandeld",
       "registreer_mislukte_code",
       "wis_mislukte_codes",
@@ -286,6 +289,7 @@ describe("RLS en rechten", () => {
       "log_aanvraagwijziging",
       "log_beheerderwijziging",
       "log_notitie",
+      "markeer_klant_gecontacteerd",
       "markeer_mail_afgehandeld",
       "registreer_mislukte_code",
       "ruim_logboek_op",

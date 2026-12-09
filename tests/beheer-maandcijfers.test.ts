@@ -1,24 +1,32 @@
 /**
  * Maandcijfers langer bewaren (src/lib/beheer/maandcijfers.ts en
- * overzicht.ts): welke maanden worden vastgelegd, de rij heen en terug, het
- * samenvoegen met live cijfers, en het vastleggen met dezelfde berekening.
+ * overzicht.ts): welke maanden worden vastgelegd (pas vanaf de eerste
+ * aanvraag of klik), de rij heen en terug, het samenvoegen met live cijfers
+ * en klikken, "geen gegevens" vóór de start, en het vastleggen met dezelfde
+ * berekening.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
-import type { MaandCijfer } from "@/lib/beheer/cijfers";
+import { maandReeksNaam, type MaandCijfer } from "@/lib/beheer/cijfers";
 import {
   eersteLiveMaand,
-  klikRijenUit,
+  haalStartMaand,
   legMaandcijfersVast,
+  maandenVanaf,
   naarMaandcijferRij,
   splitsPeriode,
   uitMaandcijferRij,
   vastTeLeggen,
+  vroegsteMaand,
   type MaandcijferRij,
 } from "@/lib/beheer/maandcijfers";
 import { startMaandcijfers } from "@/lib/beheer/maandcijfers-taak";
-import { combineerOverzicht } from "@/lib/beheer/overzicht";
+import {
+  combineerOverzicht,
+  groepeerMaanden,
+  voorStart,
+} from "@/lib/beheer/overzicht";
 
 const nu = new Date("2026-12-08T12:00:00Z");
 
@@ -84,22 +92,38 @@ describe("de rij", () => {
       per_categorie: { voertuigreclame: 10, gevelreclame: 8 },
       klikken: { whatsapp: { kop: 3 }, telefoon: { footer: 4 } },
     });
-    expect(uitMaandcijferRij(rij)).toEqual({
-      maand,
-      klikken: { maand: "2026-11", whatsapp: 3, telefoon: 4 },
-    });
-    expect(klikRijenUit([rij])).toEqual([
-      { dag: "2026-11-01", soort: "whatsapp", plek: "kop", aantal: 3 },
-      { dag: "2026-11-01", soort: "telefoon", plek: "footer", aantal: 4 },
-    ]);
+    expect(uitMaandcijferRij(rij)).toEqual(maand);
+  });
+});
+
+describe("het begin van de cijfers", () => {
+  it("is de vroegste maand van eerste aanvraag, klik of vastgelegde maand", () => {
+    expect(vroegsteMaand({})).toBeUndefined();
+    expect(
+      vroegsteMaand({
+        // 1 februari 0:30 in Nederland is nog 31 januari in UTC.
+        ontvangen: "2026-01-31T23:30:00Z",
+        dag: "2026-03-04",
+      }),
+    ).toBe("2026-02");
+    expect(
+      vroegsteMaand({
+        ontvangen: "2026-05-01T10:00:00Z",
+        dag: "2026-03-04",
+        maand: "2025-11-01",
+      }),
+    ).toBe("2025-11");
   });
 
-  it("maakt van een onbekende plek 'onbekend'", () => {
-    const rij = {
-      ...naarMaandcijferRij(maand, []),
-      klikken: { whatsapp: { verdwenen: 2 } },
-    } satisfies MaandcijferRij;
-    expect(klikRijenUit([rij])[0]?.plek).toBe("onbekend");
+  it("legt alleen maanden vanaf het begin vast, zonder begin geen", () => {
+    expect(maandenVanaf(["2026-01", "2026-02", "2026-03"], "2026-02")).toEqual([
+      "2026-02",
+      "2026-03",
+    ]);
+    expect(maandenVanaf(["2026-01"], undefined)).toEqual([]);
+    expect(voorStart("2026-01", "2026-02")).toBe(true);
+    expect(voorStart("2026-02", "2026-02")).toBe(false);
+    expect(voorStart("2026-02", undefined)).toBe(true);
   });
 });
 
@@ -112,8 +136,9 @@ describe("combineerOverzicht", () => {
 
   it("toont oude maanden uit maandcijfers, nieuwe live, en wat ontbreekt", () => {
     const overzicht = combineerOverzicht({
-      periode: { van: "2025-11", tot: "2026-01" },
+      periode: { van: "2025-10", tot: "2026-01" },
       nu,
+      start: "2025-11",
       live: {
         periode: { van: "2026-01", tot: "2026-01" },
         aanvragen: [
@@ -128,14 +153,18 @@ describe("combineerOverzicht", () => {
           },
         ],
         reacties: [],
-        klikken: [
-          { dag: "2026-01-05", soort: "telefoon", plek: "kop", aantal: 2 },
-        ],
       },
       opgeslagen,
+      // Klikken voor alle maanden live uit klik_tellingen, niet uit de
+      // kolom klikken van maandcijfers.
+      klikken: [
+        { dag: "2025-11-03", soort: "whatsapp", plek: "kop", aantal: 7 },
+        { dag: "2026-01-05", soort: "telefoon", plek: "kop", aantal: 2 },
+      ],
     });
     expect(overzicht.maanden.map((regel) => [regel.maand, regel.bron])).toEqual(
       [
+        ["2025-10", "geen-gegevens"],
         ["2025-11", "vastgelegd"],
         ["2025-12", "ontbreekt"],
         ["2026-01", "live"],
@@ -147,8 +176,11 @@ describe("combineerOverzicht", () => {
       spam: 2,
     });
     expect(overzicht.live?.cijfers.totaal.aanvragen).toBe(1);
+    expect(overzicht.maanden[0]?.cijfer).toBeUndefined();
+    expect(overzicht.start).toBe("2025-11");
     expect(overzicht.klikken.maanden).toEqual([
-      { maand: "2025-11", whatsapp: 5, telefoon: 0 },
+      { maand: "2025-10", whatsapp: 0, telefoon: 0 },
+      { maand: "2025-11", whatsapp: 7, telefoon: 0 },
       { maand: "2025-12", whatsapp: 0, telefoon: 0 },
       { maand: "2026-01", whatsapp: 0, telefoon: 2 },
     ]);
@@ -158,21 +190,111 @@ describe("combineerOverzicht", () => {
     const overzicht = combineerOverzicht({
       periode: { van: "2025-11", tot: "2025-11" },
       nu,
+      start: "2025-11",
       live: {
         periode: { van: "2025-11", tot: "2025-11" },
         aanvragen: [],
         reacties: [],
-        klikken: [],
       },
       opgeslagen,
+      klikken: [],
     });
     expect(overzicht.maanden[0]?.bron).toBe("live");
+    expect(overzicht.totaal.aanvragen).toBe(0);
     expect(overzicht.klikken.totaal).toEqual({ whatsapp: 0, telefoon: 0 });
+  });
+
+  it("toont maanden vóór de livegang als geen gegevens, niet als 0 onder het doel", () => {
+    const overzicht = combineerOverzicht({
+      periode: { van: "2026-09", tot: "2026-12" },
+      nu,
+      start: "2026-11",
+      live: {
+        periode: { van: "2026-09", tot: "2026-12" },
+        aanvragen: [],
+        reacties: [],
+      },
+      opgeslagen: [],
+      klikken: [],
+    });
+    expect(overzicht.maanden.map((regel) => [regel.maand, regel.bron])).toEqual(
+      [
+        ["2026-09", "geen-gegevens"],
+        ["2026-10", "geen-gegevens"],
+        ["2026-11", "live"],
+        ["2026-12", "live"],
+      ],
+    );
+    // Zonder enige aanvraag of klik: alles zonder gegevens.
+    const leeg = combineerOverzicht({
+      periode: { van: "2026-12", tot: "2026-12" },
+      nu,
+      start: undefined,
+      opgeslagen: [],
+      klikken: [],
+    });
+    expect(leeg.maanden[0]?.bron).toBe("geen-gegevens");
+  });
+});
+
+describe("maanden zonder gegevens samenvoegen", () => {
+  it("voegt opeenvolgende maanden zonder gegevens samen, nieuwste eerst", () => {
+    const maanden = [
+      "2026-07",
+      "2026-06",
+      "2026-05",
+      "2026-04",
+      "2026-03",
+      "2026-02",
+      "2026-01",
+    ];
+    const start = "2026-06";
+    expect(
+      groepeerMaanden(
+        maanden,
+        (maand) => maand,
+        (maand) => voorStart(maand, start),
+      ),
+    ).toEqual([
+      { soort: "maand", item: "2026-07" },
+      { soort: "maand", item: "2026-06" },
+      { soort: "geen-gegevens", van: "2026-05", tot: "2026-01" },
+    ]);
+    // Een losse lege maand tussen gevulde maanden blijft een eigen groep.
+    expect(
+      groepeerMaanden(
+        ["a", "", "b", "", ""],
+        (item) => item,
+        (item) => item === "",
+      ).map((groep) => groep.soort),
+    ).toEqual(["maand", "geen-gegevens", "maand", "geen-gegevens"]);
+  });
+
+  it("noemt een reeks maanden kort", () => {
+    expect(maandReeksNaam("2026-05", "2026-01")).toBe("januari t/m mei 2026");
+    expect(maandReeksNaam("2026-03", "2026-03")).toBe("maart 2026");
+    expect(maandReeksNaam("2025-11", "2026-02")).toBe(
+      "november 2025 t/m februari 2026",
+    );
   });
 });
 
 describe("legMaandcijfersVast", () => {
-  function nepClient(upsertFout: { message: string } | null = null) {
+  const aanvraag = {
+    id: "a",
+    ontvangen: "2026-11-10T10:00:00Z",
+    status: "nieuw",
+    verdacht: false,
+    grote_klus: false,
+    categorie: "raamfolie",
+    dienst: null,
+  };
+
+  /** Een nep-client: per tabel vaste rijen, en een upsert om te bekijken. */
+  function nepClient(
+    tabellen: Record<string, unknown[]>,
+    upsertFout: { message: string } | null = null,
+  ) {
     const upsert = vi.fn(async () => ({ error: upsertFout }));
     const bouwer = (tabel: string): unknown =>
       new Proxy(
@@ -181,22 +303,8 @@ describe("legMaandcijfersVast", () => {
           get(_doel, naam) {
             if (naam === "upsert") return upsert;
             if (naam === "then") {
-              const data =
-                tabel === "aanvragen"
-                  ? [
-                      {
-                        id: "a",
-                        ontvangen: "2026-11-10T10:00:00Z",
-                        status: "nieuw",
-                        verdacht: false,
-                        grote_klus: false,
-                        categorie: "raamfolie",
-                        dienst: null,
-                      },
-                    ]
-                  : [];
               return (klaar: (waarde: unknown) => void) =>
-                klaar({ data, error: null });
+                klaar({ data: tabellen[tabel] ?? [], error: null });
             }
             return () => bouwer(tabel);
           },
@@ -205,34 +313,31 @@ describe("legMaandcijfersVast", () => {
     return { client: { from: vi.fn(bouwer) }, upsert };
   }
 
-  it("legt de maanden vast met dezelfde berekening, als upsert op de maand", async () => {
-    const { client, upsert } = nepClient();
+  it("legt de maanden vanaf de eerste klik vast, met dezelfde berekening, als upsert", async () => {
+    const { client, upsert } = nepClient({
+      aanvragen: [aanvraag],
+      klik_tellingen: [
+        { dag: "2026-09-14", soort: "whatsapp", plek: "kop", aantal: 1 },
+      ],
+    });
     const uitkomst = await legMaandcijfersVast(
       client as unknown as SupabaseClient,
       nu,
     );
     expect(uitkomst).toEqual({
       soort: "gelukt",
-      maanden: [
-        "2026-01",
-        "2026-02",
-        "2026-03",
-        "2026-04",
-        "2026-05",
-        "2026-06",
-        "2026-07",
-        "2026-08",
-        "2026-09",
-        "2026-10",
-        "2026-11",
-      ],
+      maanden: ["2026-09", "2026-10", "2026-11"],
     });
     const [rijen, opties] = upsert.mock.calls[0] as unknown as [
       MaandcijferRij[],
       unknown,
     ];
     expect(opties).toEqual({ onConflict: "maand" });
-    expect(rijen).toHaveLength(11);
+    expect(rijen.map((rij) => rij.maand)).toEqual([
+      "2026-09-01",
+      "2026-10-01",
+      "2026-11-01",
+    ]);
     expect(rijen.at(-1)).toMatchObject({
       maand: "2026-11-01",
       aanvragen: 1,
@@ -244,13 +349,38 @@ describe("legMaandcijfersVast", () => {
     });
   });
 
+  it("legt niets vast vóór de eerste aanvraag of klik (geen nullen)", async () => {
+    const { client, upsert } = nepClient({});
+    expect(
+      await legMaandcijfersVast(client as unknown as SupabaseClient, nu),
+    ).toEqual({ soort: "gelukt", maanden: [] });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
   it("meldt een fout bij het schrijven, zonder te gooien", async () => {
-    const { client } = nepClient({ message: "geen recht" });
+    const { client } = nepClient(
+      { aanvragen: [aanvraag] },
+      {
+        message: "geen recht",
+      },
+    );
     expect(
       await legMaandcijfersVast(client as unknown as SupabaseClient, nu),
     ).toEqual({
       soort: "mislukt",
       fout: "geen recht",
+    });
+  });
+
+  it("vindt het begin van de cijfers in de drie tabellen", async () => {
+    const { client } = nepClient({
+      aanvragen: [{ ontvangen: "2026-04-02T08:00:00Z" }],
+      klik_tellingen: [{ dag: "2026-05-01" }],
+      maandcijfers: [{ maand: "2025-12-01" }],
+    });
+    expect(await haalStartMaand(client as unknown as SupabaseClient)).toEqual({
+      soort: "gelukt",
+      maand: "2025-12",
     });
   });
 });

@@ -1,9 +1,10 @@
 /**
  * Integratietest van /beheer/cijfers tegen een lokale Supabase: de rijen
  * ophalen met de sessie-client van een beheerder (aal2), de reacties uit het
- * echte logboek (statuswijziging en notitie met `wie`), en de berekening
- * daarover. Een sessie zonder code (aal1) of zonder login (anon) krijgt
- * niets. Een wijziging door de server (geen `wie`) telt niet als reactie.
+ * echte logboek (klant_gecontacteerd met `wie`, via de knop), en de
+ * berekening daarover. Een notitie of statuswijziging telt niet als
+ * reactie. Een sessie zonder code (aal1) of zonder login (anon) krijgt
+ * niets, en de server kan geen contact vastleggen.
  *
  * Eigen accounts en aanvragen per run, na afloop opgeruimd. Andere aanvragen
  * in de lokale database tellen niet mee: de test kijkt alleen naar de eigen.
@@ -14,7 +15,11 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as OTPAuth from "otpauth";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { voegNotitieToe, wijzigStatus } from "@/lib/beheer/aanvragen";
+import {
+  markeerKlantGecontacteerd,
+  voegNotitieToe,
+  wijzigStatus,
+} from "@/lib/beheer/aanvragen";
 import {
   berekenCijfers,
   maandenTussen,
@@ -162,12 +167,12 @@ beforeAll(async () => {
   zonderCode = await inloggen(account, false);
 
   ids = {
-    // Status gewijzigd door de beheerder, een uur na ontvangst: op tijd.
+    // Contact vastgelegd door de beheerder, een uur na ontvangst: op tijd.
     snel: await zet(
       { dienst: "autobelettering" },
       { ontvangen: new Date(nu.getTime() - uur) },
     ),
-    // Een notitie als eerste reactie: ook op tijd.
+    // Alleen een notitie: telt niet als reactie, nog binnen de termijn.
     notitie: await zet(
       { categorie: "gevelreclame", dienst: "lichtbakken" },
       { ontvangen: new Date(nu.getTime() - 2 * uur) },
@@ -187,6 +192,9 @@ beforeAll(async () => {
 
   expect(await wijzigStatus(beheerder, ids.snel, "nieuw", "gewonnen")).toBe(
     "gewijzigd",
+  );
+  expect(await markeerKlantGecontacteerd(beheerder, ids.snel, "telefoon")).toBe(
+    "vastgelegd",
   );
   expect(
     await voegNotitieToe(beheerder, {
@@ -234,7 +242,8 @@ describe("cijfers uit echte rijen", () => {
       gegevens.reacties.map((reactie) => reactie.aanvraag_id),
     );
     expect(reactiesVoor.has(ids.snel)).toBe(true);
-    expect(reactiesVoor.has(ids.notitie)).toBe(true);
+    // Een notitie (of statuswijziging) is geen contact met de klant.
+    expect(reactiesVoor.has(ids.notitie)).toBe(false);
     // De wijziging door de server (zonder wie) telt niet als reactie.
     expect(reactiesVoor.has(ids.oud)).toBe(false);
 
@@ -251,11 +260,11 @@ describe("cijfers uit echte rijen", () => {
       spam: 1,
     });
     expect(cijfers.reactie).toMatchObject({
-      opTijd: 2,
+      opTijd: 1,
       teLaat: 0,
       teLaatZonder: 1,
-      binnenTermijn: 1,
-      beoordeeld: 3,
+      binnenTermijn: 2,
+      beoordeeld: 2,
     });
     expect(cijfers.conversie).toEqual({
       gewonnen: 1,
@@ -280,6 +289,20 @@ describe("cijfers uit echte rijen", () => {
       reacties: [],
       klikken: [],
     });
+  });
+
+  it("legt contact alleen vast met de sessie van een beheerder (aal2)", async () => {
+    expect(
+      await markeerKlantGecontacteerd(zonderCode, ids.vers, "e-mail"),
+    ).toBe("geen-toegang");
+    const { error } = await service.rpc("markeer_klant_gecontacteerd", {
+      aanvraag_id: ids.vers,
+      kanaal: "e-mail",
+    });
+    expect(error?.code).toBe("42501");
+    expect(
+      await markeerKlantGecontacteerd(beheerder, randomUUID(), "e-mail"),
+    ).toBe("niet-gevonden");
   });
 
   it("weigert anon (geen leesrecht)", async () => {

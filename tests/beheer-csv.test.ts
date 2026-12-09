@@ -1,6 +1,7 @@
 /**
- * De CSV-export (src/lib/beheer/csv.ts): aanhalen, formule-injectie, BOM,
- * puntkomma's en de inhoud zonder persoonsgegevens.
+ * De CSV-export (src/lib/beheer/csv.ts): aanhalen, formule-injectie (ook
+ * na witruimte), BOM, puntkomma's, de inhoud zonder persoonsgegevens, hele
+ * werkuren en een volgorde die niets over de ontvangst zegt.
  */
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +12,7 @@ import {
   exportBestandsnaam,
   exportCsv,
   maakCsv,
-  urenTekst,
+  sorteerExportRegels,
 } from "@/lib/beheer/csv";
 
 describe("csvCel", () => {
@@ -38,6 +39,25 @@ describe("csvCel", () => {
     ["\t=1", "'\t=1"],
   ])("neutraliseert een formule: %j", (invoer, uitvoer) => {
     expect(csvCel(invoer)).toBe(uitvoer);
+  });
+
+  it.each([
+    [" =1+1", "' =1+1"],
+    ["   -2", "'   -2"],
+    ["\u00a0=HYPERLINK(1)", "'\u00a0=HYPERLINK(1)"],
+    ["\u2007+1", "'\u2007+1"],
+    ["\u3000@SUM(A1)", "'\u3000@SUM(A1)"],
+    ["\u200b=1", "'\u200b=1"],
+    ["\ufeff=1", "'\ufeff=1"],
+    ["＝1+1", "'＝1+1"],
+  ])("neutraliseert een formule na witruimte: %j", (invoer, uitvoer) => {
+    expect(csvCel(invoer)).toBe(uitvoer);
+  });
+
+  it("laat tekst met witruimte maar zonder formule staan", () => {
+    expect(csvCel(" tekst")).toBe(" tekst");
+    expect(csvCel("\u00a0a=b")).toBe("\u00a0a=b");
+    expect(csvCel("a-b")).toBe("a-b");
   });
 
   it("neutraliseert eerst en haalt daarna aan", () => {
@@ -81,15 +101,53 @@ describe("exportCsv", () => {
     const regelsTekst = exportCsv(regels).slice(1).split("\r\n");
     expect(regelsTekst).toEqual([
       "Maand;Categorie;Dienst;Grote klus;Status;Reactie;Reactietijd (werkuren)",
-      "2026-11;Voertuigreclame & carwrapping;Autobelettering & vlootbelettering;ja;Gewonnen;binnen 24 uur;3,5",
+      "2026-11;Voertuigreclame & carwrapping;Autobelettering & vlootbelettering;ja;Gewonnen;binnen 24 uur;4",
       "2026-12;Gevelreclame & lichtreclame;;nee;Nieuw;nog binnen de termijn;",
       "",
     ]);
   });
 
-  it("formatteert uren met een komma", () => {
-    expect(urenTekst(0)).toBe("0,0");
-    expect(urenTekst(25 * 60 * 60 * 1000)).toBe("25,0");
+  it("sorteert op maand, categorie en dienst, niet op ontvangst", () => {
+    const uur = 60 * 60 * 1000;
+    const regel = (
+      maand: string,
+      categorie: string,
+      dienst: string | null,
+      werkuren: number | null = null,
+    ): AanvraagCijfer => ({
+      maand,
+      categorie,
+      dienst,
+      groteKlus: false,
+      status: "nieuw",
+      reactie:
+        werkuren === null
+          ? { soort: "binnen-termijn", werktijdMs: null }
+          : { soort: "op-tijd", werktijdMs: werkuren * uur },
+    });
+    // In volgorde van ontvangst.
+    const ontvangen = [
+      regel("2026-12", "gevelreclame", "lichtbakken"),
+      regel("2026-11", "interieur", "fotobehang", 5),
+      regel("2026-11", "voertuigreclame", "carwrapping", 2),
+      regel("2026-11", "voertuigreclame", "autobelettering", 9),
+      regel("2026-11", "voertuigreclame", "autobelettering", 1),
+      regel("2026-11", "voertuigreclame", null),
+    ];
+    const volgorde = sorteerExportRegels(ontvangen).map(
+      (r) =>
+        `${r.maand} ${r.categorie}/${r.dienst ?? "-"} ${r.reactie.werktijdMs ?? ""}`,
+    );
+    expect(volgorde).toEqual([
+      "2026-11 voertuigreclame/- ",
+      `2026-11 voertuigreclame/autobelettering ${1 * uur}`,
+      `2026-11 voertuigreclame/autobelettering ${9 * uur}`,
+      `2026-11 voertuigreclame/carwrapping ${2 * uur}`,
+      `2026-11 interieur/fotobehang ${5 * uur}`,
+      "2026-12 gevelreclame/lichtbakken ",
+    ]);
+    // Een andere volgorde van ontvangst geeft hetzelfde bestand.
+    expect(exportCsv([...ontvangen].reverse())).toBe(exportCsv(ontvangen));
   });
 
   it("noemt het bestand naar de periode", () => {

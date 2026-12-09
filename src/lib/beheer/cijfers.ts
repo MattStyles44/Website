@@ -37,15 +37,15 @@ export const doelPerMaand = { min: 15, max: 25 } as const;
 export const reactieTermijnMs = 24 * 60 * 60 * 1000;
 
 /**
- * Logregels die gelden als reactie van een beheerder op een aanvraag: een
- * statuswijziging of een notitie (zie supabase/migrations, de triggers
- * log_aanvraagwijziging en log_notitie). Spam markeren of een mislukte mail
- * afhandelen is geen reactie aan de klant.
+ * Logregels die gelden als reactie op een aanvraag: alleen het vastgelegde
+ * contact met de klant (de knop "Klant gecontacteerd", functie
+ * markeer_klant_gecontacteerd in supabase/migrations). Besluit van de
+ * eigenaar: een statuswijziging of notitie zegt niet dat de klant iets
+ * heeft gehoord, en telt dus niet. Aanvragen van vóór deze knop worden niet
+ * achteraf afgeleid (er zijn nog geen echte aanvragen); zonder vastgelegd
+ * contact is er geen reactie.
  */
-export const reactieActies = [
-  "status_gewijzigd",
-  "notitie_toegevoegd",
-] as const;
+export const reactieActies = ["klant_gecontacteerd"] as const;
 
 const tijdZone = "Europe/Amsterdam";
 
@@ -106,6 +106,20 @@ const maandFormaat = new Intl.DateTimeFormat("nl-NL", {
 export function maandNaam(maand: string): string {
   const [jaar, nummer] = maand.split("-").map(Number);
   return maandFormaat.format(new Date(Date.UTC(jaar ?? 0, (nummer ?? 1) - 1)));
+}
+
+/**
+ * Een reeks maanden kort: "mei 2026", "januari t/m mei 2026" of
+ * "november 2025 t/m februari 2026". Volgorde maakt niet uit.
+ */
+export function maandReeksNaam(a: string, b: string): string {
+  const [van, tot] = a <= b ? [a, b] : [b, a];
+  if (van === tot) return maandNaam(van);
+  if (van.slice(0, 4) === tot.slice(0, 4)) {
+    const alleenMaand = maandNaam(van).replace(/ \d{4}$/, "");
+    return `${alleenMaand} t/m ${maandNaam(tot)}`;
+  }
+  return `${maandNaam(van)} t/m ${maandNaam(tot)}`;
 }
 
 /** Of een dag (JJJJ-MM-DD) een werkdag is: maandag tot en met vrijdag. */
@@ -258,15 +272,16 @@ export interface CijferAanvraag {
   dienst: string | null;
 }
 
-/** Een logregel die als reactie telt (zie `reactieActies`). */
+/** Een logregel die als reactie kan tellen (zie `reactieActies`). */
 export interface CijferReactie {
   aanvraag_id: string;
   tijd: string;
+  actie: string;
 }
 
 export const cijferAanvraagKolommen =
   "id, ontvangen, status, verdacht, grote_klus, categorie, dienst";
-export const cijferReactieKolommen = "aanvraag_id, tijd";
+export const cijferReactieKolommen = "aanvraag_id, tijd, actie";
 
 /** Eén aanvraag (geen spam) zoals hij in de cijfers en de export telt. */
 export interface AanvraagCijfer {
@@ -328,7 +343,10 @@ export interface Cijfers {
   /** Nieuw, in behandeling of offerte verstuurd. */
   open: number;
   reactie: ReactieCijfers;
-  /** Per aanvraag (geen spam), oudste eerst: voor de export. */
+  /**
+   * Per aanvraag (geen spam), voor de export. De export sorteert ze zelf
+   * (csv.ts), zodat de volgorde van ontvangst niet in het bestand staat.
+   */
   regels: AanvraagCijfer[];
 }
 
@@ -339,7 +357,10 @@ const openStatussen = new Set<AanvraagStatus>([
 ]);
 
 /** De volgorde van categorieën en diensten zoals op de site. */
-function dienstVolgorde(categorie: string, dienst: string | null): number {
+export function dienstVolgorde(
+  categorie: string,
+  dienst: string | null,
+): number {
   const c = categorieen.findIndex((item) => item.slug === categorie);
   const d =
     dienst === null
@@ -349,7 +370,11 @@ function dienstVolgorde(categorie: string, dienst: string | null): number {
   return (c === -1 ? 999 : c) * 1000 + (d === -1 && dienst !== null ? 998 : d);
 }
 
-/** De eerste reactie per aanvraag: de vroegste logregel na ontvangst. */
+/**
+ * De eerste reactie per aanvraag: de vroegste logregel na ontvangst met een
+ * actie uit `reactieActies` (de query filtert al; hier nog eens, zodat een
+ * notitie of statuswijziging nooit als reactie telt).
+ */
 export function eersteReacties(
   aanvragen: readonly CijferAanvraag[],
   reacties: readonly CijferReactie[],
@@ -358,7 +383,9 @@ export function eersteReacties(
     aanvragen.map((rij) => [rij.id, new Date(rij.ontvangen).getTime()]),
   );
   const eerste = new Map<string, Date>();
+  const acties = new Set<string>(reactieActies);
   for (const reactie of reacties) {
+    if (!acties.has(reactie.actie)) continue;
     const start = ontvangen.get(reactie.aanvraag_id);
     const tijd = new Date(reactie.tijd);
     if (start === undefined || tijd.getTime() < start) continue;

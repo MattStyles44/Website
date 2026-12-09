@@ -56,3 +56,37 @@ export function mailLink(email: string, onderwerp: string): string | undefined {
   if (!klantEmailSchema.safeParse(email).success) return undefined;
   return `mailto:${email}?subject=${encodeURIComponent(onderwerp)}`;
 }
+
+/**
+ * Hoe een beheerder de klant sprak (markeer_klant_gecontacteerd in
+ * supabase/migrations/…_klant_gecontacteerd.sql; houd die lijst gelijk,
+ * tests/beheer-klant-contact.test.ts controleert dat). Het eerste contact
+ * na ontvangst bepaalt de reactietijd op /beheer/cijfers.
+ */
+export const contactKanalen = [
+  "telefoon",
+  "e-mail",
+  "whatsapp",
+  "op-locatie",
+] as const;
+export type ContactKanaal = (typeof contactKanalen)[number];
+
+export const contactKanaalNamen: Record<ContactKanaal, string> = {
+  telefoon: "Telefoon",
+  "e-mail": "E-mail",
+  whatsapp: "WhatsApp",
+  "op-locatie": "Op locatie of in de werkplaats",
+};
+
+export function isContactKanaal(waarde: unknown): waarde is ContactKanaal {
+  return (
+    typeof waarde === "string" &&
+    (contactKanalen as readonly string[]).includes(waarde)
+  );
+}
+
+/** De naam van een kanaal uit het logboek; een onbekende waarde blijft staan. */
+export function kanaalNaam(kanaal: unknown): string {
+  if (isContactKanaal(kanaal)) return contactKanaalNamen[kanaal];
+  return typeof kanaal === "string" ? kanaal : "onbekend kanaal";
+}

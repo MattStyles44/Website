@@ -1,7 +1,10 @@
 /**
  * Het overzicht op /beheer/cijfers: live cijfers voor de maanden waarvan
  * alle aanvragen er nog zijn, en vastgelegde maandtotalen (maandcijfers)
- * voor de maanden daarvoor. Alles met de sessie-client van de beheerder.
+ * voor de maanden daarvoor. De klikken komen voor elke maand live uit
+ * klik_tellingen. Maanden van vóór de eerste aanvraag of klik hebben geen
+ * gegevens (vóór de livegang): die staan er als "geen gegevens", niet als 0
+ * onder het doel. Alles met de sessie-client van de beheerder.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -17,10 +20,12 @@ import {
   type MaandCijfer,
   type Periode,
 } from "@/lib/beheer/cijfers";
-import { haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
+import {
+  haalCijferGegevens,
+  haalKlikRijen,
+} from "@/lib/beheer/cijfers-ophalen";
 import {
   haalMaandcijfers,
-  klikRijenUit,
   splitsPeriode,
   uitMaandcijferRij,
   type MaandcijferRij,
@@ -28,8 +33,12 @@ import {
 
 export interface MaandRegel {
   maand: string;
-  /** live: uit de aanvragen; vastgelegd: uit maandcijfers; ontbreekt: geen van beide. */
-  bron: "live" | "vastgelegd" | "ontbreekt";
+  /**
+   * live: uit de aanvragen; vastgelegd: uit maandcijfers; ontbreekt: na de
+   * start, maar niet vastgelegd; geen-gegevens: vóór de eerste aanvraag of
+   * klik.
+   */
+  bron: "live" | "vastgelegd" | "ontbreekt" | "geen-gegevens";
   cijfer?: MaandCijfer;
 }
 
@@ -39,19 +48,61 @@ export interface Overzicht {
   /** De cijfers per aanvraag (dienst, status, reactie): alleen live. */
   live?: { periode: Periode; cijfers: Cijfers };
   klikken: KlikCijfers;
+  /** De eerste maand met gegevens (JJJJ-MM), of `undefined` zonder gegevens. */
+  start: string | undefined;
+}
+
+/** Of een maand vóór de start (de eerste aanvraag of klik) ligt. */
+export function voorStart(maand: string, start: string | undefined): boolean {
+  return start === undefined || maand < start;
+}
+
+/** Een maand, of een aaneengesloten reeks maanden zonder gegevens. */
+export type MaandGroep<T> =
+  | { soort: "maand"; item: T }
+  | { soort: "geen-gegevens"; van: string; tot: string };
+
+/**
+ * Voegt opeenvolgende maanden zonder gegevens samen tot één groep, zodat de
+ * pagina "januari t/m mei 2026: geen gegevens" toont in plaats van vijf
+ * lege regels. De volgorde blijft zoals hij was (ook nieuwste eerst).
+ */
+export function groepeerMaanden<T>(
+  items: readonly T[],
+  maand: (item: T) => string,
+  zonderGegevens: (item: T) => boolean,
+): MaandGroep<T>[] {
+  const groepen: MaandGroep<T>[] = [];
+  for (const item of items) {
+    const vorige = groepen.at(-1);
+    if (!zonderGegevens(item)) {
+      groepen.push({ soort: "maand", item });
+    } else if (vorige?.soort === "geen-gegevens") {
+      vorige.tot = maand(item);
+    } else {
+      groepen.push({
+        soort: "geen-gegevens",
+        van: maand(item),
+        tot: maand(item),
+      });
+    }
+  }
+  return groepen;
 }
 
 /** Zet live gegevens en vastgelegde maanden samen tot één overzicht. */
 export function combineerOverzicht(invoer: {
   periode: Periode;
   nu: Date;
+  start: string | undefined;
   live?: {
     periode: Periode;
     aanvragen: readonly CijferAanvraag[];
     reacties: readonly CijferReactie[];
-    klikken: readonly KlikRij[];
   };
   opgeslagen: readonly MaandcijferRij[];
+  /** De klikken van de hele periode, uit klik_tellingen. */
+  klikken: readonly KlikRij[];
 }): Overzicht {
   const live = invoer.live
     ? {
@@ -72,14 +123,13 @@ export function combineerOverzicht(invoer: {
   );
   const vastgelegd = new Map(
     invoer.opgeslagen.map((rij) => {
-      const { maand } = uitMaandcijferRij(rij);
+      const maand = uitMaandcijferRij(rij);
       return [maand.maand, maand];
     }),
   );
-  const maanden: MaandRegel[] = maandenTussen(
-    invoer.periode.van,
-    invoer.periode.tot,
-  ).map((maand) => {
+  const alleMaanden = maandenTussen(invoer.periode.van, invoer.periode.tot);
+  const maanden: MaandRegel[] = alleMaanden.map((maand) => {
+    if (voorStart(maand, invoer.start)) return { maand, bron: "geen-gegevens" };
     const liveMaand = liveMaanden.get(maand);
     if (liveMaand) return { maand, bron: "live", cijfer: liveMaand };
     const oud = vastgelegd.get(maand);
@@ -93,18 +143,13 @@ export function combineerOverzicht(invoer: {
     totaal.groteKlussen += regel.cijfer?.groteKlussen ?? 0;
     totaal.spam += regel.cijfer?.spam ?? 0;
   }
-  const klikken = berekenKlikken(
-    [
-      ...(invoer.live?.klikken ?? []),
-      ...klikRijenUit(
-        invoer.opgeslagen.filter(
-          (rij) => !liveMaanden.has(rij.maand.slice(0, 7)),
-        ),
-      ),
-    ],
-    maandenTussen(invoer.periode.van, invoer.periode.tot),
-  );
-  return { maanden, totaal, ...(live ? { live } : {}), klikken };
+  return {
+    maanden,
+    totaal,
+    ...(live ? { live } : {}),
+    klikken: berekenKlikken(invoer.klikken, alleMaanden),
+    start: invoer.start,
+  };
 }
 
 /** Haalt alles voor de pagina op; `undefined` als iets mislukt. */
@@ -112,28 +157,35 @@ export async function haalOverzicht(
   client: SupabaseClient,
   periode: Periode,
   nu: Date,
+  start: string | undefined,
 ): Promise<Overzicht | undefined> {
   const { oud, live } = splitsPeriode(periode, nu);
-  const [liveGegevens, opgeslagen] = await Promise.all([
+  const [liveGegevens, opgeslagen, klikken] = await Promise.all([
     live ? haalCijferGegevens(client, live) : undefined,
     oud ? haalMaandcijfers(client, oud.van, oud.tot) : undefined,
+    haalKlikRijen(client, periode),
   ]);
-  if (liveGegevens?.soort === "mislukt" || opgeslagen?.soort === "mislukt") {
+  if (
+    liveGegevens?.soort === "mislukt" ||
+    opgeslagen?.soort === "mislukt" ||
+    klikken === undefined
+  ) {
     return undefined;
   }
   return combineerOverzicht({
     periode,
     nu,
+    start,
     ...(live && liveGegevens
       ? {
           live: {
             periode: live,
             aanvragen: liveGegevens.aanvragen,
             reacties: liveGegevens.reacties,
-            klikken: liveGegevens.klikken,
           },
         }
       : {}),
     opgeslagen: opgeslagen?.rijen ?? [],
+    klikken,
   });
 }
