@@ -831,10 +831,11 @@ of `npm run supabase:sync`, in this order:
      response) lives in TypeScript, and a second copy in SQL could drift.
      The server records a missing month just before; if that fails, the
      month simply stays until the next day.
-   - It locks the `maandcijfers` row, sets `bevroren`, and deletes every
-     request through the same route as `verwijder_aanvraag` (per-id lock,
-     tombstone and delete in one transaction; log entry
-     `aanvraag_opgeruimd`, no personal data).
+   - It locks the `maandcijfers` row and deletes every request through the
+     one delete route (see below; log entry `aanvraag_opgeruimd`, no
+     personal data). `maand_verlopen(maand, op)` takes the moment as a
+     parameter, so the month boundary, the clock change and 29 February are
+     tested in `test:db`.
    - Consequence: in Supabase a request lives at most about one month
      longer than 12 months (the month must be complete). The privacy
      statement says so.
@@ -878,22 +879,37 @@ when no run succeeded for 48 hours (one failed day is no alarm), or none at
 all 2 hours after start-up. The reason is in the server log
 (`Gezondheid: Opruimen: …`), never in the response.
 
-### Monthly totals never go down
+### One delete route, and exact monthly totals
 
-Column `maandcijfers.bevroren`. Set by `ruim_maand_op` (before the first
-request of the month is deleted) and by a GDPR deletion in a month that is
-already recorded. A trigger then takes, on every update, the maximum of old
-and new per column (and per key in `per_categorie` and `klikken`), and keeps
-`bevroren`. The server has no column privilege on `bevroren` (insert and
-update are granted per column), so it cannot set or clear it directly.
+Every deletion (`verwijder_aanvraag` by the server, `ruim_maand_op` for the
+clean-up, `verwijder_aanvraag_avg` by an owner) goes through
+`verwijder_aanvraag_via(aanvraag, actie)`: security definer, executable by
+nobody directly (not even `service_role`). Under the per-id lock and with
+the row locked (`select … for update`) it, in one transaction:
 
-Chosen over refusing the update: the server upserts the last 11 months in
-one statement every day; one refused row would make that whole upsert
-fail. Chosen over storing corrections: the rules are in TypeScript and
-should not be rebuilt in SQL. Consequence: in a frozen month numbers can
-still go up (a remaining request is won), never down; `open` may stay a
-little too high. A request deleted on request in a month that was not
-recorded yet (the running month) is simply not counted.
+1. stores the **anonymous contribution** of the request in
+   `verwijderde_bijdragen`: month, category, service, status, spam, large
+   job, the response outcome and the response time in working time. No
+   request number, no timestamp, no personal data. Only `service_role` can
+   read it; nobody can write it directly;
+2. marks the month in `maandcijfers` as `bevroren` (a flag only: "requests
+   were deleted in this month"; it blocks nothing; the server cannot set or
+   clear it);
+3. writes the tombstone, deletes the request (attachments rows and notes by
+   cascade) and writes the log entry.
+
+The response outcome is computed at deletion with `werktijd()` and
+`termijn_einde()`, SQL copies of `werktijdMs()` and `termijnEinde()` in
+`src/lib/beheer/cijfers.ts`; `test:db` compares them on the clock changes
+and 29 February. A request deleted while its response deadline was still
+running counts as "binnen termijn" (not judged), as it was at that moment.
+
+`legMaandcijfersVast()` adds the contributions of the months it records to
+the remaining requests (`berekenCijfers({ …, bijdragen })`, the same code as
+the page). So a recorded month does not go down because of a deletion, and
+later status changes of the remaining requests still count (no frozen
+maximum). The live page and the CSV (admin session) cover only the requests
+that still exist.
 
 ### Deleting on request (GDPR)
 
@@ -907,17 +923,18 @@ checkbox. `medewerkers` do not see it. The Server Action
 2. zod: request id and `bevestig=ja`, otherwise back to the confirmation;
 3. reads the attachment paths, then `verwijder_aanvraag_avg(aanvraag)` with
    the owner's JWT: the database checks `is_eigenaar()` (active owner, aal2,
-   session at most 12 hours) and refuses anyone else; tombstone and delete
-   through the same route, log entry `aanvraag_verwijderd_avg` (`wie` = the
-   owner, no personal data), and the month is frozen if recorded;
+   session at most 12 hours) and refuses anyone else; then the one delete
+   route above, with log entry `aanvraag_verwijderd_avg` (`wie` = the owner,
+   no personal data);
 4. deletes the files in the bucket with the same JWT: the storage policy
    "eigenaar verwijdert bijlagen van verwijderde aanvragen" allows that only
    to an owner, and only for a request with a tombstone and no row;
 5. deletes the copy on disk (`verwijderSchijfkopie()`: only folders named
    exactly `JJJJ-MM-DD-<id>` (or `.tmp-…`) in `aanvragen/` and `verdacht/`;
    an invalid id throws, no path is built from it);
-6. back to the list with a message. If step 4 or 5 failed, the message says
-   so and the daily clean-up finishes it.
+6. back to the list with a message. If step 4 or 5 failed, or Storage
+   removed fewer files than asked (it returns the removed ones), the message
+   says so and the nightly clean-up removes the rest.
 
 The secret key is never used. The internal mail in the mailbox is not
 touched; the confirmation text reminds the owner to delete it.
@@ -939,7 +956,11 @@ fields and attachments, purpose and legal basis, processors (the hosting
 party with servers in the EU, Resend, MXroute, Supabase in Frankfurt;
 Sanity receives no form data), retention periods, the click counter without
 cookies, no tracking cookies, the rights and the Dutch DPA. Change the
-date when you change the text.
+date when you change the text. The 12 months are stated for the website and
+the admin area; the statement also says honestly that the request arrives
+by e-mail in SignUp's mailbox and that the server is backed up, outside the
+automatic deletion. Their retention periods are not known yet: fill in
+`mailEnBackupTermijn` in `src/content/privacy.ts` once they are.
 
 ### Backups and recovery
 
@@ -995,13 +1016,21 @@ Tests: `npm test` (`tests/beheer-opruimen.test.ts`: order, recording
 first, errors, batches, the disk, the status, the lock and the timer;
 `tests/beheer-avg.test.ts`: the action refuses without owner before
 Supabase, needs the checkbox, never uses the secret key, deletes disk copy
-and files, path safety; `tests/privacy.test.ts`; health), `npm run test:db`
+and files, fewer removed files means "partly", path safety;
+`tests/beheer-cijfers.test.ts`: contributions count like requests; `tests/privacy.test.ts`; health), `npm run test:db`
 (`tests/db/opruimen.test.ts`: refuses without final totals, only whole
-expired months, tombstones and log, frozen totals, rights, the GDPR
-function only for an owner with aal2, the storage policy, tombstones and
-codes), `npm run test:supabase` (`tests/supabase/opruimen-avg.test.ts`: a
-real clean-up with files and old orphan uploads, GDPR deletion with an
-owner's session, totals do not go down, the sync puts nothing back) and
+expired months, month boundaries (clock change, 29 February), tombstones
+and log, the contributions of every delete route, `werktijd()` and
+`termijn_einde()` equal to TypeScript, rights (also: the server cannot
+call the delete route directly), the GDPR function only for an owner with
+aal2, the storage policy, tombstones and codes;
+`tests/db/gelijktijdig-verwijderen.test.ts`: a GDPR deletion waits for a
+running import), `npm run test:supabase` (`tests/supabase/opruimen-avg.test.ts`:
+a real clean-up with files and old orphan uploads, GDPR deletion with an
+owner's session, an owner cannot remove files of an existing request
+through the Storage API, totals do not go down, the sync puts nothing
+back; `tests/supabase/maandcijfers.test.ts`: a recorded month equals the
+live calculation plus the contributions) and
 `npm run test:e2e` (`e2e/avg.spec.ts`).
 
 ### Open points (phase 6)
@@ -1013,8 +1042,10 @@ owner's session, totals do not go down, the sync puts nothing back) and
   party.
 - **Where Resend and MXroute process data** (inside or outside the EU) is
   not in the docs; the statement does not mention it. Check and add.
-- **Retention of e-mails in the mailbox** (MXroute) is not defined; the
-  automatic clean-up does not cover the mailbox.
+- **Retention of e-mails in the mailbox** (MXroute), of Resend's logs and
+  of the backups is not defined; the automatic clean-up does not cover
+  them. Ask the owner and fill in `mailEnBackupTermijn` in
+  `src/content/privacy.ts`.
 - **Access logs of the reverse proxy** (IP addresses) are not part of the
   code; check what the hosting keeps and for how long, and add it to the
   statement if relevant.
