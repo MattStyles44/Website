@@ -15,7 +15,8 @@
  * 2. Bestanden in de bucket die geen aanvraag meer hebben
  *    (op_te_ruimen_bestanden()): van verwijderde aanvragen meteen, van een
  *    halve upload na twee dagen. Via de Storage API, in porties.
- * 3. ruim_hulptabellen_op() (oude tombstones en mislukte codes) en
+ * 3. ruim_hulptabellen_op() (oude tombstones, mislukte codes en bijdragen
+ *    van maanden die verlopen en definitief zijn) en
  *    ruim_logboek_op() (logboek na 24 maanden).
  * 4. Schijf (DATA_DIR): aanvragen na hun bewaartermijn (per aanvraag, zoals
  *    altijd: schijfOpslag.ruimOp), en de kopie van aanvragen die in
@@ -64,6 +65,7 @@ const aantalSchema = z.number().int().nonnegative();
 const hulptabellenSchema = z.object({
   verwijderde_aanvragen: aantalSchema,
   mislukte_codes: aantalSchema,
+  verwijderde_bijdragen: aantalSchema,
 });
 
 export interface SupabaseOpruiming {
@@ -72,6 +74,8 @@ export interface SupabaseOpruiming {
   bestanden: number;
   tombstones: number;
   mislukteCodes: number;
+  /** Bijdragen aan maandcijfers die niet meer nodig zijn. */
+  bijdragen: number;
   logregels: number;
   /** Wat misging (zonder gegevens van aanvragen). Leeg: alles gelukt. */
   fouten: string[];
@@ -92,6 +96,7 @@ export async function ruimSupabaseOp(
     bestanden: 0,
     tombstones: 0,
     mislukteCodes: 0,
+    bijdragen: 0,
     logregels: 0,
     fouten: [],
   };
@@ -124,6 +129,7 @@ export async function ruimSupabaseOp(
   } else {
     uitkomst.tombstones = hulpRij.data.verwijderde_aanvragen;
     uitkomst.mislukteCodes = hulpRij.data.mislukte_codes;
+    uitkomst.bijdragen = hulpRij.data.verwijderde_bijdragen;
   }
   const logboek = await deps.koppeling.rpc("ruim_logboek_op", {});
   const logAantal = aantalSchema.safeParse(logboek.data);

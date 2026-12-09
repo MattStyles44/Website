@@ -10,6 +10,7 @@ import {
   aandeel,
   amsterdamDatum,
   beoordeelReactie,
+  berekenBijdrage,
   berekenCijfers,
   berekenKlikken,
   conversie,
@@ -456,7 +457,7 @@ describe("berekenCijfers", () => {
           verdacht: false,
           grote_klus: true,
           reactie: "op-tijd",
-          reactie_werktijd_ms: 3_600_000,
+          reactie_werktijd_minuten: 60,
         },
         {
           maand: "2026-11-01",
@@ -466,7 +467,7 @@ describe("berekenCijfers", () => {
           verdacht: true,
           grote_klus: false,
           reactie: "te-laat-zonder",
-          reactie_werktijd_ms: null,
+          reactie_werktijd_minuten: null,
         },
         // Buiten de gevraagde maanden: telt niet.
         {
@@ -477,7 +478,7 @@ describe("berekenCijfers", () => {
           verdacht: false,
           grote_klus: false,
           reactie: "op-tijd",
-          reactie_werktijd_ms: 1,
+          reactie_werktijd_minuten: 1,
         },
       ],
       maanden: ["2026-11"],
@@ -495,6 +496,45 @@ describe("berekenCijfers", () => {
     });
     expect(na?.perCategorie.voertuigreclame).toBe(1);
     expect(met.reactie.mediaanMs).toBe(3_600_000);
+  });
+
+  it("berekent de bijdrage van één aanvraag met dezelfde regels, op minuten", () => {
+    // a: vrijdag 30 oktober 9:00, reactie maandag 2 november 10:00: te laat,
+    // 25 uur werktijd.
+    const reacties = [
+      {
+        aanvraag_id: a.id,
+        tijd: "2026-11-02T09:00:30Z",
+        actie: "klant_gecontacteerd",
+      },
+      // Van een andere aanvraag: telt niet.
+      {
+        aanvraag_id: b.id,
+        tijd: "2026-10-30T09:00:00Z",
+        actie: "klant_gecontacteerd",
+      },
+    ];
+    expect(berekenBijdrage(a, reacties, nu)).toEqual({
+      maand: "2026-10-01",
+      categorie: "voertuigreclame",
+      dienst: "autobelettering",
+      status: "gewonnen",
+      verdacht: false,
+      grote_klus: true,
+      reactie: "te-laat",
+      reactie_werktijd_minuten: 25 * 60 + 1,
+    });
+    expect(berekenBijdrage(b, [], nu)).toMatchObject({
+      maand: "2026-11-01",
+      reactie: "te-laat-zonder",
+      reactie_werktijd_minuten: null,
+    });
+    expect(
+      berekenBijdrage(rij({ ontvangen: "2026-12-08T11:00:00Z" }), [], nu),
+    ).toMatchObject({
+      reactie: "binnen-termijn",
+      reactie_werktijd_minuten: null,
+    });
   });
 
   it("is leeg zonder aanvragen", () => {

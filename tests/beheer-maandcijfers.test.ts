@@ -134,6 +134,58 @@ describe("combineerOverzicht", () => {
     ]),
   ];
 
+  it("toont een afgesloten maand met een verwijdering uit maandcijfers, ook binnen de termijn", () => {
+    const live = {
+      periode: { van: "2026-10", tot: "2026-12" },
+      aanvragen: [
+        {
+          id: "b",
+          ontvangen: "2026-11-10T10:00:00Z",
+          status: "nieuw" as const,
+          verdacht: false,
+          grote_klus: false,
+          categorie: "voertuigreclame",
+          dienst: null,
+        },
+      ],
+      reacties: [],
+    };
+    const rijen = [
+      // November: er is op verzoek verwijderd (bevroren).
+      {
+        ...naarMaandcijferRij({ ...maand, maand: "2026-11" }, []),
+        bevroren: "2026-12-01T10:00:00Z",
+      },
+      // Oktober: vastgelegd, niets verwijderd: blijft live.
+      naarMaandcijferRij({ ...maand, maand: "2026-10", aanvragen: 99 }, []),
+      // December loopt nog: altijd live, ook als bevroren.
+      {
+        ...naarMaandcijferRij({ ...maand, maand: "2026-12" }, []),
+        bevroren: "2026-12-05T10:00:00Z",
+      },
+    ];
+    const overzicht = combineerOverzicht({
+      periode: { van: "2026-10", tot: "2026-12" },
+      nu,
+      start: "2026-01",
+      live,
+      opgeslagen: rijen,
+      klikken: [],
+    });
+    expect(
+      overzicht.maanden.map((regel) => [
+        regel.maand,
+        regel.bron,
+        regel.cijfer?.aanvragen,
+      ]),
+    ).toEqual([
+      ["2026-10", "live", 0],
+      ["2026-11", "vastgelegd", 18],
+      ["2026-12", "live", 0],
+    ]);
+    expect(overzicht.totaal.aanvragen).toBe(18);
+  });
+
   it("toont oude maanden uit maandcijfers, nieuwe live, en wat ontbreekt", () => {
     const overzicht = combineerOverzicht({
       periode: { van: "2025-10", tot: "2026-01" },
@@ -310,8 +362,68 @@ describe("legMaandcijfersVast", () => {
           },
         },
       );
-    return { client: { from: vi.fn(bouwer) }, upsert };
+    // De vastlegging leest alles in één RPC (cijfer_gegevens).
+    const rpc = vi.fn(async (functie: string) =>
+      functie === "cijfer_gegevens"
+        ? {
+            data: {
+              aanvragen: tabellen.aanvragen ?? [],
+              reacties: tabellen.logboek ?? [],
+              bijdragen: tabellen.verwijderde_bijdragen ?? [],
+              klikken: tabellen.klik_tellingen ?? [],
+            },
+            error: null,
+          }
+        : { data: null, error: { message: "onbekend" } },
+    );
+    return { client: { from: vi.fn(bouwer), rpc }, upsert, rpc };
   }
+
+  it("telt de bijdragen van verwijderde aanvragen mee, uit dezelfde momentopname", async () => {
+    const { client, upsert, rpc } = nepClient({
+      aanvragen: [aanvraag],
+      verwijderde_bijdragen: [
+        {
+          maand: "2026-11-01",
+          categorie: "raamfolie",
+          dienst: null,
+          status: "gewonnen",
+          verdacht: false,
+          grote_klus: true,
+          reactie: "op-tijd",
+          reactie_werktijd_minuten: 30,
+        },
+      ],
+    });
+    await legMaandcijfersVast(client as unknown as SupabaseClient, nu);
+    expect(rpc).toHaveBeenCalledWith("cijfer_gegevens", {
+      van: expect.stringMatching(/^\d{4}-\d{2}-01$/),
+      tot: "2026-11-01",
+      acties: ["klant_gecontacteerd"],
+    });
+    const [rijen] = upsert.mock.calls[0] as unknown as [MaandcijferRij[]];
+    expect(rijen.at(-1)).toMatchObject({
+      maand: "2026-11-01",
+      aanvragen: 2,
+      gewonnen: 1,
+      grote_klussen: 1,
+      reactie_op_tijd: 1,
+      per_categorie: { raamfolie: 2 },
+    });
+  });
+
+  it("meldt een onverwacht antwoord van de RPC als fout", async () => {
+    const { client, upsert } = nepClient({
+      aanvragen: [
+        { id: "x", ontvangen: "2026-11-10T09:00:00Z", status: "kwijt" },
+      ],
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      await legMaandcijfersVast(client as unknown as SupabaseClient, nu),
+    ).toMatchObject({ soort: "mislukt" });
+    expect(upsert).not.toHaveBeenCalled();
+  });
 
   it("legt de maanden vanaf de eerste klik vast, met dezelfde berekening, als upsert", async () => {
     const { client, upsert } = nepClient({

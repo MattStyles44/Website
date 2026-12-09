@@ -12,17 +12,17 @@ import { randomBytes } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import { maandVan } from "@/lib/beheer/cijfers";
+
 import { aanvraagRij, jwtClaims, verbind } from "./hulp";
 
-const ids = [1, 2, 3].map(
+const ids = [1, 2, 3, 4].map(
   () => `gelijktijdig-${randomBytes(6).toString("hex")}`,
 );
 
 let a: Client;
 let b: Client;
 let pidB: number | undefined;
-/** Bijdragen met een hoger id komen van deze tests (en gaan na afloop weg). */
-let bijdrageVanaf = 0;
 
 beforeAll(async () => {
   a = await verbind();
@@ -31,10 +31,6 @@ beforeAll(async () => {
     "select pg_backend_pid() as pid",
   );
   pidB = rows[0]?.pid;
-  const { rows: hoogste } = await a.query<{ id: string }>(
-    "select coalesce(max(id), 0) as id from public.verwijderde_bijdragen",
-  );
-  bijdrageVanaf = Number(hoogste[0]?.id ?? 0);
 });
 
 afterAll(async () => {
@@ -46,9 +42,10 @@ afterAll(async () => {
       "delete from public.verwijderde_aanvragen where id = any ($1)",
       [ids],
     );
-    await a.query("delete from public.verwijderde_bijdragen where id > $1", [
-      bijdrageVanaf,
-    ]);
+    // De bijdragen van de test met cijfer_gegevens (maand 2001-05).
+    await a.query(
+      "delete from public.verwijderde_bijdragen where maand = '2001-05-01'",
+    );
   } finally {
     await a.end();
     await b.end();
@@ -163,10 +160,21 @@ it("laat een AVG-verwijdering wachten op een lopende import, en verwijdert daarn
   await b.query("select set_config('request.jwt.claims', $1, true)", [
     JSON.stringify(jwtClaims(eigenaar, "authenticated")),
   ]);
+  const bijdrage = JSON.stringify({
+    // De maand van ontvangst in Nederlandse tijd (zoals maand_van).
+    maand: `${maandVan(JSON.parse(rij(id)).ontvangen)}-01`,
+    categorie: "gevelreclame",
+    dienst: null,
+    status: "nieuw",
+    verdacht: false,
+    grote_klus: false,
+    reactie: "binnen-termijn",
+    reactie_werktijd_minuten: null,
+  });
   const verwijderB = b
     .query<{ was: boolean }>(
-      "select public.verwijder_aanvraag_avg($1) as was",
-      [id],
+      "select public.verwijder_aanvraag_avg($1, $2::jsonb) as was",
+      [id, bijdrage],
     )
     .then((uitkomst) => uitkomst.rows[0]?.was);
   expect(await wachtTotBWacht()).toBe(true);
@@ -186,4 +194,45 @@ it("laat een AVG-verwijdering wachten op een lopende import, en verwijdert daarn
   expect(rows).toEqual([{ aanvragen: 0, tombstones: 1, bijdragen: 1, log: 1 }]);
   // Alles van B terug (ook de verwijdering); de import van A ruimt afterAll op.
   await b.query("rollback");
+});
+
+it("cijfer_gegevens telt een aanvraag die tegelijk wordt verwijderd precies één keer", async () => {
+  const id = ids[3] ?? "";
+  // Een aanvraag in mei 2001 (geen maandcijfers), vastgelegd.
+  await a.query(
+    `insert into public.aanvragen
+       (id, ontvangen, categorie, naam, email, telefoon, plaats, record)
+     values ($1, '2001-05-10T10:00:00Z', 'gevelreclame', 'T', 't@example.com',
+       '0500000000', 'G', jsonb_build_object('versie', 1, 'id', $1::text))`,
+    [id],
+  );
+  const tel = async () => {
+    const { rows } = await a.query<{ g: Record<string, unknown[]> }>(
+      "select public.cijfer_gegevens('2001-05-01', '2001-05-01', array['klant_gecontacteerd']) as g",
+    );
+    const g = rows[0]?.g;
+    return { aanvragen: g?.aanvragen?.length, bijdragen: g?.bijdragen?.length };
+  };
+  expect(await tel()).toEqual({ aanvragen: 1, bijdragen: 0 });
+
+  // B verwijdert (met bijdrage), maar legt nog niet vast.
+  await b.query("begin");
+  await b.query("select public.verwijder_aanvraag($1, $2::jsonb)", [
+    id,
+    JSON.stringify({
+      maand: "2001-05-01",
+      categorie: "gevelreclame",
+      dienst: null,
+      status: "nieuw",
+      verdacht: false,
+      grote_klus: false,
+      reactie: "te-laat-zonder",
+      reactie_werktijd_minuten: null,
+    }),
+  ]);
+  // Eén momentopname: de rij nog wel, de bijdrage nog niet.
+  expect(await tel()).toEqual({ aanvragen: 1, bijdragen: 0 });
+  await b.query("commit");
+  // Daarna: de bijdrage wel, de rij niet. Samen altijd één.
+  expect(await tel()).toEqual({ aanvragen: 0, bijdragen: 1 });
 });

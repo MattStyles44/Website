@@ -7,7 +7,7 @@
  *   vanaf de maand van de eerste aanvraag of klik (haalStartMaand): van
  *   vóór de livegang zijn er geen cijfers, en een rij met nullen zou op de
  *   pagina "onder het doel" lijken. Met precies
- *   dezelfde berekening als de pagina: haalCijferGegevens, berekenCijfers en
+ *   dezelfde berekening als de pagina: haalVastlegGegevens, berekenCijfers en
  *   berekenKlikken. Eén implementatie, dus de vastgelegde en de live cijfers
  *   kunnen niet uit elkaar lopen. Idempotent (upsert op de maand). Een maand
  *   waarvan het opruimen al begonnen is (ouder dan 11 afgesloten maanden),
@@ -26,11 +26,14 @@
  * vlak vóór het opruimen (zie README).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 
 import {
   berekenCijfers,
-  cijferBijdrageKolommen,
+  reactieActies,
+  type CijferAanvraag,
   type CijferBijdrage,
+  type CijferReactie,
   maandenTussen,
   maandPlus,
   maandVan,
@@ -39,8 +42,9 @@ import {
   type MaandCijfer,
   type Periode,
 } from "@/lib/beheer/cijfers";
-import { alleRijen, haalCijferGegevens } from "@/lib/beheer/cijfers-ophalen";
-import type { KlikSoort } from "@/lib/klikken";
+import { alleRijen } from "@/lib/beheer/cijfers-ophalen";
+import { aanvraagStatussen } from "@/lib/beheer/filters";
+import { klikPlekken, klikSoorten, type KlikSoort } from "@/lib/klikken";
 
 /** Een rij in maandcijfers. */
 export interface MaandcijferRij {
@@ -56,6 +60,8 @@ export interface MaandcijferRij {
   reactie_beoordeeld: number;
   per_categorie: Record<string, number>;
   klikken: Partial<Record<KlikSoort, Record<string, number>>>;
+  /** Alleen bij lezen: gezet als er in deze maand is verwijderd. */
+  bevroren?: string | null;
 }
 
 export const maandcijferKolommen =
@@ -147,16 +153,11 @@ export async function legMaandcijfersVast(
       ? vastTeLeggen(nu)
       : { van: gekozen[0] ?? huidige, tot: gekozen.at(-1) ?? huidige };
   try {
-    const [gegevens, start, bijdragen] = await Promise.all([
-      haalCijferGegevens(client, periode),
+    const [gegevens, start] = await Promise.all([
+      haalVastlegGegevens(client, periode),
       haalStartMaand(client),
-      haalBijdragen(client, periode),
     ]);
-    if (
-      gegevens.soort === "mislukt" ||
-      start.soort === "mislukt" ||
-      bijdragen === undefined
-    ) {
+    if (gegevens === undefined || start.soort === "mislukt") {
       return { soort: "mislukt", fout: "gegevens ophalen mislukte" };
     }
     const vastTe = maandenVanaf(
@@ -167,7 +168,7 @@ export async function legMaandcijfersVast(
     const cijfers = berekenCijfers({
       aanvragen: gegevens.aanvragen,
       reacties: gegevens.reacties,
-      bijdragen,
+      bijdragen: gegevens.bijdragen,
       maanden: vastTe,
       nu,
     });
@@ -188,25 +189,82 @@ export async function legMaandcijfersVast(
   }
 }
 
+const vastlegSchema = z.object({
+  aanvragen: z.array(
+    z.object({
+      id: z.string(),
+      ontvangen: z.string(),
+      status: z.enum(aanvraagStatussen),
+      verdacht: z.boolean(),
+      grote_klus: z.boolean(),
+      categorie: z.string(),
+      dienst: z.string().nullable(),
+    }),
+  ),
+  reacties: z.array(
+    z.object({ aanvraag_id: z.string(), tijd: z.string(), actie: z.string() }),
+  ),
+  bijdragen: z.array(
+    z.object({
+      maand: z.string().regex(/^\d{4}-\d{2}-01$/),
+      categorie: z.string(),
+      dienst: z.string().nullable(),
+      status: z.enum(aanvraagStatussen),
+      verdacht: z.boolean(),
+      grote_klus: z.boolean(),
+      reactie: z.enum([
+        "op-tijd",
+        "te-laat",
+        "te-laat-zonder",
+        "binnen-termijn",
+      ]),
+      reactie_werktijd_minuten: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+  klikken: z.array(
+    z.object({
+      dag: z.string(),
+      soort: z.enum(klikSoorten),
+      plek: z.enum(klikPlekken),
+      aantal: z.number().int().nonnegative(),
+    }),
+  ),
+});
+
+export interface VastlegGegevens {
+  aanvragen: CijferAanvraag[];
+  reacties: CijferReactie[];
+  bijdragen: CijferBijdrage[];
+  klikken: KlikRij[];
+}
+
 /**
- * De bijdragen van verwijderde aanvragen in de periode (tabel
- * verwijderde_bijdragen; alleen de server mag die lezen), of `undefined`
- * als het ophalen mislukte.
+ * Alles wat de vastlegging nodig heeft, in één statement en dus één
+ * momentopname (cijfer_gegevens in supabase/migrations): de aanvragen, de
+ * reacties, de bijdragen van verwijderde aanvragen en de klikken. Zo telt
+ * een aanvraag die net op verzoek wordt verwijderd precies één keer mee:
+ * als rij of als bijdrage. Alleen met de geheime sleutel; `undefined` bij
+ * een fout.
  */
-export async function haalBijdragen(
+export async function haalVastlegGegevens(
   client: SupabaseClient,
   periode: Periode,
-): Promise<CijferBijdrage[] | undefined> {
-  return alleRijen<CijferBijdrage>((begin, eind) =>
-    client
-      .from("verwijderde_bijdragen")
-      .select(cijferBijdrageKolommen)
-      .gte("maand", `${periode.van}-01`)
-      .lte("maand", `${periode.tot}-01`)
-      .order("id", { ascending: true })
-      .range(begin, eind)
-      .returns<CijferBijdrage[]>(),
-  );
+): Promise<VastlegGegevens | undefined> {
+  const { data, error } = await client.rpc("cijfer_gegevens", {
+    van: `${periode.van}-01`,
+    tot: `${periode.tot}-01`,
+    acties: [...reactieActies],
+  });
+  if (error) {
+    console.error(`Beheer: cijfers ophalen mislukte (${error.message}).`);
+    return undefined;
+  }
+  const gegevens = vastlegSchema.safeParse(data);
+  if (!gegevens.success) {
+    console.error("Beheer: cijfers ophalen gaf een onverwacht antwoord.");
+    return undefined;
+  }
+  return gegevens.data;
 }
 
 export type OpgeslagenMaanden =
@@ -222,7 +280,7 @@ export async function haalMaandcijfers(
   const rijen = await alleRijen<MaandcijferRij>((begin, eind) =>
     client
       .from("maandcijfers")
-      .select(maandcijferKolommen)
+      .select(`${maandcijferKolommen}, bevroren`)
       .gte("maand", `${van}-01`)
       .lte("maand", `${tot}-01`)
       .order("maand", { ascending: true })

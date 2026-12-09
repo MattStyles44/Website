@@ -7,9 +7,7 @@
  * Draait met `npm run test:db`.
  */
 import type { Client } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-
-import { termijnEinde, werktijdMs } from "@/lib/beheer/cijfers";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   aanvraagId,
@@ -263,6 +261,16 @@ describe("ruim_maand_op", () => {
       );
       expect(rows).toEqual([{ bevroren: true }]);
 
+      // Een opgeruimde maand ligt vast: niet meer opnieuw vast te leggen.
+      await expect(
+        alsBlijvend("service_role", undefined, () =>
+          db.query(
+            "update public.maandcijfers set aanvragen = 0 where maand = $1",
+            [mei],
+          ),
+        ),
+      ).rejects.toThrow(/ligt vast/);
+
       // Nog een keer: niets meer te doen, geen fout.
       expect(await ruimOp(mei)).toBe(0);
       // Een import van een opgeruimde aanvraag komt niet terug.
@@ -282,49 +290,47 @@ describe("ruim_maand_op", () => {
   });
 });
 
+/** De bijdrage zoals berekenBijdrage() hem maakt. */
+function bijdrage(deel: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    maand: "2026-03-01",
+    categorie: "gevelreclame",
+    dienst: "3d-freesletters",
+    status: "nieuw",
+    verdacht: false,
+    grote_klus: false,
+    reactie: "te-laat-zonder",
+    reactie_werktijd_minuten: null,
+    ...deel,
+  });
+}
+
 describe("bijdragen aan de maandcijfers", () => {
   const maand = "2024-07-01";
-
-  /** Het hoogste id vóór de test: alleen nieuwere bijdragen tellen. */
-  let vanaf = 0;
-  beforeEach(async () => {
-    const { rows } = await db.query<{ id: string }>(
-      "select coalesce(max(id), 0) as id from public.verwijderde_bijdragen",
-    );
-    vanaf = Number(rows[0]?.id ?? 0);
-  });
 
   async function bijdragen(): Promise<unknown[]> {
     const { rows } = await db.query(
       `select to_char(maand, 'YYYY-MM-DD') as maand, categorie, dienst,
-              status, verdacht, grote_klus, reactie, reactie_werktijd_ms
-       from public.verwijderde_bijdragen where id > $1 order by id`,
-      [vanaf],
+              status, verdacht, grote_klus, reactie, reactie_werktijd_minuten
+       from public.verwijderde_bijdragen order by reactie`,
     );
     return rows;
   }
 
-  it("legt bij elke route de anonieme bijdrage vast, met de reactie", async () => {
+  /** Verwijdert als de server met deze bijdrage; geeft de fout of undefined. */
+  async function verwijder(id: string, mee: string | null) {
+    return alsBlijvend("service_role", undefined, () =>
+      db.query("select public.verwijder_aanvraag($1, $2::jsonb)", [id, mee]),
+    );
+  }
+
+  it("bewaart de meegegeven bijdrage, gecontroleerd tegen de rij", async () => {
     await terug(db, async () => {
-      // Vrijdag 5 juli 2024 10:00 (zomertijd); contact maandag 8 juli 9:00:
-      // vrijdag 14 uur + maandag 9 uur = 23 uur werktijd, op tijd.
+      // Alleen wat deze test neerzet (alles gaat na de test terug).
+      await db.query("delete from public.verwijderde_bijdragen");
       await aanvraag("bijdrage-00001", "2024-07-05T08:00:00Z");
       await db.query(
         "update public.aanvragen set status = 'gewonnen', grote_klus = true where id = 'bijdrage-00001'",
-      );
-      await db.query(
-        `insert into public.logboek (actie, aanvraag_id, details)
-         values ('klant_gecontacteerd', 'bijdrage-00001', '{"kanaal": "telefoon"}')`,
-      );
-      // Het logboek zet de tijd zelf (now()); zet hem voor deze test terug.
-      await db.query(
-        "alter table public.logboek disable trigger logboek_alleen_toevoegen",
-      );
-      await db.query(
-        "update public.logboek set tijd = '2024-07-08T07:00:00Z' where aanvraag_id = 'bijdrage-00001'",
-      );
-      await db.query(
-        "alter table public.logboek enable trigger logboek_alleen_toevoegen",
       );
       await aanvraag("bijdrage-00002", "2024-07-20T08:00:00Z");
       await db.query(
@@ -332,11 +338,22 @@ describe("bijdragen aan de maandcijfers", () => {
       );
       await legVast(maand, "2024-08-01T00:00:00Z");
 
-      await alsBlijvend("service_role", undefined, () =>
-        db.query("select public.verwijder_aanvraag('bijdrage-00001')"),
+      await verwijder(
+        "bijdrage-00001",
+        bijdrage({
+          maand,
+          dienst: null,
+          status: "gewonnen",
+          grote_klus: true,
+          reactie: "op-tijd",
+          reactie_werktijd_minuten: 23 * 60,
+        }),
       );
       await alsBlijvend("authenticated", gebruikers.eigenaar, () =>
-        db.query("select public.verwijder_aanvraag_avg('bijdrage-00002')"),
+        db.query("select public.verwijder_aanvraag_avg($1, $2::jsonb)", [
+          "bijdrage-00002",
+          bijdrage({ maand, dienst: "lichtbakken", verdacht: true }),
+        ]),
       );
       expect(await bijdragen()).toEqual([
         {
@@ -347,7 +364,7 @@ describe("bijdragen aan de maandcijfers", () => {
           verdacht: false,
           grote_klus: true,
           reactie: "op-tijd",
-          reactie_werktijd_ms: String(23 * 60 * 60 * 1000),
+          reactie_werktijd_minuten: 23 * 60,
         },
         {
           maand,
@@ -357,12 +374,13 @@ describe("bijdragen aan de maandcijfers", () => {
           verdacht: true,
           grote_klus: false,
           reactie: "te-laat-zonder",
-          reactie_werktijd_ms: null,
+          reactie_werktijd_minuten: null,
         },
       ]);
-      // Geen nummer en geen tijdstip van de aanvraag in de tabel.
-      const { rows: kolommen } = await db.query<{ naam: string }>(
-        `select column_name as naam from information_schema.columns
+      // Geen nummer en geen tijdstip, en een willekeurig id (uuid).
+      const { rows: kolommen } = await db.query<{ naam: string; type: string }>(
+        `select column_name as naam, data_type as type
+         from information_schema.columns
          where table_schema = 'public' and table_name = 'verwijderde_bijdragen'
          order by ordinal_position`,
       );
@@ -375,28 +393,128 @@ describe("bijdragen aan de maandcijfers", () => {
         "verdacht",
         "grote_klus",
         "reactie",
-        "reactie_werktijd_ms",
+        "reactie_werktijd_minuten",
       ]);
-      // De maand is als bevroren gemarkeerd, maar dat blokkeert geen
-      // correcties: de vastlegging telt de bijdragen zelf op.
+      expect(kolommen[0]?.type).toBe("uuid");
+      // De maand is als bevroren gemarkeerd.
+      const { rows } = await db.query(
+        "select bevroren is not null as bevroren from public.maandcijfers where maand = $1",
+        [maand],
+      );
+      expect(rows).toEqual([{ bevroren: true }]);
+    });
+  });
+
+  it.each([
+    ["een andere maand", { maand: "2024-06-01" }],
+    ["een andere status", { status: "verloren" }],
+    ["een andere categorie", { categorie: "interieur" }],
+    ["spam anders", { verdacht: true }],
+    ["een onbekende reactie", { reactie: "snel" }],
+    ["minuten zonder reactie", { reactie_werktijd_minuten: 5 }],
+    ["geen minuten bij een reactie", { reactie: "op-tijd" }],
+    ["negatieve minuten", { reactie: "te-laat", reactie_werktijd_minuten: -1 }],
+    [
+      "minuten als tekst",
+      { reactie: "te-laat", reactie_werktijd_minuten: "5" },
+    ],
+    ["geen object", null],
+  ])(
+    "weigert een bijdrage met %s, en verwijdert niets",
+    async (_naam, deel) => {
+      await terug(db, async () => {
+        await aanvraag("bijdrage-00003", "2024-07-05T08:00:00Z");
+        const mee =
+          deel === null ? JSON.stringify([1]) : bijdrage({ maand, ...deel });
+        await expect(verwijder("bijdrage-00003", mee)).rejects.toThrow(
+          /past niet bij de aanvraag/,
+        );
+        expect(await bestaatAanvraag("bijdrage-00003")).toBe(true);
+      });
+    },
+  );
+
+  it("bevroren blokkeert geen correcties binnen het venster", async () => {
+    await terug(db, async () => {
+      const recent = maandPlus(huidigeMaand, -2);
+      await legVast(recent, "2099-01-01T00:00:00Z");
+      await db.query(
+        "update public.maandcijfers set bevroren = now() where maand = $1",
+        [recent],
+      );
       await alsBlijvend("service_role", undefined, () =>
         db.query("update public.maandcijfers set open = 0 where maand = $1", [
-          maand,
+          recent,
         ]),
       );
       const { rows } = await db.query(
-        "select open, bevroren is not null as bevroren from public.maandcijfers where maand = $1",
-        [maand],
+        "select open from public.maandcijfers where maand = $1",
+        [recent],
       );
-      expect(rows).toEqual([{ open: 0, bevroren: true }]);
+      expect(rows).toEqual([{ open: 0 }]);
+    });
+  });
+
+  it("verwijdert zonder bijdrage alleen als de maand nog niet is vastgelegd", async () => {
+    await terug(db, async () => {
+      await db.query("delete from public.verwijderde_bijdragen");
+      await aanvraag("bijdrage-00004", "2024-07-05T08:00:00Z");
+      await aanvraag("bijdrage-00005", "2024-09-05T08:00:00Z");
+      await legVast(maand, "2024-08-01T00:00:00Z");
+      await expect(verwijder("bijdrage-00004", null)).rejects.toThrow(
+        /al vastgelegd; geef de bijdrage mee/,
+      );
+      expect(await bestaatAanvraag("bijdrage-00004")).toBe(true);
+      // September staat niet in maandcijfers: geen totaal om te beschermen.
+      await verwijder("bijdrage-00005", null);
+      expect(await bestaatAanvraag("bijdrage-00005")).toBe(false);
+      expect(await bijdragen()).toEqual([]);
+    });
+  });
+
+  it("eist een bijdrage bij een AVG-verwijdering", async () => {
+    await expect(
+      alsBlijvend("authenticated", gebruikers.eigenaar, () =>
+        db.query("select public.verwijder_aanvraag_avg($1, null)", [
+          aanvraagId,
+        ]),
+      ),
+    ).rejects.toThrow(/bijdrage ontbreekt/);
+    expect(await bestaatAanvraag(aanvraagId)).toBe(true);
+  });
+
+  it("ruimt bijdragen op zodra hun maand verlopen en definitief is", async () => {
+    await terug(db, async () => {
+      await db.query("delete from public.verwijderde_bijdragen");
+      const oud = maandPlus(huidigeMaand, -13);
+      const recent = maandPlus(huidigeMaand, -2);
+      const zonderCijfers = maandPlus(huidigeMaand, -14);
+      for (const m of [oud, recent, zonderCijfers]) {
+        await db.query(
+          `insert into public.verwijderde_bijdragen
+             (maand, categorie, status, verdacht, grote_klus, reactie)
+           values ($1, 'gevelreclame', 'nieuw', false, false, 'te-laat-zonder')`,
+          [m],
+        );
+      }
+      await legVast(oud, "2099-01-01T00:00:00Z");
+      await legVast(recent, "2099-01-01T00:00:00Z");
+      const { rows } = await alsBlijvend("service_role", undefined, () =>
+        db.query("select public.ruim_hulptabellen_op() as uitkomst"),
+      );
+      expect(rows[0]?.uitkomst).toMatchObject({ verwijderde_bijdragen: 1 });
+      const { rows: over } = await db.query<{ maand: string }>(
+        "select to_char(maand, 'YYYY-MM-DD') as maand from public.verwijderde_bijdragen order by maand",
+      );
+      // Verlopen maar niet vastgelegd: blijft (eerst vastleggen).
+      expect(over.map((r) => r.maand)).toEqual([zonderCijfers, recent]);
     });
   });
 
   it("legt niets vast als er geen aanvraag was", async () => {
     await terug(db, async () => {
-      await alsBlijvend("service_role", undefined, () =>
-        db.query("select public.verwijder_aanvraag('bestaat-niet-001')"),
-      );
+      await db.query("delete from public.verwijderde_bijdragen");
+      await verwijder("bestaat-niet-001", null);
       expect(await bijdragen()).toEqual([]);
     });
   });
@@ -408,7 +526,7 @@ describe("bijdragen aan de maandcijfers", () => {
     for (const sql of [
       `insert into public.verwijderde_bijdragen
          (maand, categorie, status, verdacht, grote_klus, reactie)
-       values ('2024-07-01', 'gevelreclame', 'nieuw', false, false, 'op-tijd')`,
+       values ('2024-07-01', 'gevelreclame', 'nieuw', false, false, 'te-laat-zonder')`,
       "update public.verwijderde_bijdragen set verdacht = true",
       "delete from public.verwijderde_bijdragen",
     ]) {
@@ -459,31 +577,57 @@ describe("bijdragen aan de maandcijfers", () => {
   });
 });
 
-describe("werktijd en reactietermijn: gelijk aan cijfers.ts", () => {
-  const gevallen: [string, string][] = [
-    ["2026-10-30T08:00:00Z", "2026-11-02T09:00:00Z"], // vrijdag → maandag, wintertijd erin
-    ["2026-10-24T10:00:00Z", "2026-10-27T10:00:00Z"], // zaterdag → dinsdag, rond de klokwissel
-    ["2026-03-27T22:00:00Z", "2026-03-30T06:00:00Z"], // rond de zomertijd
-    ["2024-02-28T12:00:00Z", "2024-03-01T12:00:00Z"], // 29 februari
-    ["2026-12-08T11:00:00Z", "2026-12-08T11:00:00Z"], // geen tijd
-  ];
-
-  it.each(gevallen)("werktijd(%s, %s)", async (van, tot) => {
-    const { rows } = await db.query<{ ms: string }>(
-      "select round(extract(epoch from public.werktijd($1, $2)) * 1000)::bigint as ms",
-      [van, tot],
-    );
-    expect(Number(rows[0]?.ms)).toBe(werktijdMs(new Date(van), new Date(tot)));
+describe("cijfer_gegevens", () => {
+  it("geeft aanvragen, reacties, bijdragen en klikken van de periode, zonder persoonsgegevens", async () => {
+    await terug(db, async () => {
+      await db.query("delete from public.verwijderde_bijdragen");
+      await aanvraag("cijfer-000001", "2024-07-05T08:00:00Z");
+      await aanvraag("cijfer-000002", "2024-09-05T08:00:00Z");
+      await db.query(
+        `insert into public.verwijderde_bijdragen
+           (maand, categorie, status, verdacht, grote_klus, reactie)
+         values ('2024-07-01', 'gevelreclame', 'gewonnen', false, true, 'te-laat-zonder')`,
+      );
+      const { rows } = await als(db, "service_role", undefined, () =>
+        db.query<{ g: Record<string, unknown[]> }>(
+          "select public.cijfer_gegevens('2024-07-01', '2024-08-01', array['klant_gecontacteerd']) as g",
+        ),
+      );
+      const g = rows[0]?.g;
+      expect(g?.aanvragen).toEqual([
+        {
+          id: "cijfer-000001",
+          ontvangen: "2024-07-05T08:00:00+00:00",
+          status: "nieuw",
+          verdacht: false,
+          grote_klus: false,
+          categorie: "gevelreclame",
+          dienst: null,
+        },
+      ]);
+      expect(g?.bijdragen).toHaveLength(1);
+      expect(Object.keys(g ?? {}).sort()).toEqual([
+        "aanvragen",
+        "bijdragen",
+        "klikken",
+        "reacties",
+      ]);
+    });
   });
 
-  it.each(gevallen.map(([van]) => van))("termijn_einde(%s)", async (van) => {
-    const { rows } = await db.query<{ einde: Date }>(
-      "select public.termijn_einde($1) as einde",
-      [van],
-    );
-    expect(rows[0]?.einde.toISOString()).toBe(
-      termijnEinde(new Date(van)).toISOString(),
-    );
+  it("is alleen voor de server", async () => {
+    for (const [rol, gebruiker] of [
+      ["anon", undefined],
+      ["authenticated", gebruikers.eigenaar],
+    ] as const) {
+      await expect(
+        als(db, rol, gebruiker, () =>
+          db.query(
+            "select public.cijfer_gegevens('2024-07-01', '2024-07-01', array['klant_gecontacteerd'])",
+          ),
+        ),
+      ).rejects.toThrow(/permission denied/);
+    }
   });
 });
 
@@ -499,8 +643,8 @@ describe("verwijder_aanvraag_avg", () => {
       gebruiker,
       async () => {
         const { rows } = await db.query<{ was: boolean }>(
-          "select public.verwijder_aanvraag_avg($1) as was",
-          [aanvraagId],
+          "select public.verwijder_aanvraag_avg($1, $2::jsonb) as was",
+          [aanvraagId, bijdrage()],
         );
         return rows[0]?.was;
       },
@@ -534,8 +678,8 @@ describe("verwijder_aanvraag_avg", () => {
       const verwijder = () =>
         alsBlijvend("authenticated", gebruikers.eigenaar, async () => {
           const { rows } = await db.query<{ was: boolean }>(
-            "select public.verwijder_aanvraag_avg($1) as was",
-            [aanvraagId],
+            "select public.verwijder_aanvraag_avg($1, $2::jsonb) as was",
+            [aanvraagId, bijdrage()],
           );
           return rows[0]?.was;
         });
@@ -587,7 +731,10 @@ describe("verwijder_aanvraag_avg", () => {
       // Zolang de aanvraag bestaat: niemand.
       expect(await wis(gebruikers.eigenaar, pad)).toBe(0);
       await alsBlijvend("authenticated", gebruikers.eigenaar, () =>
-        db.query("select public.verwijder_aanvraag_avg($1)", [aanvraagId]),
+        db.query("select public.verwijder_aanvraag_avg($1, $2::jsonb)", [
+          aanvraagId,
+          bijdrage(),
+        ]),
       );
       expect(await bestaatAanvraag(aanvraagId)).toBe(false);
       expect(await wis(gebruikers.medewerker, pad)).toBe(0);
@@ -652,7 +799,13 @@ describe("opruimen van bestanden, tombstones en codes", () => {
         db.query("select public.ruim_hulptabellen_op() as uitkomst"),
       );
       expect(rows).toEqual([
-        { uitkomst: { verwijderde_aanvragen: 1, mislukte_codes: 2 } },
+        {
+          uitkomst: {
+            verwijderde_aanvragen: 1,
+            mislukte_codes: 2,
+            verwijderde_bijdragen: expect.any(Number),
+          },
+        },
       ]);
       expect(
         await aantal(
@@ -684,7 +837,8 @@ describe("rechten", () => {
     "select public.ruim_maand_op('2024-05-01')",
     "select public.op_te_ruimen_bestanden(10)",
     "select public.ruim_hulptabellen_op()",
-    "select public.verwijder_aanvraag_via('test-aanvraag-0001', 'aanvraag_verwijderd')",
+    "select public.cijfer_gegevens('2024-07-01', '2024-07-01', array['x'])",
+    "select public.verwijder_aanvraag_via('test-aanvraag-0001', 'aanvraag_verwijderd', null)",
   ];
 
   it("laat anon en beheerders de functies van de server niet aanroepen", async () => {
@@ -706,7 +860,7 @@ describe("rechten", () => {
     await expect(
       als(db, "service_role", undefined, () =>
         db.query(
-          "select public.verwijder_aanvraag_via('test-aanvraag-0001', 'aanvraag_verwijderd')",
+          "select public.verwijder_aanvraag_via('test-aanvraag-0001', 'aanvraag_verwijderd', null)",
         ),
       ),
     ).rejects.toThrow(/permission denied/);
@@ -717,7 +871,7 @@ describe("rechten", () => {
     await expect(
       terug(db, () =>
         db.query(
-          "select public.verwijder_aanvraag_via('test-aanvraag-0001', 'iets_anders')",
+          "select public.verwijder_aanvraag_via('test-aanvraag-0001', 'iets_anders', null)",
         ),
       ),
     ).rejects.toThrow(/onbekende actie/);

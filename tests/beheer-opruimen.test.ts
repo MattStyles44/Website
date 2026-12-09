@@ -71,7 +71,11 @@ function nepKoppeling(antwoorden: Record<string, Antwoord | Antwoord[]>) {
 const ok = (data: unknown): SupabaseUitkomst => ({ data, error: null });
 const leeg = {
   op_te_ruimen_bestanden: ok([]),
-  ruim_hulptabellen_op: ok({ verwijderde_aanvragen: 0, mislukte_codes: 0 }),
+  ruim_hulptabellen_op: ok({
+    verwijderde_aanvragen: 0,
+    mislukte_codes: 0,
+    verwijderde_bijdragen: 0,
+  }),
   ruim_logboek_op: ok(0),
 };
 
@@ -92,7 +96,11 @@ describe("ruimSupabaseOp", () => {
         { maand: "2025-11-01", definitief: false },
       ]),
       ruim_maand_op: (args) => ok(args.maand === "2025-10-01" ? 3 : 2),
-      ruim_hulptabellen_op: ok({ verwijderde_aanvragen: 4, mislukte_codes: 1 }),
+      ruim_hulptabellen_op: ok({
+        verwijderde_aanvragen: 4,
+        mislukte_codes: 1,
+        verwijderde_bijdragen: 2,
+      }),
       ruim_logboek_op: ok(7),
     });
     const legVast = vi.fn(async (maanden: string[]): Promise<Vastleggen> => {
@@ -117,6 +125,7 @@ describe("ruimSupabaseOp", () => {
       bestanden: 0,
       tombstones: 4,
       mislukteCodes: 1,
+      bijdragen: 2,
       logregels: 7,
       fouten: [],
     });

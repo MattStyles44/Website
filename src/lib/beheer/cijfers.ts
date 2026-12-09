@@ -294,11 +294,41 @@ export interface CijferBijdrage {
   verdacht: boolean;
   grote_klus: boolean;
   reactie: ReactieSoort;
-  reactie_werktijd_ms: number | null;
+  /** De reactietijd in werktijd, in hele minuten; alleen met een reactie. */
+  reactie_werktijd_minuten: number | null;
 }
 
-export const cijferBijdrageKolommen =
-  "maand, categorie, dienst, status, verdacht, grote_klus, reactie, reactie_werktijd_ms";
+/**
+ * De bijdrage van één aanvraag, vlak vóór hij wordt verwijderd: met
+ * dezelfde rekenregels als de pagina (eerste reactie, 24 uur op werkdagen).
+ * De database controleert alleen de vorm en dat hij past bij de rij
+ * (verwijder_aanvraag_via in supabase/migrations). Reactietijd afgerond op
+ * hele minuten (dataminimalisatie).
+ */
+export function berekenBijdrage(
+  rij: CijferAanvraag,
+  reacties: readonly CijferReactie[],
+  nu: Date,
+): CijferBijdrage {
+  const oordeel = beoordeelReactie(
+    new Date(rij.ontvangen),
+    eersteReacties([rij], reacties).get(rij.id),
+    nu,
+  );
+  return {
+    maand: `${maandVan(rij.ontvangen)}-01`,
+    categorie: rij.categorie,
+    dienst: rij.dienst,
+    status: rij.status,
+    verdacht: rij.verdacht,
+    grote_klus: rij.grote_klus,
+    reactie: oordeel.soort,
+    reactie_werktijd_minuten:
+      oordeel.werktijdMs === null
+        ? null
+        : Math.round(oordeel.werktijdMs / 60_000),
+  };
+}
 
 export const cijferAanvraagKolommen =
   "id, ontvangen, status, verdacht, grote_klus, categorie, dienst";
@@ -543,7 +573,10 @@ export function berekenCijfers(invoer: {
   for (const bijdrage of invoer.bijdragen ?? []) {
     telMee(bijdrage, bijdrage.maand.slice(0, 7), {
       soort: bijdrage.reactie,
-      werktijdMs: bijdrage.reactie_werktijd_ms,
+      werktijdMs:
+        bijdrage.reactie_werktijd_minuten === null
+          ? null
+          : bijdrage.reactie_werktijd_minuten * 60_000,
     });
   }
 
