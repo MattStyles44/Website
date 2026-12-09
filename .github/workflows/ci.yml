@@ -45,6 +45,34 @@ jobs:
       - name: Build
         run: npm run build
 
+  deploy:
+    name: Deploy-bestanden (shellcheck, systemd en Caddy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # Vaste versie van Caddy, gecontroleerd met de checksums van de release.
+      CADDY_VERSIE: 2.10.0
+    steps:
+      - uses: actions/checkout@v5
+
+      # shellcheck staat standaard op de runners van GitHub.
+      - name: Shellcheck
+        run: shellcheck --version && shellcheck -x deploy/*.sh
+
+      - name: systemd-unit
+        run: systemd-analyze verify deploy/signup.service
+
+      - name: Caddy installeren
+        run: |
+          basis="https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSIE}"
+          curl -fsSLO "$basis/caddy_${CADDY_VERSIE}_linux_amd64.tar.gz"
+          curl -fsSLO "$basis/caddy_${CADDY_VERSIE}_checksums.txt"
+          grep " caddy_${CADDY_VERSIE}_linux_amd64.tar.gz$" "caddy_${CADDY_VERSIE}_checksums.txt" | sha512sum -c -
+          tar -xzf "caddy_${CADDY_VERSIE}_linux_amd64.tar.gz" caddy
+
+      - name: Caddyfile controleren
+        run: ./caddy validate --config deploy/Caddyfile --adapter caddyfile
+
   database:
     name: Database (toegangsregels, kale Postgres met nabootsing)
     runs-on: ubuntu-latest
