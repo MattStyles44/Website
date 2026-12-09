@@ -376,6 +376,52 @@ export async function rooktest(opties: RooktestOpties): Promise<Controle[]> {
     }
   }
 
+  // 12. Productie: http en het domein zonder www komen permanent op
+  // https://www.sign-up.nl uit, met hetzelfde pad. Dat doet de reverse proxy;
+  // het kan dus alleen via het echte adres (niet via 127.0.0.1).
+  if (opties.productie) {
+    const naam = "http en zonder www naar https://www";
+    if (basis !== PRODUCTIE_URL) {
+      waarschuwing(
+        naam,
+        `niet gecontroleerd: dat kan alleen bij de rooktest tegen ${PRODUCTIE_URL}`,
+      );
+    } else {
+      const www = new URL(PRODUCTIE_URL).host;
+      const apex = www.replace(/^www\./, "");
+      const pad = "/diensten";
+      const verwacht = `${PRODUCTIE_URL}${pad}`;
+      const gevallen = [
+        { van: `http://${www}${pad}`, naar: [verwacht] },
+        { van: `https://${apex}${pad}`, naar: [verwacht] },
+        // Eerst naar https (zelfde host) of meteen naar www: allebei goed.
+        {
+          van: `http://${apex}${pad}`,
+          naar: [verwacht, `https://${apex}${pad}`],
+        },
+      ];
+      const problemen: string[] = [];
+      for (const geval of gevallen) {
+        const antwoord = await haal(geval.van);
+        if (antwoord.soort === "fout") {
+          problemen.push(`${geval.van}: ${antwoord.melding}`);
+          continue;
+        }
+        const status = antwoord.response.status;
+        const location = antwoord.response.headers.get("location");
+        const doelAdres =
+          location === null ? undefined : new URL(location, geval.van).href;
+        if (status !== 301 && status !== 308) {
+          problemen.push(`${geval.van}: status ${status}, verwacht 301 of 308`);
+        } else if (doelAdres === undefined || !geval.naar.includes(doelAdres)) {
+          problemen.push(`${geval.van}: naar ${doelAdres ?? "(niets)"}`);
+        }
+      }
+      if (problemen.length === 0) ok(naam, `${gevallen.length} adressen`);
+      else fout(naam, problemen.join("; "));
+    }
+  }
+
   return controles;
 }
 

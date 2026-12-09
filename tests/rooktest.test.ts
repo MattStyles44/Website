@@ -87,6 +87,21 @@ function gezondeSite(productie: boolean, origin: string): Site {
     pagina[van] = { status: 308, headers: { location: naar } };
     pagina[naar] = html();
   }
+  if (productie) {
+    // De reverse proxy: http en zonder www naar https://www.
+    pagina["http://www.sign-up.nl/diensten"] = {
+      status: 308,
+      headers: { location: "https://www.sign-up.nl/diensten" },
+    };
+    pagina["https://sign-up.nl/diensten"] = {
+      status: 301,
+      headers: { location: "https://www.sign-up.nl/diensten" },
+    };
+    pagina["http://sign-up.nl/diensten"] = {
+      status: 308,
+      headers: { location: "https://sign-up.nl/diensten" },
+    };
+  }
   return pagina;
 }
 
@@ -95,7 +110,11 @@ function nepFetch(siteInhoud: Site) {
   const fetchNep = (async (invoer: URL | RequestInfo, init?: RequestInit) => {
     const adres = new URL(String(invoer));
     const methode = init?.method ?? "GET";
-    const pad = `${adres.pathname}${adres.search}`;
+    // Op de site zelf het pad; een ander adres (http, zonder www) volledig.
+    const pad =
+      adres.origin === PRODUCTIE_URL || !adres.href.includes("sign-up.nl")
+        ? `${adres.pathname}${adres.search}`
+        : adres.href;
     verzoeken.push({ methode, pad, redirect: init?.redirect });
     const pagina =
       siteInhoud[methode === "GET" ? pad : `${methode} ${pad}`] ??
@@ -227,6 +246,44 @@ describe("rooktest: wat er mis kan gaan", () => {
     expect(vind(controles, "Homepage indexeerbaar").uitslag).toBe("fout");
     expect(vind(controles, "robots.txt").toelichting).toContain("Disallow: /");
     expect(vind(controles, "sitemap.xml").uitslag).toBe("fout");
+  });
+
+  it("productie: http en zonder www moeten permanent naar https://www", async () => {
+    const controles = await controleerMet((inhoud) => {
+      inhoud["https://sign-up.nl/diensten"] = { status: 200 };
+      inhoud["http://www.sign-up.nl/diensten"] = {
+        status: 302,
+        headers: { location: "https://www.sign-up.nl/diensten" },
+      };
+      inhoud["http://sign-up.nl/diensten"] = {
+        status: 301,
+        headers: { location: "https://www.sign-up.nl/" },
+      };
+    });
+    const toelichting =
+      vind(controles, "http en zonder www naar https://www").toelichting ?? "";
+    expect(toelichting).toContain("https://sign-up.nl/diensten: status 200");
+    expect(toelichting).toContain("http://www.sign-up.nl/diensten: status 302");
+    expect(toelichting).toContain(
+      "http://sign-up.nl/diensten: naar https://www.sign-up.nl/",
+    );
+  });
+
+  it("productie via een ander adres: domein en https alleen een waarschuwing", async () => {
+    const basis = "http://127.0.0.1:3000";
+    const inhoud = gezondeSite(true, basis);
+    const { fetchNep, verzoeken } = nepFetch(inhoud);
+    const controles = await rooktest({
+      basis,
+      productie: true,
+      fetch: fetchNep,
+    });
+    expect(vind(controles, "http en zonder www naar https://www").uitslag).toBe(
+      "waarschuwing",
+    );
+    expect(
+      verzoeken.some((verzoek) => verzoek.pad.includes("sign-up.nl")),
+    ).toBe(false);
   });
 
   it("zonder compressie alleen een waarschuwing", async () => {
