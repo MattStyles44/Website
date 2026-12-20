@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import {
   Suspense,
   useEffect,
+  useId,
   useRef,
   useState,
-  type FocusEvent,
   type ReactNode,
 } from "react";
 
@@ -18,12 +18,14 @@ import {
   SluitPictogram,
   TelefoonPictogram,
 } from "@/components/pictogrammen";
+import { BereikbaarStatus } from "@/components/bereikbaar-status";
 import { Knop } from "@/components/ui/knop";
+import { Logo } from "@/components/ui/logo";
 import type { NavItem } from "@/content/navigatie";
 import { telefoonKlik } from "@/lib/klikken";
 import { huidigeLink } from "@/lib/weergave";
 
-/** Het id van het uitklapmenu, voor `aria-controls` op de menuknop. */
+/** Het id van het menu op volledig scherm, voor `aria-controls` op de menuknop. */
 export const menuPaneelId = "menu-paneel";
 
 interface MenuLinkProps {
@@ -76,108 +78,140 @@ export interface MobielMenuProps {
   /** Naam van het menu, anders dan die van het brede menu. */
   naam: string;
   items: readonly NavItem[];
+  /** De categorieën onder "Diensten", uitklapbaar in het menu. */
+  diensten: readonly NavItem[];
   offerte: NavItem;
   telefoon: { weergave: string; link: string };
   whatsapp: string;
 }
 
 /**
- * Het menu voor kleine schermen: een knop die een paneel opent met het
- * hoofdmenu, de offerteknop, bellen en WhatsApp.
+ * Het menu voor kleine schermen: een knop die het menu op het volledige
+ * scherm opent, met bovenaan offerte, bellen en WhatsApp.
  *
- * - Het paneel staat altijd in de HTML, dicht met het `hidden`-attribuut.
- * - Escape sluit het paneel en zet de focus terug op de knop.
- * - Een link kiezen, buiten het menu tikken of de focus eruit halen sluit het.
+ * - Een modale `<dialog>`: de rest van de pagina is zolang onbereikbaar en
+ *   Tab blijft in het menu (met een eigen rondgang als vangnet).
+ * - Escape sluit het menu en zet de focus terug op de knop.
+ * - De pagina erachter scrolt niet mee zolang het menu open is.
+ * - Een link kiezen of het scherm breed genoeg maken sluit het.
  */
 export function MobielMenu({
   naam,
   items,
+  diensten,
   offerte,
   telefoon,
   whatsapp,
 }: MobielMenuProps) {
   const [open, setOpen] = useState(false);
-  const houder = useRef<HTMLDivElement>(null);
+  const [dienstenOpen, setDienstenOpen] = useState(false);
+  const venster = useRef<HTMLDialogElement>(null);
   const knop = useRef<HTMLButtonElement>(null);
+  const dienstenId = useId();
 
   useEffect(() => {
-    if (!open) return;
+    const dialoog = venster.current;
+    const menuKnop = knop.current;
+    if (!dialoog) return;
+    if (!open) {
+      if (dialoog.open) dialoog.close();
+      return;
+    }
+
+    if (!dialoog.open) dialoog.showModal();
+    // De pagina erachter vastzetten; de breedte van een schuifbalk opvangen.
+    const html = document.documentElement;
+    const vorige = html.style.overflow;
+    html.style.overflow = "hidden";
 
     function bijToets(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      setOpen(false);
-      knop.current?.focus();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || !dialoog) return;
+      const focusbaar = Array.from(
+        dialoog.querySelectorAll<HTMLElement>(
+          "a[href], button:not([disabled])",
+        ),
+      ).filter((element) => element.offsetParent !== null);
+      const eerste = focusbaar[0];
+      const laatste = focusbaar.at(-1);
+      if (event.shiftKey && document.activeElement === eerste) {
+        event.preventDefault();
+        laatste?.focus();
+      } else if (!event.shiftKey && document.activeElement === laatste) {
+        event.preventDefault();
+        eerste?.focus();
+      }
     }
-    function bijAanraking(event: PointerEvent) {
-      if (!houder.current?.contains(event.target as Node)) setOpen(false);
-    }
-    // Wordt het scherm breed genoeg voor het gewone menu, dan gaat het paneel dicht.
+    // Wordt het scherm breed genoeg voor het gewone menu, dan gaat het dicht.
     const breed = window.matchMedia("(min-width: 64rem)");
     function bijBreedte() {
       if (breed.matches) setOpen(false);
     }
 
-    document.addEventListener("keydown", bijToets);
-    document.addEventListener("pointerdown", bijAanraking);
+    dialoog.addEventListener("keydown", bijToets);
     breed.addEventListener("change", bijBreedte);
     return () => {
-      document.removeEventListener("keydown", bijToets);
-      document.removeEventListener("pointerdown", bijAanraking);
+      html.style.overflow = vorige;
+      dialoog.removeEventListener("keydown", bijToets);
       breed.removeEventListener("change", bijBreedte);
+      if (dialoog.open) dialoog.close();
+      menuKnop?.focus();
     };
   }, [open]);
-
-  function bijFocusWeg(event: FocusEvent<HTMLDivElement>) {
-    const naar = event.relatedTarget;
-    if (naar instanceof Node && !event.currentTarget.contains(naar)) {
-      setOpen(false);
-    }
-  }
 
   const sluit = () => setOpen(false);
 
   return (
-    <div ref={houder} onBlur={bijFocusWeg} className="lg:hidden">
+    <div className="lg:hidden">
       <button
         ref={knop}
         type="button"
         aria-controls={menuPaneelId}
         aria-expanded={open}
-        onClick={() => setOpen((huidig) => !huidig)}
+        onClick={() => setOpen(true)}
         className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border-2 border-navy px-4 font-semibold text-navy transition-colors duration-150 ease-out hover:bg-navy hover:text-wit aria-expanded:bg-navy aria-expanded:text-wit motion-reduce:transition-none"
       >
-        {open ? <SluitPictogram /> : <MenuPictogram />}
+        <MenuPictogram />
         <span>Menu</span>
       </button>
 
-      <div
+      <dialog
+        ref={venster}
         id={menuPaneelId}
-        hidden={!open}
-        className="absolute inset-x-0 top-full h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain bg-wit lg:hidden"
+        aria-label="Menu"
+        onClose={sluit}
+        className="m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-wit p-0 text-navy backdrop:bg-navy/40 lg:hidden"
       >
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 pt-2 pb-8 sm:px-6">
-          <nav aria-label={naam}>
-            <ul className="flex flex-col">
-              {items.map((item) => (
-                <li key={item.href} className="border-b-2 border-vlak">
-                  <MenuLink
-                    href={item.href}
-                    onClick={sluit}
-                    className="flex min-h-14 items-center justify-between gap-4 py-3 font-display text-2xl leading-kop font-bold text-navy hover:text-blauw [&[aria-current]]:text-blauw"
-                  >
-                    {item.label}
-                    <PijlPictogram className="size-6 text-blauw" />
-                  </MenuLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
+        <div className="sticky top-0 z-10 flex h-17 items-center justify-between gap-4 border-b-2 border-vlak bg-wit px-4 sm:px-6">
+          <Link
+            href="/"
+            onClick={sluit}
+            className="inline-flex min-h-11 items-center rounded-lg"
+          >
+            <Logo className="h-auto w-32" />
+          </Link>
+          <button
+            type="button"
+            // Bij openen staat de focus op Sluiten: één Tab verder staat het menu.
+            autoFocus
+            onClick={sluit}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border-2 border-navy bg-navy px-4 font-semibold text-wit transition-colors duration-150 ease-out hover:bg-wit hover:text-navy motion-reduce:transition-none"
+          >
+            <SluitPictogram />
+            <span>Sluiten</span>
+          </button>
+        </div>
 
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-5 pb-8 sm:px-6">
           <div className="flex flex-col gap-3">
             <Knop href={offerte.href} grootte="groot" onClick={sluit}>
               {offerte.label}
             </Knop>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-3">
               <Knop
                 href={telefoon.link}
                 {...telefoonKlik("menu")}
@@ -185,16 +219,98 @@ export function MobielMenu({
                 onClick={sluit}
               >
                 <TelefoonPictogram />
-                Bel {telefoon.weergave}
+                Bellen
+                <span className="sr-only"> {telefoon.weergave}</span>
               </Knop>
-              <Knop href={whatsapp} variant="secundair" onClick={sluit}>
+              <Knop
+                href={whatsapp}
+                rel="nofollow"
+                variant="secundair"
+                onClick={sluit}
+              >
                 <BerichtPictogram />
-                Stuur een WhatsApp
+                WhatsApp
               </Knop>
             </div>
+            <p className="flex flex-wrap items-center justify-center gap-x-2 text-[0.9375rem]">
+              <BereikbaarStatus />
+              <span aria-hidden="true" className="text-inkt-zacht">
+                {telefoon.weergave}
+              </span>
+            </p>
           </div>
+
+          <nav aria-label={naam}>
+            <ul className="flex flex-col">
+              {items.map((item, index) =>
+                index === 0 && diensten.length > 0 ? (
+                  <li key={item.href} className="border-b-2 border-vlak">
+                    <button
+                      type="button"
+                      aria-expanded={dienstenOpen}
+                      aria-controls={dienstenId}
+                      onClick={() => setDienstenOpen((huidig) => !huidig)}
+                      className="flex min-h-14 w-full items-center justify-between gap-4 py-3 text-left font-display text-2xl leading-kop font-bold text-navy hover:text-blauw aria-expanded:text-blauw"
+                    >
+                      {item.label}
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className={`size-6 text-blauw transition-transform duration-150 motion-reduce:transition-none ${dienstenOpen ? "rotate-180" : ""}`}
+                      >
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                    <ul
+                      id={dienstenId}
+                      hidden={!dienstenOpen}
+                      className="mb-3 ml-1 flex flex-col border-l-2 border-vlak pl-4"
+                    >
+                      {diensten.map((dienst) => (
+                        <li key={dienst.href}>
+                          <MenuLink
+                            href={dienst.href}
+                            onClick={sluit}
+                            className="flex min-h-11 items-center py-1 text-lg font-medium text-navy hover:text-blauw [&[aria-current]]:text-blauw"
+                          >
+                            {dienst.label}
+                          </MenuLink>
+                        </li>
+                      ))}
+                      <li>
+                        <MenuLink
+                          href={item.href}
+                          onClick={sluit}
+                          className="flex min-h-11 items-center gap-2 py-1 text-lg font-semibold text-blauw hover:text-navy"
+                        >
+                          Alle diensten
+                          <PijlPictogram className="size-5" />
+                        </MenuLink>
+                      </li>
+                    </ul>
+                  </li>
+                ) : (
+                  <li key={item.href} className="border-b-2 border-vlak">
+                    <MenuLink
+                      href={item.href}
+                      onClick={sluit}
+                      className="flex min-h-14 items-center justify-between gap-4 py-3 font-display text-2xl leading-kop font-bold text-navy hover:text-blauw [&[aria-current]]:text-blauw"
+                    >
+                      {item.label}
+                      <PijlPictogram className="size-6 text-blauw" />
+                    </MenuLink>
+                  </li>
+                ),
+              )}
+            </ul>
+          </nav>
         </div>
-      </div>
+      </dialog>
     </div>
   );
 }

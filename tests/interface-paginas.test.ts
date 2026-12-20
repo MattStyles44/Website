@@ -113,17 +113,40 @@ function eindigtMetOfferte(markup: string) {
 describe("kop van de site", () => {
   const markup = renderToStaticMarkup(createElement(SiteHeader));
 
-  it("zet het menupaneel dicht in de HTML, met een knop van minstens 44px", () => {
-    const knop = markup.match(/<button\b[^>]*>/)?.[0] ?? "";
-    expect(knop).toContain(`aria-controls="${menuPaneelId}"`);
+  it("zet het menu dicht in de HTML, met een knop van minstens 44px", () => {
+    const knop =
+      markup.match(
+        new RegExp(`<button\\b[^>]*aria-controls="${menuPaneelId}"[^>]*>`),
+      )?.[0] ?? "";
     expect(knop).toContain('aria-expanded="false"');
     expect(knop).toContain('type="button"');
     expect(knop).toMatch(/\bmin-h-11\b/);
     const paneel = markup.match(
-      new RegExp(`<div\\b[^>]*\\sid="${menuPaneelId}"[^>]*>`),
+      new RegExp(`<dialog\\b[^>]*\\sid="${menuPaneelId}"[^>]*>`),
     )?.[0];
     expect(paneel, "paneel").toBeDefined();
-    expect(paneel).toMatch(/\shidden=""/);
+    expect(paneel).not.toMatch(/\sopen/);
+  });
+
+  it("zet het mega-menu met alle categorieën en diensten dicht in de HTML", () => {
+    const knop = markup.match(/<button\b[^>]*>/)?.[0] ?? "";
+    expect(knop).toContain('aria-expanded="false"');
+    const id = knop.match(/aria-controls="([^"]+)"/)?.[1] ?? "";
+    expect(id).not.toBe("");
+    const paneel = markup.slice(markup.indexOf(` id="${id}"`) - 200);
+    expect(markup).toMatch(
+      new RegExp(
+        `<div\\b[^>]*hidden=""[^>]*id="${id}"|<div\\b[^>]*id="${id}"[^>]*hidden=""`,
+      ),
+    );
+    for (const categorie of categorieen) {
+      expect(paneel).toContain(`href="${categoriePad(categorie.slug)}"`);
+      for (const dienst of categorie.diensten) {
+        expect(paneel).toContain(
+          `href="${categoriePad(categorie.slug)}/${dienst.slug}"`,
+        );
+      }
+    }
   });
 
   it("heeft het menu twee keer: breed en in het paneel", () => {
