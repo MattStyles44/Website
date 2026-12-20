@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { Fotoset, VergrootKnop } from "@/components/fotoset";
 import { SanityFoto } from "@/components/sanity-foto";
 import { dienstPad } from "@/content/paginas";
 import type { Foto, ProjectKaart } from "@/lib/cms";
@@ -104,20 +105,27 @@ function VoorNaFoto({
   label,
   verhouding,
   sizes,
+  index,
 }: {
   foto: Foto;
   label: string;
   verhouding: Foto;
   sizes: string;
+  /** Plek in de fotoset van het project. */
+  index: number;
 }) {
   return (
     <figure className="relative">
-      <SanityFoto
-        foto={foto}
-        sizes={sizes}
-        className="rounded-kaart object-cover"
-        style={{ aspectRatio: `${verhouding.breedte} / ${verhouding.hoogte}` }}
-      />
+      <VergrootKnop index={index} alt={foto.alt} className="rounded-kaart">
+        <SanityFoto
+          foto={foto}
+          sizes={sizes}
+          className="rounded-kaart object-cover"
+          style={{
+            aspectRatio: `${verhouding.breedte} / ${verhouding.hoogte}`,
+          }}
+        />
+      </VergrootKnop>
       <figcaption className="absolute top-3 left-3 rounded-full bg-wit px-3 py-1 text-sm leading-tight font-bold text-navy">
         {label}
       </figcaption>
@@ -141,6 +149,9 @@ export function ProjectBlok({
   const [eerste, ...overige] = project.fotos;
   // Een foto vooraf alleen met een resultaat ernaast.
   const voor = eerste ? project.voorFoto : undefined;
+  // De fotoset in de volgorde op de pagina: voor, na en de rest.
+  const set = eerste ? [...(voor ? [voor] : []), eerste, ...overige] : [];
+  const start = voor ? 1 : 0;
   const paarSizes = groot
     ? "(min-width: 72rem) 360px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
     : "(min-width: 72rem) 264px, (min-width: 48rem) 25vw, (min-width: 40rem) 50vw, 100vw";
@@ -152,50 +163,66 @@ export function ProjectBlok({
       )}
     >
       {eerste ? (
-        <div className={cn("flex flex-col gap-3", groot && "lg:col-span-8")}>
-          {voor ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <VoorNaFoto
-                foto={voor}
-                label="Voor"
-                verhouding={voor}
-                sizes={paarSizes}
-              />
-              <VoorNaFoto
-                foto={eerste}
-                label="Na"
-                verhouding={voor}
-                sizes={paarSizes}
-              />
-            </div>
-          ) : (
-            <SanityFoto
-              foto={eerste}
-              sizes={
-                groot
-                  ? "(min-width: 72rem) 720px, (min-width: 64rem) 66vw, 100vw"
-                  : "(min-width: 72rem) 528px, (min-width: 48rem) 50vw, 100vw"
-              }
-              className={cn(
-                "rounded-kaart object-cover",
-                groot ? "aspect-[3/2]" : "aspect-[4/3]",
-              )}
-            />
-          )}
-          {overige.length > 0 ? (
-            <ul className="grid grid-cols-3 gap-3">
-              {overige.map((foto, index) => (
-                <li key={`${index}-${foto.url}`}>
-                  <SanityFoto
-                    foto={foto}
-                    sizes="(min-width: 72rem) 240px, (min-width: 48rem) 16vw, 33vw"
-                    className="aspect-square rounded-veld object-cover"
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+        <Fotoset fotos={set}>
+          <div className={cn("flex flex-col gap-3", groot && "lg:col-span-8")}>
+            {voor ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <VoorNaFoto
+                  foto={voor}
+                  label="Voor"
+                  verhouding={voor}
+                  sizes={paarSizes}
+                  index={0}
+                />
+                <VoorNaFoto
+                  foto={eerste}
+                  label="Na"
+                  verhouding={voor}
+                  sizes={paarSizes}
+                  index={1}
+                />
+              </div>
+            ) : (
+              <VergrootKnop
+                index={0}
+                alt={eerste.alt}
+                className="rounded-kaart"
+              >
+                <SanityFoto
+                  foto={eerste}
+                  sizes={
+                    groot
+                      ? "(min-width: 72rem) 720px, (min-width: 64rem) 66vw, 100vw"
+                      : "(min-width: 72rem) 528px, (min-width: 48rem) 50vw, 100vw"
+                  }
+                  className={cn(
+                    "rounded-kaart object-cover",
+                    groot ? "aspect-[3/2]" : "aspect-[4/3]",
+                  )}
+                />
+              </VergrootKnop>
+            )}
+            {overige.length > 0 ? (
+              <ul className="grid grid-cols-3 gap-3">
+                {overige.map((foto, index) => (
+                  <li key={`${index}-${foto.url}`}>
+                    <VergrootKnop
+                      index={start + 1 + index}
+                      alt={foto.alt}
+                      className="rounded-veld"
+                    >
+                      <SanityFoto
+                        foto={foto}
+                        sizes="(min-width: 72rem) 240px, (min-width: 48rem) 16vw, 33vw"
+                        className="aspect-square rounded-veld object-cover"
+                      />
+                    </VergrootKnop>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </Fotoset>
       ) : null}
       <div
         className={cn(
