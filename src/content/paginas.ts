@@ -8,6 +8,8 @@ import {
   type Categorie,
 } from "@/content/diensten";
 import { site, werkgebied } from "@/content/site";
+import type { ProjectKaart } from "@/lib/cms";
+import { isIndexeerbaar } from "@/lib/projecten";
 import { standaardDeelafbeelding } from "@/lib/seo/standaard-deelafbeelding";
 
 /**
@@ -204,5 +206,44 @@ export function dienstMetadata(
     description: omschrijving,
     alternates: { canonical: pad },
     openGraph: openGraph(titel, omschrijving, pad),
+  };
+}
+
+/** Het webadres van een project, zoals /projecten/dechromen-tesla. */
+export function projectPad(slug: string): string {
+  return `${paginas.projecten.pad}/${slug}`;
+}
+
+/**
+ * Metadata voor een projectpagina. De eerste foto is de deelafbeelding. Een
+ * project met te weinig eigen inhoud krijgt noindex (zie isIndexeerbaar); de
+ * links erop blijven wel gevolgd.
+ */
+export function projectMetadata(project: ProjectKaart): Metadata {
+  const titel = zoekTitel(
+    project.plaats ? `${project.titel} in ${project.plaats}` : project.titel,
+  );
+  const pad = projectPad(project.slug);
+  const foto = project.fotos[0];
+  return {
+    title: { absolute: titel },
+    description: project.samenvatting,
+    alternates: { canonical: pad },
+    openGraph: {
+      ...openGraph(titel, project.samenvatting, pad),
+      images: [
+        foto
+          ? {
+              url: foto.url,
+              alt: foto.alt,
+              width: foto.breedte,
+              height: foto.hoogte,
+            }
+          : standaardDeelafbeelding,
+      ],
+    },
+    ...(isIndexeerbaar(project)
+      ? {}
+      : { robots: { index: false, follow: true } }),
   };
 }

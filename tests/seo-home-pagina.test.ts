@@ -34,6 +34,7 @@ function project(slug: string): ProjectKaart {
     titel: `Project ${slug}`,
     slug,
     samenvatting: `Samenvatting van ${slug}.`,
+    tekst: [],
     uitgelicht: true,
     diensten: [],
     fotos: [],

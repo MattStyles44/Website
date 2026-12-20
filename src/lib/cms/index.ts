@@ -49,3 +49,9 @@ export async function haalProjecten() {
   cacheVoorCms();
   return bron().projecten();
 }
+
+/** Eén project op webadres; undefined als het niet (meer) bestaat. */
+export async function haalProject(slug: string) {
+  const projecten = await haalProjecten();
+  return projecten.find((project) => project.slug === slug);
+}

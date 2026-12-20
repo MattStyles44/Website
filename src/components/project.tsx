@@ -2,13 +2,13 @@ import Link from "next/link";
 
 import { Fotoset, VergrootKnop } from "@/components/fotoset";
 import { SanityFoto } from "@/components/sanity-foto";
-import { dienstPad } from "@/content/paginas";
+import { dienstPad, projectPad } from "@/content/paginas";
 import type { Foto, ProjectKaart } from "@/lib/cms";
 import { cn } from "@/lib/utils";
 import { maandEnJaar } from "@/lib/weergave";
 
 /** Plaats en maand van een project, zoals "Groningen · oktober 2026". */
-function ProjectGegevens({ project }: { project: ProjectKaart }) {
+export function ProjectGegevens({ project }: { project: ProjectKaart }) {
   const { plaats, datum } = project;
   if (!plaats && !datum) return null;
   const maand = datum ? maandEnJaar(datum) : "";
@@ -50,7 +50,7 @@ export function UitgelichteProjecten({
           >
             <article
               className={cn(
-                "flex flex-col gap-5",
+                "relative flex flex-col gap-5",
                 alleen && "lg:grid lg:grid-cols-12 lg:items-center lg:gap-8",
               )}
             >
@@ -82,7 +82,13 @@ export function UitgelichteProjecten({
                     groot ? "text-3xl sm:text-4xl" : "text-2xl",
                   )}
                 >
-                  {project.titel}
+                  {/* De hele kaart is klikbaar: de link rekt uit over het artikel. */}
+                  <Link
+                    href={projectPad(project.slug)}
+                    className="underline-offset-4 after:absolute after:inset-0 hover:underline"
+                  >
+                    {project.titel}
+                  </Link>
                 </h3>
                 <ProjectGegevens project={project} />
                 <p className="max-w-[60ch]">{project.samenvatting}</p>
@@ -230,7 +236,14 @@ export function ProjectBlok({
           groot && (eerste ? "lg:col-span-4" : "lg:col-span-8"),
         )}
       >
-        <h2 className="text-3xl leading-kop tracking-tight">{project.titel}</h2>
+        <h2 className="text-3xl leading-kop tracking-tight">
+          <Link
+            href={projectPad(project.slug)}
+            className="underline-offset-4 hover:underline"
+          >
+            {project.titel}
+          </Link>
+        </h2>
         <ProjectGegevens project={project} />
         <p className="max-w-[60ch]">{project.samenvatting}</p>
         {project.diensten.length > 0 ? (
