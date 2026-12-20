@@ -70,7 +70,8 @@ export const openingstijden: readonly {
   },
 ];
 
-const weekdagen: readonly Weekdag[] = [
+/** De dagen van de week, maandag eerst. */
+export const weekdagen: readonly Weekdag[] = [
   "maandag",
   "dinsdag",
   "woensdag",
