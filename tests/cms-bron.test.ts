@@ -184,6 +184,7 @@ describe("projecten", () => {
         plaats: "Groningen",
         datum: "2026-10-01",
         samenvatting: "Twaalf bussen in de nieuwe huisstijl.",
+        tekst: [],
         uitgelicht: false,
         diensten: [
           {

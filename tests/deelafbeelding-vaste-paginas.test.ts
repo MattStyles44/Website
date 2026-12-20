@@ -4,16 +4,16 @@ import {
   categorieMetadata,
   dienstMetadata,
   paginaMetadata,
-  paginas,
   vastePaginas,
 } from "@/content/paginas";
 import { site } from "@/content/site";
 
 describe("deelafbeelding op vaste pagina's", () => {
-  it("verwijst elke vaste pagina behalve de homepage naar de algemene deelafbeelding", () => {
-    const anderePaginas = vastePaginas.filter((pagina) => pagina.pad !== "/");
-    expect(anderePaginas.length).toBeGreaterThan(0);
-    for (const pagina of anderePaginas) {
+  it("verwijst elke vaste pagina, ook de homepage, naar de algemene deelafbeelding", () => {
+    // De homepage staat in (site)/, dieper dan app/opengraph-image.tsx; haar
+    // eigen `openGraph` zou die afbeelding anders wissen.
+    expect(vastePaginas.some((pagina) => pagina.pad === "/")).toBe(true);
+    for (const pagina of vastePaginas) {
       expect(paginaMetadata(pagina).openGraph?.images, pagina.pad).toEqual([
         {
           url: "/opengraph-image",
@@ -26,9 +26,8 @@ describe("deelafbeelding op vaste pagina's", () => {
     }
   });
 
-  it("laat de afbeelding uit de eigen map staan bij de homepage, categorieën en diensten", () => {
+  it("laat de afbeelding uit de eigen map staan bij categorieën en diensten", () => {
     // Een eigen `images` zou de afbeelding van opengraph-image.tsx in die map overschrijven.
-    expect(paginaMetadata(paginas.home).openGraph).not.toHaveProperty("images");
     expect(categorieMetadata("gevelreclame").openGraph).not.toHaveProperty(
       "images",
     );

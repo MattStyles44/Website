@@ -38,6 +38,7 @@ function project(slug: string, diensten: Dienst[]): ProjectKaart {
     slug,
     plaats: "Groningen",
     samenvatting: `Samenvatting van ${slug}.`,
+    tekst: [],
     uitgelicht: false,
     diensten,
     fotos: [],
@@ -71,8 +72,13 @@ const projectenSectie = (markup: string) =>
     /<section\b[^>]*aria-labelledby="projecten-kop"[\s\S]*?<\/section>/,
   )?.[0] ?? null;
 
+/** Titels van projectkaarten; elke titel is een link naar de projectpagina. */
 const projectTitels = (markup: string) =>
-  [...markup.matchAll(/<h3\b[^>]*>(Project [a-z]+)<\/h3>/g)].map((m) => m[1]);
+  [
+    ...markup.matchAll(
+      /<h3\b[^>]*><a\b[^>]*href="\/projecten\/[a-z]+"[^>]*>(Project [a-z]+)<\/a><\/h3>/g,
+    ),
+  ].map((m) => m[1]);
 
 /** De lichte toon (bg-wit of bg-vlak) per sectie na de paginakop, op volgorde. */
 const toonVolgorde = (markup: string) =>

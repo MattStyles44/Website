@@ -42,7 +42,7 @@ describe("server en browser", () => {
     }
   });
 
-  it("draait alleen de menu's, het scrollgedrag en de bereikbaarheid in de kop, de snelle acties, de logo-bol, de formulieren (offerte, verzendknop, notitieconcept en concepten wissen bij uitloggen), de klikteller en de foutpagina's in de browser", () => {
+  it("draait alleen de menu's, het scrollgedrag en de bereikbaarheid in de kop, de snelle acties, de logo-bol, de fotovergroter, de formulieren (offerte, verzendknop, notitieconcept en concepten wissen bij uitloggen), de klikteller en de foutpagina's in de browser", () => {
     const client = [
       ...tsxBestanden("src/app"),
       ...tsxBestanden("src/components"),
@@ -55,6 +55,7 @@ describe("server en browser", () => {
       "src/components/beheer/wis-concepten.tsx",
       "src/components/bereikbaar-status.tsx",
       "src/components/diensten-menu.tsx",
+      "src/components/fotoset.tsx",
       "src/components/klik-teller.tsx",
       "src/components/kop-gedrag.tsx",
       "src/components/logo-bol.tsx",

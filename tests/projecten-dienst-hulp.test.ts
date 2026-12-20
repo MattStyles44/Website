@@ -20,6 +20,7 @@ function project(slug: string, diensten: Dienst[]): ProjectKaart {
     titel: `Project ${slug}`,
     slug,
     samenvatting: `Samenvatting van ${slug}.`,
+    tekst: [],
     uitgelicht: false,
     diensten,
     fotos: [],

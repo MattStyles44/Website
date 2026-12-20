@@ -25,6 +25,7 @@ function project(velden: Partial<ProjectKaart> = {}): ProjectKaart {
     titel: "Raamfolie voor een kantoor",
     slug: "raamfolie-kantoor",
     samenvatting: "Zandstraalfolie met logo op de pui.",
+    tekst: [],
     uitgelicht: true,
     diensten: [],
     fotos: [na, detail, achter],

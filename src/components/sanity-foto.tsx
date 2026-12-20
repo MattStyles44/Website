@@ -1,6 +1,7 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
 
+import { Fotoset, VergrootKnop } from "@/components/fotoset";
 import type { Foto } from "@/lib/cms";
 import { cn } from "@/lib/utils";
 
@@ -42,34 +43,46 @@ export function Fotogalerij({ fotos }: { fotos: readonly Foto[] }) {
   if (!eerste) return null;
   if (fotos.length === 1) {
     return (
-      <SanityFoto
-        foto={eerste}
-        sizes="(min-width: 72rem) 1088px, 100vw"
-        className="rounded-kaart"
-      />
+      <Fotoset fotos={fotos}>
+        <VergrootKnop index={0} alt={eerste.alt} className="rounded-kaart">
+          <SanityFoto
+            foto={eerste}
+            sizes="(min-width: 72rem) 1088px, 100vw"
+            className="rounded-kaart"
+          />
+        </VergrootKnop>
+      </Fotoset>
     );
   }
   const drieKolommen = fotos.length >= 5;
   return (
-    <ul
-      className={cn(
-        "columns-1 gap-4 sm:columns-2",
-        drieKolommen && "lg:columns-3",
-      )}
-    >
-      {fotos.map((foto, index) => (
-        <li key={`${index}-${foto.url}`} className="mb-4 break-inside-avoid">
-          <SanityFoto
-            foto={foto}
-            sizes={
-              drieKolommen
-                ? "(min-width: 72rem) 352px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
-                : "(min-width: 72rem) 536px, (min-width: 40rem) 50vw, 100vw"
-            }
-            className="rounded-kaart"
-          />
-        </li>
-      ))}
-    </ul>
+    <Fotoset fotos={fotos}>
+      <ul
+        className={cn(
+          "columns-1 gap-4 sm:columns-2",
+          drieKolommen && "lg:columns-3",
+        )}
+      >
+        {fotos.map((foto, index) => (
+          <li key={`${index}-${foto.url}`} className="mb-4 break-inside-avoid">
+            <VergrootKnop
+              index={index}
+              alt={foto.alt}
+              className="rounded-kaart"
+            >
+              <SanityFoto
+                foto={foto}
+                sizes={
+                  drieKolommen
+                    ? "(min-width: 72rem) 352px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
+                    : "(min-width: 72rem) 536px, (min-width: 40rem) 50vw, 100vw"
+                }
+                className="rounded-kaart"
+              />
+            </VergrootKnop>
+          </li>
+        ))}
+      </ul>
+    </Fotoset>
   );
 }

@@ -77,6 +77,7 @@ function project(
     plaats: "Assen",
     datum: "2026-09-15",
     samenvatting: `Samenvatting van ${slug}.`,
+    tekst: [],
     uitgelicht: true,
     diensten: [],
     fotos: [foto(slug)],
