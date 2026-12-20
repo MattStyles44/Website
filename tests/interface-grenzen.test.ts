@@ -42,7 +42,7 @@ describe("server en browser", () => {
     }
   });
 
-  it("draait alleen het menu, de snelle acties, de logo-bol, de fotovergroter, de formulieren (offerte, verzendknop, notitieconcept en concepten wissen bij uitloggen), de klikteller en de foutpagina's in de browser", () => {
+  it("draait alleen de menu's, het scrollgedrag en de bereikbaarheid in de kop, de snelle acties, de logo-bol, de fotovergroter, de formulieren (offerte, verzendknop, notitieconcept en concepten wissen bij uitloggen), de klikteller en de foutpagina's in de browser", () => {
     const client = [
       ...tsxBestanden("src/app"),
       ...tsxBestanden("src/components"),
@@ -53,8 +53,11 @@ describe("server en browser", () => {
       "src/components/beheer/notitie-concept.tsx",
       "src/components/beheer/verzend-knop.tsx",
       "src/components/beheer/wis-concepten.tsx",
+      "src/components/bereikbaar-status.tsx",
+      "src/components/diensten-menu.tsx",
       "src/components/fotoset.tsx",
       "src/components/klik-teller.tsx",
+      "src/components/kop-gedrag.tsx",
       "src/components/logo-bol.tsx",
       "src/components/offerte/offerte-formulier.tsx",
       "src/components/site-menu.tsx",
@@ -62,12 +65,27 @@ describe("server en browser", () => {
     ]);
   });
 
-  it("geeft de menuknop aria-expanded en aria-controls", () => {
+  it("geeft de menuknoppen aria-expanded en aria-controls, en Escape sluit", () => {
     const menu = lees("src/components/site-menu.tsx");
     expect(menu).toMatch(/aria-expanded=\{open\}/);
     expect(menu).toMatch(/aria-controls=\{menuPaneelId\}/);
-    expect(menu).toMatch(/hidden=\{!open\}/);
+    expect(menu).toContain("showModal()");
     expect(menu).toContain('"Escape"');
+    expect(menu).toContain('"Tab"');
+
+    const mega = lees("src/components/diensten-menu.tsx");
+    expect(mega).toMatch(/aria-expanded=\{open\}/);
+    expect(mega).toMatch(/aria-controls=\{paneelId\}/);
+    expect(mega).toMatch(/hidden=\{!open\}/);
+    expect(mega).toContain('"Escape"');
+    expect(mega).toContain('"ArrowDown"');
+  });
+
+  it("laat de kop alleen met transform bewegen en respecteert minder beweging", () => {
+    const kop = lees("src/components/kop-gedrag.tsx");
+    expect(kop).toMatch(/data-verborgen:-translate-y-full/);
+    expect(kop).not.toMatch(/group-data-compact:(h|py|pt|pb)-/);
+    expect(kop).toContain("motion-reduce:transition-none");
   });
 });
 
