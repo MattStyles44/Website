@@ -140,9 +140,10 @@ export function paginaMetadata(pagina: Pagina): Metadata {
     alternates: { canonical: pagina.pad },
     openGraph: {
       ...openGraph(titel, pagina.omschrijving, pagina.pad),
-      // Eigen `openGraph` vervangt ook de afbeelding van app/opengraph-image.tsx.
-      // Alleen de homepage (dezelfde map) krijgt die nog vanzelf.
-      ...(pagina.pad === "/" ? {} : { images: [standaardDeelafbeelding] }),
+      // Eigen `openGraph` vervangt ook de afbeelding van app/opengraph-image.tsx,
+      // ook bij de homepage: die staat in (site)/, een map dieper dan de
+      // afbeelding. Daarom verwijst elke vaste pagina er zelf naar.
+      images: [standaardDeelafbeelding],
     },
   };
 }
