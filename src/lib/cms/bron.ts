@@ -110,6 +110,7 @@ const projectDocSchema = z.object({
     .nullish()
     .transform((waarde) => waarde ?? undefined),
   samenvatting: z.string(),
+  tekst: lijst(blokSchema),
   uitgelicht: z
     .boolean()
     .nullish()
@@ -145,6 +146,8 @@ export interface ProjectKaart {
   plaats?: string;
   datum?: string;
   samenvatting: string;
+  /** De vraag van de klant, de oplossing en het resultaat; leeg als die ontbreekt. */
+  tekst: Blok[];
   uitgelicht: boolean;
   diensten: Array<{ categorie: string; slug: string; naam: string }>;
   /** De situatie vóór het werk; de site toont hem als Voor naast `fotos[0]`. */
@@ -169,7 +172,7 @@ export const dienstQuery = `*[_type == "dienst" && categorie == $categorie && sl
 }`;
 
 export const projectenQuery = `*[_type == "project" && defined(slug.current)] | order(datum desc, _createdAt desc){
-  titel, "slug": slug.current, klant, plaats, datum, samenvatting, uitgelicht,
+  titel, "slug": slug.current, klant, plaats, datum, samenvatting, tekst, uitgelicht,
   "diensten": diensten[]->{categorie, slug},
   ${voorFotoProjectie},
   ${fotosProjectie}
