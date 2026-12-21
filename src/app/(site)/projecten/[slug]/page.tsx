@@ -17,7 +17,7 @@ import {
 } from "@/content/paginas";
 import { env } from "@/env";
 import { haalProject, haalProjecten } from "@/lib/cms";
-import { andereProjecten } from "@/lib/projecten";
+import { andereProjecten, offerteVoorProject } from "@/lib/projecten";
 import { kruimelpadJsonLd } from "@/lib/seo/json-ld";
 
 interface ProjectPageProps {
@@ -65,6 +65,7 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
     ? [project.voorFoto, ...project.fotos]
     : project.fotos;
   const meer = andereProjecten(projecten, project);
+  const offerte = offerteVoorProject(project);
 
   return (
     <>
@@ -84,6 +85,11 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
                 }
               >
                 <Fotogalerij fotos={fotos} />
+                <p className="mt-3 text-sm text-inkt-zacht">
+                  {fotos.length > 1
+                    ? "Klik op een foto om hem groot te bekijken."
+                    : "Klik op de foto om hem groot te bekijken."}
+                </p>
               </div>
             ) : null}
             <div className="flex flex-col gap-8 lg:col-span-5">
@@ -117,7 +123,11 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
         </Sectie>
       ) : null}
 
-      <OfferteCta />
+      <OfferteCta
+        titel={offerte.titel}
+        categorie={offerte.categorie}
+        dienst={offerte.dienst}
+      />
     </>
   );
 }

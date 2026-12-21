@@ -22,10 +22,13 @@ export function OfferteCta({
   categorie,
   dienst,
   metBol = false,
+  titel = "Vrijblijvende offerte op maat",
 }: {
   categorie?: string;
   dienst?: string;
   metBol?: boolean;
+  /** Kop van de oproep; op een projectpagina een vraag die bij de dienst past. */
+  titel?: string;
 }) {
   const query = new URLSearchParams();
   if (categorie) query.set("categorie", categorie);
@@ -42,7 +45,7 @@ export function OfferteCta({
             id="cta-kop"
             className="text-4xl leading-kop tracking-tight sm:text-5xl lg:text-6xl"
           >
-            Vrijblijvende offerte op maat
+            {titel}
           </h2>
           <p className="max-w-[48ch] text-intro">
             {site.reactiebelofte}. Je spreekt direct met de vakman zelf.
