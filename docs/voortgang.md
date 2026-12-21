@@ -4,7 +4,7 @@ Laatst bijgewerkt: 21 december 2026. Lees dit na `brief.md`, `merk.md` en `proce
 
 ## Stand van zaken
 
-De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR #27 tot en met #36). De beheeromgeving werkt op de testomgeving `https://signup-reclame.vercel.app/beheer`, gekoppeld aan het echte Supabase-project. Wat nog ontbreekt is de eigen server: de site draait nog niet op `https://www.sign-up.nl`.
+De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR #27 tot en met #36), en daarna verbeterd met klikbare foto's, losse projectpagina's en een nieuwe kop (PR #38 tot en met #40). De beheeromgeving werkt op de testomgeving `https://signup-reclame.vercel.app/beheer`, gekoppeld aan het echte Supabase-project. Wat nog ontbreekt is de eigen server: de site draait nog niet op `https://www.sign-up.nl`.
 
 ## Gedaan (9 tot en met 20 december 2026)
 
@@ -18,6 +18,20 @@ De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR 
 - **Toegankelijkheid:** skip-link "Naar de inhoud", zichtbare focusranden en `prefers-reduced-motion`.
 - **Code:** `src/lib/bereikbaarheid.ts` en `src/lib/kop-stand.ts` als losse functies met tests; nieuwe client-componenten `diensten-menu.tsx`, `kop-gedrag.tsx` en `bereikbaar-status.tsx`.
 - **Getest** op de preview en op `signup-reclame.vercel.app`, op 1280 en 375 pixels breed. Niet getest: Safari en echte touch-apparaten.
+
+### Losse projectpagina's, fase 3 van de websiteverbeteringen (PR #39, 20 december 2026)
+
+- **Pagina per project:** `/projecten/[slug]` met kruimelpad (Home › Projecten › titel), de projectgegevens, de samenvatting, alle foto's (voor-foto eerst), de tekst uit Sanity, links naar de uitgevoerde diensten, "Meer projecten" (eerst projecten met dezelfde dienst) en de offerte-oproep. JSON-LD voor het kruimelpad.
+- **Projecttekst in Sanity:** projecten hebben een veld `tekst` (Portable Text), opgehaald in `projectenQuery`.
+- **Pas indexeren als er genoeg is:** een projectpagina krijgt `noindex, follow` en staat niet in de sitemap tot het project minstens 1 foto én 80 woorden `tekst` heeft (`isIndexeerbaar` en `minWoordenVoorIndex` in `src/lib/projecten.ts`). Zo komen er geen dunne pagina's in Google.
+- **Titel en deelafbeelding:** de titel is "projecttitel in plaats" als er een plaats is; de eerste projectfoto is de og:image.
+- **Links:** de projecttitels op `/projecten`, op de dienstpagina's en bij uitgelichte projecten linken naar de projectpagina.
+- **Bij de start:** geen van de 15 projecten heeft al `tekst`, en maar 1 heeft een plaats. Alle projectpagina's staan dus nog op noindex (zie "Nog open").
+
+### Klikbare foto's en deelafbeelding homepage, fase 1 en 2 van de websiteverbeteringen (PR #38, 20 december 2026)
+
+- **Fotovergroter:** projectfoto's en fotogalerijen zijn klikbaar en openen in een native `<dialog>` (`src/components/fotoset.tsx`, logica in `src/lib/fotoset.ts`). Met teller "Foto N van M", vorige/volgende-knoppen en pijltoetsen, vegen op touch, Esc of klik op de achtergrond sluit en de focus gaat terug naar de foto. Bladeren stopt bij de eerste en laatste foto.
+- **Deelafbeelding:** de homepage had geen og:image (hij staat in `(site)/`, onder `app/opengraph-image.tsx`, en een eigen `openGraph` vervangt die van de layout). Alle vaste pagina's krijgen nu de standaard-deelafbeelding.
 
 ### Beheeromgeving, fase 5 tot en met 7 (PR #33 tot en met #36)
 
@@ -86,6 +100,7 @@ De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR 
    - de redirects van de oude URL's moeten nog gecontroleerd worden tegen de huidige site.
 9. **PR #14** (rustige animaties) staat nog open en is niet beoordeeld.
 10. **Nieuwe kop:** nog controleren in Safari (desktop en iOS) en op een echte telefoon.
+11. **Projectteksten in Sanity:** per project minstens 80 woorden `tekst` en een plaats invullen. Pas dan wordt de projectpagina geïndexeerd en opgenomen in de sitemap.
 
 ## Volgende stap
 
