@@ -100,7 +100,7 @@ De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR 
    - de redirects van de oude URL's moeten nog gecontroleerd worden tegen de huidige site.
 9. **PR #14** (rustige animaties) staat nog open en is niet beoordeeld.
 10. **Nieuwe kop:** nog controleren in Safari (desktop en iOS) en op een echte telefoon.
-11. **Projectteksten in Sanity:** per project minstens 80 woorden `tekst` en een plaats invullen. Pas dan wordt de projectpagina geïndexeerd en opgenomen in de sitemap.
+11. **Projectteksten in Sanity:** per project minstens 80 woorden `tekst`, een plaats en een datum (maand en jaar) invullen. Pas met de tekst wordt de projectpagina geïndexeerd en opgenomen in de sitemap; de plaats komt ook in de paginatitel, en plaats en datum staan in de regel onder de titel.
 
 ## Volgende stap
 
