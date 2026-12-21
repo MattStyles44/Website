@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { categorieen } from "@/content/diensten";
 import { projectMetadata, projectPad } from "@/content/paginas";
 import type { Blok, Foto, ProjectKaart } from "@/lib/cms";
 import { maakContentBron, projectenQuery } from "@/lib/cms/bron";
@@ -7,6 +8,7 @@ import {
   andereProjecten,
   isIndexeerbaar,
   minWoordenVoorIndex,
+  offerteVoorProject,
   woordenInTekst,
 } from "@/lib/projecten";
 import { maakSitemap } from "@/lib/seo/sitemap";
@@ -127,6 +129,38 @@ describe("andereProjecten", () => {
 
   it("houdt zich aan het maximum", () => {
     expect(andereProjecten(lijst, huidig, 1)).toHaveLength(1);
+  });
+});
+
+describe("offerteVoorProject", () => {
+  it("vraagt naar de categorie van de eerste dienst en vult het formulier vooraf in", () => {
+    const bus = project("bus", {
+      diensten: [
+        dienst("voertuigreclame", "autobelettering"),
+        dienst("gevelreclame", "3d-freesletters"),
+      ],
+    });
+    expect(offerteVoorProject(bus)).toEqual({
+      titel: "Ook je bus of auto laten beletteren?",
+      categorie: "voertuigreclame",
+      dienst: "autobelettering",
+    });
+  });
+
+  it("valt terug op de algemene oproep zonder (bekende) dienst", () => {
+    expect(offerteVoorProject(project("leeg"))).toEqual({});
+    expect(
+      offerteVoorProject(
+        project("onbekend", { diensten: [dienst("bestaat-niet", "x")] }),
+      ),
+    ).toEqual({});
+  });
+
+  it("heeft voor elke categorie een vraag in je-vorm", () => {
+    for (const categorie of categorieen) {
+      expect(categorie.offerteVraag).toMatch(/^Ook .+\?$/);
+      expect(categorie.offerteVraag).not.toMatch(/\b(u|uw)\b/i);
+    }
   });
 });
 

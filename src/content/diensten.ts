@@ -20,6 +20,8 @@ export interface Categorie {
   slug: string;
   naam: string;
   formulier: FormulierType;
+  /** Kop van de offerte-oproep onder een project uit deze categorie. */
+  offerteVraag: string;
   diensten: readonly Dienst[];
 }
 
@@ -28,6 +30,7 @@ export const categorieen: readonly Categorie[] = [
     slug: "voertuigreclame",
     naam: "Voertuigreclame & carwrapping",
     formulier: "voertuig",
+    offerteVraag: "Ook je bus of auto laten beletteren?",
     diensten: [
       {
         slug: "autobelettering",
@@ -64,6 +67,7 @@ export const categorieen: readonly Categorie[] = [
     slug: "gevelreclame",
     naam: "Gevelreclame & lichtreclame",
     formulier: "gevel",
+    offerteVraag: "Ook je gevel laten opvallen?",
     diensten: [
       {
         slug: "3d-freesletters",
@@ -95,6 +99,7 @@ export const categorieen: readonly Categorie[] = [
     slug: "buitenreclame",
     naam: "Buitenreclame & bewegwijzering",
     formulier: "gevel",
+    offerteVraag: "Ook een reclamebord of bewegwijzering nodig?",
     diensten: [
       {
         slug: "reclameborden",
@@ -125,6 +130,7 @@ export const categorieen: readonly Categorie[] = [
     slug: "interieur",
     naam: "Interieurdecoratie & wandbekleding",
     formulier: "interieur",
+    offerteVraag: "Ook je interieur laten aankleden?",
     diensten: [
       {
         slug: "fotobehang",
@@ -155,6 +161,7 @@ export const categorieen: readonly Categorie[] = [
     slug: "raamfolie",
     naam: "Raamfolies & glasdecoratie",
     formulier: "raam",
+    offerteVraag: "Ook je ramen laten beletteren?",
     diensten: [
       {
         slug: "zandstraalfolie",
@@ -180,6 +187,7 @@ export const categorieen: readonly Categorie[] = [
     slug: "ontwerp",
     naam: "Ontwerp, DTP & maatwerk",
     formulier: "algemeen",
+    offerteVraag: "Ook een ontwerp op maat nodig?",
     diensten: [
       {
         slug: "ontwerp-en-visualisatie",

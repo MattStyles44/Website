@@ -1,3 +1,4 @@
+import { getCategorie } from "@/content/diensten";
 import type { Blok, ProjectKaart } from "@/lib/cms";
 
 /** Hoeveel projecten een dienst- of categoriepagina hoogstens toont. */
@@ -120,4 +121,29 @@ export function andereProjecten(
   );
   const rest = anderen.filter((project) => !verwant.includes(project));
   return [...verwant, ...rest].slice(0, max);
+}
+
+/** Wat de offerte-oproep onder een project toont en meegeeft aan het formulier. */
+export interface ProjectOfferte {
+  /** Ontbreekt als het project geen dienst heeft: dan de algemene kop. */
+  titel?: string;
+  categorie?: string;
+  dienst?: string;
+}
+
+/**
+ * De offerte-oproep past zich aan de eerste dienst van het project aan: de
+ * kop komt uit de categorie ("Ook je bus of auto laten beletteren?") en het
+ * formulier krijgt categorie en dienst alvast mee, net als op een dienstpagina.
+ */
+export function offerteVoorProject(project: ProjectKaart): ProjectOfferte {
+  const eersteDienst = project.diensten[0];
+  if (!eersteDienst) return {};
+  const categorie = getCategorie(eersteDienst.categorie);
+  if (!categorie) return {};
+  return {
+    titel: categorie.offerteVraag,
+    categorie: categorie.slug,
+    dienst: eersteDienst.slug,
+  };
 }
