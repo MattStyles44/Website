@@ -1,12 +1,23 @@
 # Voortgang en volgende stap
 
-Laatst bijgewerkt: 19 december 2026. Lees dit na `brief.md`, `merk.md` en `processen.md`.
+Laatst bijgewerkt: 21 december 2026. Lees dit na `brief.md`, `merk.md` en `processen.md`.
 
 ## Stand van zaken
 
 De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR #27 tot en met #36). De beheeromgeving werkt op de testomgeving `https://signup-reclame.vercel.app/beheer`, gekoppeld aan het echte Supabase-project. Wat nog ontbreekt is de eigen server: de site draait nog niet op `https://www.sign-up.nl`.
 
-## Gedaan (9 tot en met 19 december 2026)
+## Gedaan (9 tot en met 20 december 2026)
+
+### Nieuwe kop, fase 4 van de websiteverbeteringen (PR #40, 20 december 2026)
+
+- **Diensten-menu op desktop:** een mega-menu met de 6 categorieën en hun diensten, een blok "Weet je nog niet precies wat je nodig hebt?" met de offerteknop, en "Alle diensten bekijken". Te bedienen met het toetsenbord: Enter of pijl omlaag opent, pijltjes, Home en End verplaatsen, Esc sluit en zet de focus terug. Sluit ook bij een klik erbuiten.
+- **Compacte kop:** na 16 pixels scrollen wordt de kop compacter, met een doorschijnende achtergrond en een schaduw. Alleen met `transform`, dus zonder verspringen (CLS 0).
+- **Mobiel:** de kop verdwijnt bij omlaag scrollen en komt terug bij omhoog scrollen. Nooit als het menu open is of de focus in de kop staat.
+- **Mobiel menu op volledig scherm:** een modale `<dialog>` met focus-val, Esc, scroll-lock, de knoppen offerte, bellen en WhatsApp bovenaan, en Diensten als uitklapbare lijst.
+- **Bereikbaarheid:** "Nu bereikbaar, tot 16:00" of "Weer bereikbaar maandag om 09:00", berekend uit de openingstijden in `src/content/site.ts` (tijdzone Europe/Amsterdam). De browser vult de tekst in, zodat de gecachete pagina altijd klopt.
+- **Toegankelijkheid:** skip-link "Naar de inhoud", zichtbare focusranden en `prefers-reduced-motion`.
+- **Code:** `src/lib/bereikbaarheid.ts` en `src/lib/kop-stand.ts` als losse functies met tests; nieuwe client-componenten `diensten-menu.tsx`, `kop-gedrag.tsx` en `bereikbaar-status.tsx`.
+- **Getest** op de preview en op `signup-reclame.vercel.app`, op 1280 en 375 pixels breed. Niet getest: Safari en echte touch-apparaten.
 
 ### Beheeromgeving, fase 5 tot en met 7 (PR #33 tot en met #36)
 
@@ -74,6 +85,7 @@ De website en de beheeromgeving zijn klaar en gemerged (fase 1 tot en met 7, PR 
    - het offerteformulier toont zonder JavaScript waarschijnlijk geen melding na verzenden;
    - de redirects van de oude URL's moeten nog gecontroleerd worden tegen de huidige site.
 9. **PR #14** (rustige animaties) staat nog open en is niet beoordeeld.
+10. **Nieuwe kop:** nog controleren in Safari (desktop en iOS) en op een echte telefoon.
 
 ## Volgende stap
 
